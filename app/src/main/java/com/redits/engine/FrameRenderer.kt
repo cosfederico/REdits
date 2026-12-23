@@ -169,7 +169,7 @@ class FrameRenderer(private val context: Context) {
     // ---- Captions
 
     private fun caption(p: Project, us: Long, w: Int, h: Int) {
-        val f = CaptionPainter.at(p.captions, us) ?: return
+        val f = CaptionPainter.at(p.captions, p.sample(us)) ?: return
         val key = f.key + listOf(w, h)
         if (key != textKey) {
             textKey = key

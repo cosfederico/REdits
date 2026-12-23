@@ -44,21 +44,30 @@ fun Project.splitAudio(id: String, us: Long): Project {
 fun Project.withClips(new: List<Clip>, follow: Boolean): Project {
     if (!follow || captions.items.isEmpty()) return copy(clips = new)
     val moved = captions.items.mapNotNull { c ->
-        // Anchor on the first word (or the caption middle) that survives the edit
-        val anchors = listOf(c.startUs, (c.startUs + c.endUs) / 2, c.endUs - 1)
-        anchors.firstNotNullOfOrNull { mapTime(it, clips, new)?.minus(it) }?.let { c.shift(it) }
-            ?: c.takeIf { it.startUs >= clipsUs }
+        if (c.startUs >= clipsUs) return@mapNotNull c
+        // Anchor on whatever part of the caption survives the edit
+        listOf(c.startUs, (c.startUs + c.endUs) / 2, c.endUs - 1).firstNotNullOfOrNull { land(it, clips, new) }?.let { l ->
+            val s = c.shift(l.shift)
+            val from = if (c.startUs >= l.old.first) maxOf(s.startUs, l.new.first) else maxOf(s.startUs, 0)
+            val to = if (c.endUs <= l.old.last + 1) minOf(s.endUs, l.new.last + 1) else s.endUs
+            val words = s.words.filter { it.endUs > from && it.startUs < to }
+            if (words.isEmpty() || to <= from) null else s.copy(startUs = from, endUs = to, words = words)
+        }
     }
     return copy(clips = new, captions = captions.copy(items = moved.sortedBy { it.startUs }.withoutOverlap()))
 }
 
-private fun mapTime(us: Long, old: List<Clip>, new: List<Clip>): Long? {
+/** Where a moment of footage went: how far it moved and the clip's range before and after. */
+private class Landing(val shift: Long, val old: LongRange, val new: LongRange)
+
+private fun land(us: Long, old: List<Clip>, new: List<Clip>): Landing? {
     var start = 0L
     val clip = old.firstOrNull { c -> (us < start + c.durationUs).also { if (!it) start += c.durationUs } } ?: return null
     val source = clip.inUs + us - start
     var s = 0L
     new.forEach { c ->
-        if (c.id == clip.id) return if (source in c.inUs until c.outUs) s + source - c.inUs else null
+        if (c.id == clip.id) return if (source !in c.inUs until c.outUs) null
+        else Landing(s + source - c.inUs - us, start until start + clip.durationUs, s until s + c.durationUs)
         s += c.durationUs
     }
     return null

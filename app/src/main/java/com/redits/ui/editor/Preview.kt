@@ -85,7 +85,7 @@ private fun Touch(e: Editor) {
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
 
-    fun visible(): Caption? = e.project.captions.items.firstOrNull { position >= it.startUs && position < it.endUs }
+    fun visible(): Caption? = e.project.sample(position).let { t -> e.project.captions.items.firstOrNull { t >= it.startUs && t < it.endUs } }
 
     /** Box of a caption (or of one word) around its centre, in view pixels. */
     fun frame(c: Caption, word: String?, size: IntSize): Triple<Offset, Size, Float> {
@@ -160,7 +160,7 @@ private fun Touch(e: Editor) {
         if (guideX) drawLine(Tone.Scene, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), d)
         if (guideY) drawLine(Tone.Scene, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), d)
         val c = e.caption
-        if (c != null && s.width > 0 && position in c.startUs until c.endUs) {
+        if (c != null && s.width > 0 && e.project.sample(position) in c.startUs until c.endUs) {
             fun box(word: String?, color: Color) {
                 val (at, b, turn) = frame(c, word, s)
                 val pad = if (word == null) 8 * d else 2 * d

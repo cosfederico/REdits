@@ -31,6 +31,9 @@ data class Project(
     /** Frame on screen at [us]. The 1 µs tolerance absorbs rounding in [frameToUs]. */
     fun frameAt(us: Long): Long = ((us + 1) * fps / 1_000_000.0).toLong()
 
+    /** Middle of the frame on screen at [us]. Elements are judged there, so each starts on the frame nearest to its time. */
+    fun sample(us: Long): Long = frameToUs(frameAt(us)) + frameUs / 2
+
     fun toFrame(us: Long): Long = frameToUs((us * fps / 1_000_000.0).roundToLong())
     val frameUs: Long get() = frameToUs(1)
     val frameCount: Long get() = (durationUs * fps / 1_000_000.0).roundToLong().coerceAtLeast(1)

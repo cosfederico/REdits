@@ -197,7 +197,14 @@ class Editor(private val context: Context, start: Project) {
     }
 
     private fun Project.clips(f: (List<Clip>) -> List<Clip>) = withClips(f(clips), Store.settings.value.captionsFollow)
-    fun trimClip(id: String, inUs: Long, outUs: Long) = live { p -> p.clips { l -> l.map { if (it.id == id) it.copy(inUs = inUs, outUs = outUs) else it } } }
+
+    /** Works from the state before the drag, so captions cut off on the way return when dragging back. */
+    fun trimClip(id: String, inUs: Long, outUs: Long) {
+        val base = before ?: project
+        live { base.clips { l -> l.map { if (it.id == id) it.copy(inUs = inUs, outUs = outUs) else it } } }
+    }
+
+
     fun moveClip(id: String, to: Int) = edit { p -> p.clips { l -> val c = l.first { it.id == id }; (l - c).toMutableList().apply { add(to.coerceIn(0, size), c) } } }
     fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { p -> p.copy(clips = p.clips.map { if (it.id == id) f(it) else it }) } }
     fun updateAudio(f: (AudioClip) -> AudioClip) { val id = audio?.id ?: return; live { p -> p.copy(audio = p.audio.map { if (it.id == id) f(it) else it }) } }

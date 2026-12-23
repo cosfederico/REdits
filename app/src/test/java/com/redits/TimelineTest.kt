@@ -22,6 +22,14 @@ class TimelineTest {
         }
     }
 
+    @Test fun elementsStartOnTheNearestFrame() {
+        val p = Project(name = "p", fps = 30.0)
+        for (us in listOf(122_000L, 100_000L, 110_000L, 133_333L)) {
+            assertTrue(p.sample(p.toFrame(us)) >= us)
+            assertTrue(p.sample(p.toFrame(us) - p.frameUs) < us)
+        }
+    }
+
     @Test fun splitKeepsDuration() {
         val p = two.splitClip(S)
         assertEquals(listOf(S, 3 * S, 2 * S), p.clips.map { it.durationUs })
@@ -38,6 +46,16 @@ class TimelineTest {
         assertEquals(listOf("y" to 0L, "x" to 3 * S), swapped.captions.items.map { it.id to it.startUs })
         assertEquals(listOf("y"), p.withClips(p.clips.drop(1), true).captions.items.map { it.id })
         assertEquals(2, p.withClips(p.clips.drop(1), false).captions.items.size)
+    }
+
+    @Test fun trimmingCutsCaptionsAtTheEdge() {
+        val c = Caption(id = "c", startUs = 0, endUs = 2 * S, words = words("a", "b", "c", "d"))
+        val p = two.copy(captions = CaptionTrack(items = listOf(c)))
+        val left = p.withClips(listOf(p.clips[0].copy(inUs = 3 * S / 4), p.clips[1]), true).captions.items.single()
+        assertEquals(listOf(0L, 5 * S / 4), listOf(left.startUs, left.endUs))
+        assertEquals("b c d", left.text)
+        val right = p.withClips(listOf(p.clips[0].copy(outUs = S), p.clips[1]), true).captions.items.single()
+        assertEquals(S, right.endUs); assertEquals("a b", right.text)
     }
 
     @Test fun slideKeepsCutPoints() {

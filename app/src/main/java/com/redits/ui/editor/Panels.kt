@@ -174,7 +174,8 @@ private fun LevelsPanel(e: Editor) {
                 Column(Modifier.padding(top = 8.dp)) {
                     val l = e.loudness[s.id]
                     Row(Modifier.padding(horizontal = 16.dp)) {
-                        Text(media[s.mediaId]?.name ?: "", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        // The photo picker hides file names, so video clips go by their place
+                        Text(e.project.clips.indexOf(s).let { if (it >= 0) "Clip ${it + 1}" else media[s.mediaId]?.name.orEmpty() }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         if (l != null && l.lufs > -70) {
                             val peak = l.peakDb + s.gainDb
                             Text("%.1f LUFS".format(l.lufs + s.gainDb), Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
@@ -262,7 +263,7 @@ private fun TextPanel(e: Editor) {
                         }
                     },
                     Modifier.weight(1f).padding(vertical = 14.dp).onFocusChanged { f ->
-                        if (f.isFocused) { if (e.caption?.id != c.id) { e.select(Sel.OfCaption(c.id)); e.player.seek(c.startUs) } } else e.end()
+                        if (f.isFocused) { if (e.caption?.id != c.id) { e.select(Sel.OfCaption(c.id)); e.player.seek(e.project.toFrame(c.startUs)) } } else e.end()
                     },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
                 )

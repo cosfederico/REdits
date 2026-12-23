@@ -509,6 +509,10 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 }
 
 private fun tap(h: Hit, e: Editor, add: () -> Unit) {
+    // Selected text should be on screen
+    fun show(from: Long, to: Long) { if (e.project.sample(e.player.position.value) !in from until to) e.player.seek(e.project.toFrame(from)) }
+    e.project.captions.items.find { it.id == (h as? Hit.OnCaption)?.id }?.let { show(it.startUs, it.endUs) }
+    e.caption?.words?.find { it.id == (h as? Hit.OnWord)?.word }?.let { show(it.startUs, it.endUs) }
     when (h) {
         Hit.Add -> add()
         Hit.Empty -> e.select(Sel.None)
