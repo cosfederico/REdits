@@ -111,7 +111,7 @@ fun Pill(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null,
 }
 
 @Composable
-fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, dot: Color? = null, click: () -> Unit) {
+fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, dot: Color? = null, icon: ImageVector? = null, click: () -> Unit) {
     Row(
         modifier.clip(CircleShape).background(if (on) Color.White else Tone.Raised)
             .clickable(role = Role.Button, onClick = click).defaultMinSize(minHeight = 36.dp).padding(horizontal = 14.dp),
@@ -119,6 +119,7 @@ fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, dot: Color? =
     ) {
         if (dot != null) Box(Modifier.size(8.dp).background(dot, CircleShape))
         Text(text, color = if (on) Color.Black else Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (icon != null) Icon(icon, "Not downloaded", Modifier.size(16.dp), tint = if (on) Color.Black else Color.White)
     }
 }
 
@@ -129,10 +130,10 @@ fun Scroller(modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Composable
 )
 
 @Composable
-fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, pick: (T) -> Unit) {
+fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, icon: (T) -> ImageVector? = { null }, pick: (T) -> Unit) {
     val chosen = remember { BringIntoViewRequester() }
     LaunchedEffect(Unit) { chosen.bringIntoView() }
-    Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier) { pick(v) } } }
+    Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier, icon = icon(v)) { pick(v) } } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -149,7 +150,7 @@ fun SlideRow(
     done: () -> Unit = {}, change: (Float) -> Unit,
 ) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp).height(42.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, color = Tone.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, color = Tone.Dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Bar(label, value, range, Modifier.weight(1f), 18.dp, done, change)
         Text(shown, Modifier.width(62.dp).padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }

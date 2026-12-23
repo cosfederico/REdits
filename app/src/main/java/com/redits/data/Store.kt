@@ -51,6 +51,10 @@ data class Settings(
     val voiceCutOnly: Boolean = true,
     val threads: Int = 4,
     val targetLufs: Float = -14f,
+    /** Last target used for a single clip. */
+    val clipLufs: Float = -14f,
+    /** How much taller than its content the timeline was dragged, in dp. */
+    val timelineExtra: Float = 0f,
     val country: String = "",
     val musicSource: MusicSource = MusicSource.YOUTUBE,
     val updateDownloader: Boolean = true,

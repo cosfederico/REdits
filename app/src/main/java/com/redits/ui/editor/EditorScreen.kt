@@ -4,12 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,27 +23,39 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +66,8 @@ import com.redits.model.Project
 import com.redits.model.lanes
 import com.redits.ui.*
 import com.redits.work.Jobs
+
+private val TRANSPORT = 58.dp
 
 private enum class Sheet { MUSIC, EXPORT, PROJECT }
 
@@ -69,7 +88,8 @@ fun EditorScreen(project: Project, close: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { e.player.pause(); e.end(); e.save() }
     BackHandler { if (e.panel != null) { focus.clearFocus(); e.open(null) } else if (e.sel != Sel.None) e.select(Sel.None) else close() }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().imePadding()) {
+    var bottom by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().imePadding()) { val total = maxHeight; Column {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = 20.dp, click = close)
             Text(e.project.name, Modifier.weight(1f).clickable { sheet = Sheet.PROJECT }.padding(8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -85,10 +105,28 @@ fun EditorScreen(project: Project, close: () -> Unit) {
             Preview(e, Modifier.weight(1f).fillMaxHeight())
             Meter(e, Modifier.padding(vertical = 14.dp, horizontal = 5.dp).width(10.dp).fillMaxHeight())
         }
-        Transport(e)
         val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
         val rows = 22 + 72 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10
-        Timeline(e, Modifier.height(rows.dp).animateContentSize(), ::addVideo)
+        // The player keeps at least 120 dp, unless the rows alone need the room
+        val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
+        // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
+        val paneled = e.panel != null
+        var extra by remember(paneled) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (paneled) minOf(it, 0f) else it }) }
+        var dragging by remember { mutableStateOf(false) }
+        val tall = (rows + extra).dp.coerceIn(110.dp, most)
+        val height by animateDpAsState(tall, if (dragging) snap() else spring())
+        val size by rememberUpdatedState(Triple(tall, rows, most))
+        Transport(e, Modifier.pointerInput(paneled) {
+            var at = 0f
+            fun stop() { dragging = false; if (!paneled) Store.setSettings { it.copy(timelineExtra = extra) } }
+            detectVerticalDragGestures({ at = size.first.value; dragging = true }, ::stop, ::stop) { c, by ->
+                c.consume()
+                at -= by.toDp().value
+                extra = at.coerceIn(110f, size.third.value) - size.second
+            }
+        })
+        Timeline(e, Modifier.height(height), ::addVideo)
+        Box(Modifier.onSizeChanged { bottom = it.height }) {
         e.panel?.let { p ->
             Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -98,7 +136,8 @@ fun EditorScreen(project: Project, close: () -> Unit) {
                 PanelBody(e)
             }
         } ?: Tools(e, ::addVideo) { sheet = Sheet.MUSIC }
-    }
+        }
+    } }
     when (sheet) {
         Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> sheet = null; e.addWhenReady(m) }
         Sheet.EXPORT -> { e.end(); ExportSheet(e.project) { sheet = null } }
@@ -121,10 +160,12 @@ private fun timecode(p: Project, us: Long): String {
 }
 
 @Composable
-private fun Transport(e: Editor) {
+private fun Transport(e: Editor, modifier: Modifier) {
     val at by e.player.position.collectAsState()
     val playing by e.player.playing.collectAsState()
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxWidth().height(TRANSPORT)) {
+        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp).size(36.dp, 4.dp).background(Tone.Line, CircleShape).semantics { contentDescription = "Resize timeline" })
+        Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text(timecode(e.project, e.project.durationUs), style = MaterialTheme.typography.labelSmall, color = Tone.Dim)
@@ -138,6 +179,7 @@ private fun Transport(e: Editor) {
             val snap = e.project.snap.on
             IconBtn(Magnet, if (snap) "Snapping on" else "Snapping off", Modifier.width(38.dp), tint = if (snap) Tone.Scene else Tone.Dim, size = 22.dp) { e.edit { it.copy(snap = it.snap.copy(on = !snap)) } }
         }
+        }
     }
 }
 
@@ -146,7 +188,13 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
     val jobs by Jobs.running.collectAsState()
     val media by Store.media.collectAsState()
     val s = e.sound
-    Scroller(Modifier.padding(vertical = 4.dp), gap = 2.dp) {
+    Row(Modifier.padding(vertical = 4.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        // Stays put while the tools scroll
+        if (e.sel != Sel.None) Box(
+            Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).width(28.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(Tone.Raised).clickable(role = Role.Button) { e.select(Sel.None) },
+            Alignment.Center,
+        ) { Icon(Icons.Rounded.ChevronLeft, "Deselect", Modifier.size(22.dp)) }
+        Scroller(Modifier.weight(1f), gap = 2.dp) {
         when {
             s != null -> {
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
@@ -185,6 +233,7 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                 Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
                 Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.clips.isNotEmpty()) { e.split() }
             }
+        }
         }
     }
 }

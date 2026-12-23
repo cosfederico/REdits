@@ -35,7 +35,9 @@ object SongPlayer {
     private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(sound).setOnAudioFocusChangeListener({ if (it < 0) pause() }, main).build()
     private var player: MediaPlayer? = null
-    private var ready = false
+    private var ready by mutableStateOf(false)
+    /** A catalogue preview is still on its way from the network. */
+    val fetching get() = now?.let { it.preview && it.file == null } == true && !ready
     private var from = 0
 
     fun init(context: Context) { audio = context.getSystemService(AudioManager::class.java) }

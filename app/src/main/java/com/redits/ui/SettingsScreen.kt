@@ -85,7 +85,7 @@ fun SettingsScreen(modifier: Modifier) {
         Choice("Model", Models.speech.map { it.id to it.label }, s.speechModel) { v -> set { it.copy(speechModel = v) } }
         Choice("Language", Languages, s.language) { v -> set { it.copy(language = v) } }
         Choice("Template", listOf(null to "None") + templates.map { it.id to it.name }, s.template) { v -> set { it.copy(template = v) } }
-        SlideRow("Words", s.wordsPerCaption.toFloat(), 1f..12f, "${s.wordsPerCaption}") { v -> set { it.copy(wordsPerCaption = v.roundToInt()) } }
+        SlideRow("Words per caption", s.wordsPerCaption.toFloat(), 1f..12f, "${s.wordsPerCaption}") { v -> set { it.copy(wordsPerCaption = v.roundToInt()) } }
 
         Heading("Music")
         Choice("Source", MusicSource.entries.map { it to it.label }, s.musicSource) { v -> set { it.copy(musicSource = v) } }

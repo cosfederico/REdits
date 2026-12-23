@@ -107,6 +107,15 @@ class TimelineUiTest {
         assertEquals(3 * S, e.project.clips[0].outUs)
     }
 
+    @Test fun selectedClipComesOnScreen() {
+        tap(x(3 * S + S / 5), clipY)
+        assertEquals(Sel.OfClip("b"), e.sel)
+        assertEquals(3 * S, e.player.position.value)
+        tap(x(5 * S / 2), clipY)
+        assertEquals(Sel.OfClip("a"), e.sel)
+        assertEquals(3 * S - e.project.frameUs, e.player.position.value)
+    }
+
     @Test fun leftTrimCutsCaptionAndRestores() {
         tap(x(2 * S), clipY)
         val t = SystemClock.uptimeMillis(); val x0 = x(0) - 6 * d; val y = clipY

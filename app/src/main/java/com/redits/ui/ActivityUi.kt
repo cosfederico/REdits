@@ -1,5 +1,6 @@
 package com.redits.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.redits.work.JobEnd
 import com.redits.work.JobState
 import com.redits.work.Jobs
+import kotlinx.coroutines.delay
 
 /** When the list was last looked at; a failure after that puts a dot on the button. */
 private var seenAt by mutableLongStateOf(0L)
@@ -55,6 +58,7 @@ fun ActivityButton(modifier: Modifier = Modifier) {
 
 @Composable
 private fun Activity(running: List<JobState>, ended: List<JobEnd>) = Column(Modifier.fillMaxWidth().heightIn(min = 280.dp).navigationBarsPadding()) {
+    val now by produceState(SystemClock.elapsedRealtime()) { while (true) { delay(1000); value = SystemClock.elapsedRealtime() } }
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Activity", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         if (ended.isNotEmpty()) Pill("Clear", filled = false) { Jobs.clearEnded() }
@@ -62,7 +66,7 @@ private fun Activity(running: List<JobState>, ended: List<JobEnd>) = Column(Modi
     if (running.isEmpty() && ended.isEmpty()) Box(Modifier.fillMaxWidth().padding(56.dp), Alignment.Center) { Icon(Icons.Rounded.Notifications, null, Modifier.size(64.dp), tint = Tone.Line) }
     LazyColumn {
         items(running, { it.key }) { j ->
-            Entry(j.key, j.title, line(j.detail, if (j.waiting) "Waiting" else if (j.progress > 0f) "${(j.progress * 100).toInt()}%" else ""), Tone.Dim, {
+            Entry(j.key, j.title, line(j.detail, if (j.progress > 0f) "${(j.progress * 100).toInt()}%" else "", j.left(now)), Tone.Dim, {
                 val bar = Modifier.fillMaxWidth().padding(top = 8.dp)
                 if (j.progress > 0f) LinearProgressIndicator({ j.progress }, bar, color = Color.White, trackColor = Tone.Line, gapSize = 0.dp, drawStopIndicator = {})
                 else if (!j.waiting) LinearProgressIndicator(bar, color = Color.White, trackColor = Tone.Line, gapSize = 0.dp)
