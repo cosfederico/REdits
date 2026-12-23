@@ -1,0 +1,129 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). Every version is on the
+[releases page](https://github.com/cosfederico/REdits/releases) with its APK.
+
+## [1.6.4] - 2026-12-23
+
+### Added
+- The word markers of a selected caption run down over the clip and the music, so you can line a word up with the
+  waveform where it is spoken.
+- GPL-3.0 license, this changelog and a new README.
+
+### Fixed
+- A download you cancel no longer shows up as failed in the activity list.
+
+## [1.6.3] - 2026-12-23
+
+### Changed
+- Words are markers now. A word only has the moment it appears, so the old bubbles with a length are gone. Tap a
+  marker, then drag it between its neighbours. The first one moves the start of the caption.
+
+### Fixed
+- Splitting a caption several times could leave a piece with practically no length, which then blocked everything next
+  to it. Both halves of a split are at least 0.08 s long, and leftovers in existing projects are cleaned up when you
+  open them. Their words go to the caption they touch.
+
+## [1.6.2] - 2026-12-23
+
+### Changed
+- The playhead stays where you put it. Selecting or resizing something no longer moves it. Scrolling, snapping and
+  playback still do, and so does tapping a time in the caption text list.
+- Dragging the edge of a caption takes its first or last word along.
+
+### Fixed
+- Tapping a line in the caption text list closed the list when nothing was selected.
+
+## [1.6.1] - 2026-12-23
+
+### Changed
+- New order for the main tools: Video, Music, Captions, Style, Split, Snap, Levels, Add text.
+- The caption text list opens from the Captions panel.
+
+## [1.6.0] - 2026-12-23
+
+### Added
+- *Stay after phrase* in Settings: how long a caption remains after its last word when nothing follows. 2 s by default.
+- The Snap panel draws the range it searches on the timeline and marks where each caption would end.
+- A message says how many captions were snapped, or that nothing was in reach.
+
+### Changed
+- Snapping captions only moves ends that have a gap after them. Starts and words are never touched.
+
+### Fixed
+- The last word before a long silence lasted through all of it. With Whisper Base the next word could also start
+  seconds too early.
+
+## [1.5.1] - 2026-12-23
+
+### Changed
+- A project lasts as long as its last element. Music and captions go on over black after the video ends, in playback
+  and in the exported file.
+- Music peaks start at 15 % sensitivity.
+
+## [1.5.0] - 2026-12-23
+
+### Added
+- With snapping on, the playhead catches on beats, video cuts and clip edges.
+- Beats inside a song snap to cuts while you move or slide it. Cuts inside a clip snap to beats while you trim its start.
+
+### Changed
+- The playhead always sits on a whole frame.
+
+## [1.4.0] - 2026-12-23
+
+### Added
+- Time left for every running job, in the app and in the notification.
+- The selected clip, caption or word is outlined in the player.
+- Volume of a single clip can be set to a LUFS target. Drag the value to scroll it, or tap it for common targets.
+- Drag the timeline taller or shorter; the player takes the rest of the screen.
+- A button that stays in place next to the tools and deselects.
+- A "Fetching preview" message while a song preview loads.
+
+### Changed
+- Downloaded models are listed first. The others carry a download icon.
+
+## [1.3.0] - 2026-12-23
+
+### Added
+- Bookmarks for songs.
+- Downloaded, Bookmarked and Search tabs, in the library and in the music picker of a project.
+
+### Changed
+- Importing audio from the phone has a button with a name, and works from a project too.
+
+## [1.2.0] - 2026-12-23
+
+### Added
+- Activity list behind the bell: downloads, captions, voice isolation, analysis and exports, with progress and cancel.
+- 30 second previews, and a mini player for downloaded songs.
+- Buttons in Settings to clear songs, video cache and models.
+
+## [1.1.0] - 2026-12-23
+
+### Added
+- Lighter caption models: FastConformer 110M, Whisper Tiny and Parakeet 110M.
+- More voice models: Spleeter, MDX-NET 9703, MDX-NET Karaoke, Inst HQ 3 and Voc FT.
+- Voice isolation can run on the part of the file you use. If you trim further out later, only the missing part is added.
+- Audio fades.
+
+### Changed
+- Word starts are corrected for each model's own delay, and a word cannot start in silence.
+
+## [1.0.0] - 2026-12-23
+
+First complete version.
+
+### Added
+- Projects with their own resolution and frame rate, and a timeline with trimming, splitting, reordering and undo.
+- Crop at fixed ratios or freehand, brightness, contrast, saturation, unsharp mask and detail.
+- Automatic captions timed word by word on the phone, with 24 fonts, outline, shadow, five reveal styles and templates.
+- Music search through the Apple catalogue, downloads through yt-dlp, peak and beat detection.
+- Voice isolation with UVR models, running in the background.
+- Automatic detection of cuts inside a video, and snapping to cuts and beats.
+- Auto level to a LUFS target, and an output meter with a clipping light.
+- Export to H.264, HEVC, AV1 and VP9, as far as the phone has an encoder for them.
+
+## [0.1.0] - 2026-12-23
+
+The empty app: three tabs, the theme and the fonts. Nothing to edit with yet.

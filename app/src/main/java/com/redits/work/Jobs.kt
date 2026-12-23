@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,6 +85,8 @@ object Jobs {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                // Stopping a tool midway makes it complain; that is still the user's cancel
+                ensureActive()
                 Log.e("Jobs", "$key failed", e)
                 val why = e.message?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(140) ?: "failed"
                 end(why)

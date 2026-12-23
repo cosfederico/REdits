@@ -481,7 +481,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                     val l = px(at0.toDouble()); val q = px(at1.toDouble())
                     val tint = if (on) Color.White else Tone.Dim
                     clipRect(left = l, right = max(l, q - 3 * d)) { label(texts, w.text, l, r.wordTop + 3 * d, max(q - l, 14 * d), r.wordH, d, tint) }
-                    drawLine(tint, Offset(l, r.wordTop + 4 * d), Offset(l, r.wordTop + r.wordH), if (on) 3 * d else 1.5f * d)
+                    drawLine(tint, Offset(l, r.wordTop + 4 * d), Offset(l, r.clipTop), if (on) 3 * d else 1.5f * d)
                     drawCircle(tint, if (on) 6 * d else 3 * d, Offset(l, r.wordTop + 4 * d))
                 }
                 frame(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d)
@@ -542,6 +542,15 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                     label(texts, m?.name ?: "", left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }
                 if (on) frame(l, q, top, r.laneH, d)
+            }
+
+            // Down over the waveforms, so a word can be lined up with where it sounds
+            e.caption?.let { c ->
+                c.words.forEachIndexed { i, w ->
+                    val x = px(minOf(c.wordStart(i), c.endUs).toDouble())
+                    val on = w.id == e.word?.id
+                    if (x in 0f..size.width) drawLine(Color.White.copy(alpha = if (on) .9f else .45f), Offset(x, r.clipTop), Offset(x, r.bottom), if (on) 1.5f * d else d)
+                }
             }
         }
 
