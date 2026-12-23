@@ -76,7 +76,7 @@ object Music {
 
     fun downloaderVersion(context: Context): String? = runCatching { ready(context); YoutubeDL.getInstance().versionName(context.applicationContext) }.getOrNull()
 
-    fun download(context: Context, s: Song) = Jobs.start(key(s), s.title, Lane.NET) { progress ->
+    fun download(context: Context, s: Song) = Jobs.start(key(s), s.title, Lane.NET, s.artist) { progress ->
         requireNetwork(context)
         val set = Store.settings.value
         if (set.updateDownloader && System.currentTimeMillis() - set.downloaderUpdatedAt > 3 * 86_400_000L) runCatching { updateDownloader(context) }

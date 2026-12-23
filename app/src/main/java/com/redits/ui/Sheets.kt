@@ -150,7 +150,7 @@ fun ExportSheet(p: Project, close: () -> Unit) = Sheet(close) {
             Pill(if (busy) "Isolating voice" else "Export", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = format in formats && !busy) {
                 exported.update { it - p.id }
                 val app = context.applicationContext
-                Jobs.start(key, p.name, Lane.EXPORT) { progress -> Exporter.run(app, p, spec, progress).let { u -> exported.update { it + (p.id to u) } } }
+                Jobs.start(key, p.name, Lane.EXPORT, "Export") { progress -> Exporter.run(app, p, spec, progress).let { u -> exported.update { it + (p.id to u) } } }
             }
             files[p.id]?.let { u ->
                 Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {

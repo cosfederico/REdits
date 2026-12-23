@@ -36,7 +36,11 @@ enum class Lane(permits: Int) {
     val gate = Semaphore(permits)
 }
 
-data class JobState(val key: String, val title: String, val progress: Float)
+/** [detail] names what the job works on, when the title does not. */
+data class JobState(val key: String, val title: String, val detail: String, val progress: Float = 0f, val waiting: Boolean = true)
+
+/** A finished job, or a failed one when [error] is set. */
+class JobEnd(val key: String, val title: String, val detail: String, val error: String?, val at: Long = System.currentTimeMillis())
 
 /** Long work that outlives screens. A foreground service keeps the process alive while anything runs. */
 object Jobs {
@@ -44,29 +48,40 @@ object Jobs {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val handles = HashMap<String, Job>()
     private val _running = MutableStateFlow<Map<String, JobState>>(emptyMap())
+    private val _ended = MutableStateFlow<List<JobEnd>>(emptyList())
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val running: StateFlow<Map<String, JobState>> = _running
+    /** Newest first, for this run of the app. Cancelled jobs are left out. */
+    val ended: StateFlow<List<JobEnd>> = _ended
     val errors: SharedFlow<String> = _errors
 
     fun init(context: Context) { app = context.applicationContext }
 
     fun fail(message: String) { _errors.tryEmit(message) }
 
+    fun clearEnded() { _ended.value = emptyList() }
+
     /** Starts [block] unless a job with this key is already running. */
     @Synchronized
-    fun start(key: String, title: String, lane: Lane, block: suspend (progress: (Float) -> Unit) -> Unit) {
+    fun start(key: String, title: String, lane: Lane, detail: String = "", block: suspend (progress: (Float) -> Unit) -> Unit) {
         if (handles[key]?.isActive == true) return
-        _running.update { it + (key to JobState(key, title, 0f)) }
+        _running.update { it + (key to JobState(key, title, detail)) }
+        _ended.update { l -> l.filter { it.key != key } }
+        fun end(error: String?) = _ended.update { l -> (listOf(JobEnd(key, title, detail, error)) + l).take(50) }
         handles[key] = scope.launch(Dispatchers.IO) {
             try {
                 lane.gate.withPermit {
+                    _running.update { m -> m[key]?.let { m + (key to it.copy(waiting = false)) } ?: m }
                     block { p -> _running.update { m -> m[key]?.let { if (p - it.progress >= 0.005f || p < it.progress) m + (key to it.copy(progress = p)) else m } ?: m } }
                 }
+                end(null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 Log.e("Jobs", "$key failed", e)
-                fail("$title: ${e.message?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(140) ?: "failed"}")
+                val why = e.message?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(140) ?: "failed"
+                end(why)
+                fail("$title: $why")
             } finally {
                 _running.update { it - key }
             }

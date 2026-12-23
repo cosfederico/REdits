@@ -58,7 +58,10 @@ fun SettingsScreen(modifier: Modifier) {
     val scope = rememberCoroutineScope()
     fun set(f: (Settings) -> Settings) = Store.setSettings(f)
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-        Text("Settings", Modifier.padding(16.dp), style = MaterialTheme.typography.headlineMedium)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            ActivityButton()
+        }
 
         Heading("New projects")
         val sizes = listOf(1080 to 1920, 1920 to 1080, 1080 to 1080, 1080 to 1350, 2160 to 3840, 3840 to 2160)
