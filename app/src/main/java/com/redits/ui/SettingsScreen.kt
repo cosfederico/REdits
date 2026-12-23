@@ -99,6 +99,7 @@ fun SettingsScreen(modifier: Modifier) {
 
         Heading("Models")
         Choice("Voice isolation", Models.voice.map { it.id to it.label }, s.voiceModel) { v -> set { it.copy(voiceModel = v) } }
+        SwitchRow("Isolate cut only", s.voiceCutOnly) { v -> set { it.copy(voiceCutOnly = v) } }
         (Models.voice + Models.speech).forEach { ModelRow(it) }
         val cores = Runtime.getRuntime().availableProcessors()
         SlideRow("Threads", s.threads.toFloat(), 1f..cores.toFloat(), "${s.threads}") { v -> set { it.copy(threads = v.roundToInt()) } }

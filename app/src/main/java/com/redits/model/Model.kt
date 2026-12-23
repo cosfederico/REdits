@@ -71,6 +71,8 @@ interface Sound {
     val gainDb: Float
     val muted: Boolean
     val voiceOnly: Boolean
+    val fadeInUs: Long
+    val fadeOutUs: Long
     val durationUs: Long get() = outUs - inUs
 }
 
@@ -83,6 +85,8 @@ data class Clip(
     override val gainDb: Float = 0f,
     override val muted: Boolean = false,
     override val voiceOnly: Boolean = false,
+    override val fadeInUs: Long = 0,
+    override val fadeOutUs: Long = 0,
     val crop: Crop = Crop(),
     val fill: Boolean = false,
     val scale: Float = 1f,
@@ -104,6 +108,8 @@ data class AudioClip(
     override val gainDb: Float = 0f,
     override val muted: Boolean = false,
     override val voiceOnly: Boolean = false,
+    override val fadeInUs: Long = 0,
+    override val fadeOutUs: Long = 0,
     val markers: MarkerMode = MarkerMode.PEAKS,
     /** 0 keeps only the strongest transients, 1 keeps all of them. */
     val sensitivity: Float = 0.5f,
@@ -184,6 +190,9 @@ data class CaptionTrack(
 data class Template(val id: String = newId(), val name: String, val style: CaptionStyle)
 
 @Serializable
+data class Span(val from: Long, val to: Long)
+
+@Serializable
 data class Peak(val us: Long, val strength: Float)
 
 /** Per-file facts, shared by every project that uses the file. */
@@ -201,12 +210,17 @@ data class Media(
     val scenes: List<Long>? = null,
     val peaks: List<Peak>? = null,
     val beats: List<Long> = emptyList(),
+    /** Set by 1.0.0, which always isolated the whole file. */
     val hasVoice: Boolean = false,
+    /** Parts of voice.pcm that hold the isolated voice; the rest is still the original sound. */
+    val voiced: List<Span> = emptyList(),
     val song: Song? = null,
 ) {
     /** Size as displayed, after container rotation. */
     val displayWidth: Int get() = if (rotation % 180 == 0) width else height
     val displayHeight: Int get() = if (rotation % 180 == 0) height else width
+
+    val voice: List<Span> get() = if (hasVoice && voiced.isEmpty()) listOf(Span(0, durationUs)) else voiced
 }
 
 @Serializable

@@ -1,6 +1,8 @@
 package com.redits.model
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 enum class MarkerKind { CUT, SCENE, BEAT }
 data class Marker(val us: Long, val kind: MarkerKind)
@@ -26,8 +28,8 @@ fun Project.splitClip(us: Long): Project {
     val at = c.inUs + us - clipStart(i)
     if (at - c.inUs < frameUs / 2 || c.outUs - at < frameUs / 2) return this
     return copy(clips = clips.toMutableList().apply {
-        this[i] = c.copy(outUs = at)
-        add(i + 1, c.copy(id = newId(), inUs = at))
+        this[i] = c.copy(outUs = at, fadeOutUs = 0)
+        add(i + 1, c.copy(id = newId(), inUs = at, fadeInUs = 0))
     })
 }
 
@@ -36,7 +38,7 @@ fun Project.splitAudio(id: String, us: Long): Project {
     if (us - a.startUs < frameUs / 2 || a.endUs - us < frameUs / 2) return this
     val at = a.inUs + us - a.startUs
     return copy(audio = audio.flatMap {
-        if (it.id == id) listOf(a.copy(outUs = at), a.copy(id = newId(), startUs = us, inUs = at)) else listOf(it)
+        if (it.id == id) listOf(a.copy(outUs = at, fadeOutUs = 0), a.copy(id = newId(), startUs = us, inUs = at, fadeInUs = 0)) else listOf(it)
     })
 }
 
@@ -80,6 +82,31 @@ fun AudioClip.slide(deltaUs: Long, mediaUs: Long): AudioClip {
     val d = deltaUs.coerceIn(-inUs, (mediaUs - outUs).coerceAtLeast(-inUs))
     return copy(inUs = inUs + d, outUs = outUs + d)
 }
+
+/** Volume of a sound [us] after its start: equal-power fades, squeezed together when they do not both fit. */
+class Fade(private val length: Double, fadeIn: Double, fadeOut: Double) {
+    private val fit = if (fadeIn + fadeOut > length) length / (fadeIn + fadeOut) else 1.0
+    private val head = fadeIn * fit
+    private val tail = fadeOut * fit
+    val none = head <= 0 && tail <= 0
+
+    fun at(t: Double): Float {
+        val a = if (t < head) t / head else 1.0
+        val b = if (t > length - tail) (length - t) / tail else 1.0
+        return (sin(a.coerceIn(0.0, 1.0) * PI / 2) * sin(b.coerceIn(0.0, 1.0) * PI / 2)).toFloat()
+    }
+}
+
+/** Adds a span and joins the ones that touch. */
+fun List<Span>.with(s: Span): List<Span> = (this + s).sortedBy { it.from }.fold(emptyList()) { out, n ->
+    val l = out.lastOrNull()
+    if (l != null && n.from <= l.to) out.dropLast(1) + Span(l.from, maxOf(l.to, n.to)) else out + n
+}
+
+/** Parts of [s] not covered yet. Slivers below 10 ms do not count. */
+fun List<Span>.missing(s: Span): List<Span> = fold(listOf(s)) { left, c ->
+    left.flatMap { listOf(Span(it.from, minOf(it.to, c.from)), Span(maxOf(it.from, c.to), it.to)) }
+}.filter { it.to - it.from > 10_000 }
 
 /** Lane of each audio clip so overlapping ones stack. */
 fun lanes(audio: List<AudioClip>): Map<String, Int> {

@@ -26,40 +26,83 @@ class ModelTest {
         probe(app, id, Uri.fromFile(f), asset).also { Store.save(it); decodeAudio(app, it) {} }
     }
 
-    /** Signal-to-distortion ratio in dB of [x] against the clean voice. */
-    private fun sdr(x: Pcm, ref: Pcm): Double {
-        val n = minOf(x.frames, ref.frames).toInt()
+    /** Signal-to-distortion ratio in dB of [x] against the clean voice, between two frames. */
+    private fun sdr(x: Pcm, ref: Pcm, from: Long, to: Long): Double {
+        val n = minOf(x.frames, ref.frames, to).toInt()
         var xr = 0.0; var rr = 0.0; var xx = 0.0
-        for (i in 0 until n) { val a = x.data[i * 2].toDouble(); val b = ref.data[i * 2].toDouble(); xr += a * b; rr += b * b; xx += a * a }
+        for (i in from.toInt() until n) { val a = x.data[i * 2].toDouble(); val b = ref.data[i * 2].toDouble(); xr += a * b; rr += b * b; xx += a * a }
         val s = xr * xr / rr
         return 10 * log10(s / (xx - s))
     }
 
-    private fun isolate(id: String) = runBlocking {
+    /** Isolates seconds 3 to 6 only, first checking that nothing outside changed. */
+    private fun isolate(id: String, better: Double = 8.0) = runBlocking {
         val clean = load("test-voice", "voice.ogg"); val mix = load("test-mix", "mix.m4a")
+        Store.mediaFile(mix.id, "voice.pcm").delete(); Store.forgetPcm(mix.id)
         val m = Models.voice.first { it.id == id }
         Models.fetch(app, m) {}
         val t = System.nanoTime()
-        VoiceIsolator.run(mix.id, m, 8) {}
-        val before = sdr(Store.pcm(mix.id, false)!!, Store.pcm(clean.id, false)!!)
-        val after = sdr(Store.pcm(mix.id, true)!!, Store.pcm(clean.id, false)!!)
-        Log.i("EngineTest", "$id sdr $before -> $after in ${(System.nanoTime() - t) / 1_000_000} ms")
-        assertTrue(after > before + 8)
+        VoiceIsolator.run(mix.id, listOf(Span(3_000_000, 6_000_000)), m, 8) {}
+        val cut = (System.nanoTime() - t) / 1_000_000
+        val ref = Store.pcm(clean.id, false)!!; val orig = Store.pcm(mix.id, false)!!
+        Store.pcm(mix.id, true)!!.let { v ->
+            assertEquals(orig.frames, v.frames)
+            for (f in listOf(48_000L, 100_000L, 400_000L)) assertEquals(orig.data[(f * 2).toInt()], v.data[(f * 2).toInt()])
+            assertTrue(sdr(v, ref, 144_000, 288_000) > sdr(orig, ref, 144_000, 288_000) + better)
+        }
+        val media = Store.media.value.getValue(mix.id)
+        assertTrue(media.voice.missing(Span(3_000_000, 6_000_000)).isEmpty())
+        VoiceIsolator.run(mix.id, media.voice.missing(Span(0, media.durationUs)), m, 8) {}
+        assertTrue(Store.media.value.getValue(mix.id).voice.missing(Span(0, media.durationUs)).isEmpty())
+        val v = Store.pcm(mix.id, true)!!
+        val after = sdr(v, ref, 0, ref.frames)
+        // A click at a seam would be a jump far above anything in the speech itself
+        val seam = listOf(120_000, 312_000).maxOf { s -> (s - 2000..s + 2000).maxOf { kotlin.math.abs(v.data[it * 2] - v.data[it * 2 - 2]) } }
+        Log.i("EngineTest", "$id ${m.bytes / 1_000_000} MB: 3 s cut in $cut ms, sdr ${"%.1f".format(sdr(orig, ref, 0, ref.frames))} -> ${"%.1f".format(after)}, seam step $seam")
+        assertTrue(after > sdr(orig, ref, 0, ref.frames) + better)
+        assertTrue("$seam", seam < 4000)
     }
 
-    @Test fun mdxNetIsolatesVoice() = isolate("mdx-net-9482")
-    @Test fun kimIsolatesVoice() = isolate("kim-vocal-2")
+    @Test fun spleeter() = isolate("spleeter", 6.0)
+    @Test fun mdxNet9703() = isolate("mdx-net-9703")
+    @Test fun mdxNet9482() = isolate("mdx-net-9482")
+    @Test fun mdxNetKaraoke() = isolate("mdx-net-kara")
+    @Test fun instHq3() = isolate("inst-hq-3")
+    @Test fun vocFt() = isolate("voc-ft")
+    @Test fun kimVocal2() = isolate("kim-vocal-2")
 
-    @Test fun whisperTimesWords() = runBlocking {
-        val v = load("test-voice", "voice.ogg")
-        val m = Models.speech.first { it.id == "whisper-base" }
+    private fun transcribe(id: String, asset: String = "voice.ogg"): List<Word> = runBlocking {
+        val v = load("test-$asset", asset)
+        val m = Models.speech.first { it.id == id }
         Models.fetch(app, m) {}
         val p = Project(name = "t", audio = listOf(AudioClip(mediaId = v.id, startUs = 1_000_000, inUs = 0, outUs = v.durationUs)))
         val t = System.nanoTime()
-        val words = Transcriber.run(app, p, m, "", 8) {}
-        Log.i("EngineTest", "whisper ${(System.nanoTime() - t) / 1_000_000} ms: " + words.joinToString(" ") { "${it.text}[${it.startUs / 1000}-${it.endUs / 1000}]" })
-        assertTrue(words.size > 10)
-        assertTrue(words.zipWithNext().all { (a, b) -> a.startUs <= b.startUs && a.endUs <= b.startUs + 60_000 })
-        assertTrue(words.first().startUs >= 1_000_000)
+        Transcriber.run(app, p, m, "", 8) {}.also { w ->
+            Log.i("EngineTest", "$id $asset ${(System.nanoTime() - t) / 1_000_000} ms: " + w.joinToString(" ") { "${it.text}[${it.startUs / 1000}-${it.endUs / 1000}]" })
+            assertTrue(w.zipWithNext().all { (a, b) -> a.startUs <= b.startUs && a.endUs <= b.startUs + 60_000 })
+            assertTrue(w.first().startUs >= 1_000_000)
+        }
+    }
+
+    /** Word starts of voice.ogg from the MFA forced aligner, in ms. */
+    private val truth = TRUTH.split(" ").map { it.split(":").let { (w, ms) -> w to ms.toLong() } }
+
+    private fun times(id: String, median: Long) {
+        fun key(w: String) = w.lowercase().filter { it.isLetter() }
+        val got = transcribe(id).groupBy { key(it.text) }.filter { it.value.size == 1 }
+        val off = truth.filter { t -> truth.count { it.first == t.first } == 1 }.mapNotNull { (w, ms) -> got[w]?.let { kotlin.math.abs(it[0].startUs / 1000 - 1000 - ms) } }.sorted()
+        Log.i("EngineTest", "$id: ${off.size} words, start off by median ${off[off.size / 2]} ms, worst ${off.last()} ms")
+        assertTrue(off.size >= 14); assertTrue(off[off.size / 2] <= median)
+    }
+
+    @Test fun whisperBase() = times("whisper-base", 90)
+    @Test fun whisperTiny() = times("whisper-tiny", 100)
+    @Test fun fastConformer() = times("fastconformer-110m", 110)
+    @Test fun parakeet110m() = times("parakeet-110m-en", 70)
+    @Test fun parakeetV3() = times("parakeet-v3", 70)
+    @Test fun italian() {
+        for (id in listOf("fastconformer-110m", "whisper-tiny", "parakeet-v3")) assertTrue(transcribe(id, "italian.ogg").size > 4)
     }
 }
+
+private const val TRUTH = "god:310 as:719 a:899 direct:939 consequence:1359 of:2069 the:2149 sin:2309 which:2669 man:2869 thus:3189 punished:3439 had:4289 given:4469 her:4749 a:4929 lovely:5089 child:5499 whose:6349 place:6519 was:6959 on:7129 that:7399 same:7589 dishonored:7969 bosom:8659 to:9170 connect:9260 her:9740 parent:9800 forever:10650"

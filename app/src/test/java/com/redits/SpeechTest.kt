@@ -1,12 +1,22 @@
 package com.redits
 
 import com.redits.data.findCuts
+import com.redits.ml.ModelFile
 import com.redits.ml.joinSpans
+import com.redits.ml.startOnSound
+import com.redits.ml.unpack
 import com.redits.ml.wordsOf
 import com.redits.model.Song
+import com.redits.model.Word
 import com.redits.music.mismatch
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import java.io.File
+import java.nio.file.Files
 
 class SpeechTest {
     @Test fun tokensBecomeTimedWords() {
@@ -14,6 +24,38 @@ class SpeechTest {
         assertEquals(listOf("Hello,", "wonderful", "world."), w.map { it.text })
         assertEquals(listOf(5_000_000L, 5_600_000L, 6_200_000L), w.map { it.startUs })
         assertEquals(listOf(5_400_000L, 6_200_000L, 6_600_000L), w.map { it.endUs })
+    }
+
+    @Test fun wordsStartOnSound() {
+        val audio = FloatArray(32_000) { if (it in 8_000 until 24_000) (if (it % 20 < 10) .3f else -.3f) else .001f }
+        fun w(from: Long, to: Long) = Word(text = "a", startUs = from, endUs = to)
+        val r = startOnSound(listOf(w(300_000, 900_000), w(1_000_000, 1_200_000), w(1_600_000, 1_900_000)), audio, 16_000)
+        assertEquals(listOf(500_000L, 1_000_000L, 1_600_000L), r.map { it.startUs })
+        // Never past the end of the word
+        assertEquals(300_000L, startOnSound(listOf(w(300_000, 510_000)), audio, 16_000)[0].startUs)
+    }
+
+    @Test fun lagIsTakenOut() {
+        val w = wordsOf("a b", listOf(" a", " b"), listOf(.1f, 1f), emptyList(), 1_000_000, 3_000_000, 200_000)
+        assertEquals(listOf(1_000_000L, 1_800_000L), w.map { it.startUs })
+    }
+
+    @Test fun pauseIsNotPartOfAWord() {
+        val w = wordsOf("ciao mondo", listOf(" ciao", " mondo"), listOf(0f, 3f), emptyList(), 0, 9_000_000)
+        assertTrue(w[0].endUs < 600_000); assertTrue(w[1].endUs < 3_700_000)
+    }
+
+    @Test fun unpackTakesOnlyWantedFiles() = runBlocking {
+        val dir = Files.createTempDirectory("tar").toFile()
+        val a = File(dir, "a.tar.bz2")
+        TarArchiveOutputStream(BZip2CompressorOutputStream(a.outputStream())).use { t ->
+            for ((n, b) in listOf("./x/model.onnx" to 300_000, "./x/big.wav" to 10, "./x/../../tokens.txt" to 5)) {
+                t.putArchiveEntry(TarArchiveEntry(n).apply { size = b.toLong() }); t.write(ByteArray(b) { it.toByte() }); t.closeArchiveEntry()
+            }
+        }
+        unpack(a, listOf(ModelFile("", "model.onnx", 300_000), ModelFile("", "tokens.txt", 5))) { File(dir, it) }
+        assertEquals(300_000L, File(dir, "model.onnx").length()); assertEquals(5L, File(dir, "tokens.txt").length())
+        assertEquals(3, dir.listFiles()!!.size)
     }
 
     @Test fun brokenBytesFallBackToText() {

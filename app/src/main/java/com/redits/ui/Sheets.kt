@@ -146,7 +146,8 @@ fun ExportSheet(p: Project, close: () -> Unit) = Sheet(close) {
             Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(16.dp)) {
                 listOf("$w×$h", fpsName(p.fps), clock(p.durationUs), "~" + megabytes(((mbps * 1e6 + kbps * 1e3) / 8 * p.durationUs / 1e6).toLong())).forEach { Text(it, color = Tone.Dim, style = MaterialTheme.typography.labelMedium) }
             }
-            Pill("Export", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = format in formats) {
+            val busy = p.mediaIds().any { "voice:$it" in jobs }
+            Pill(if (busy) "Isolating voice" else "Export", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = format in formats && !busy) {
                 exported.update { it - p.id }
                 val app = context.applicationContext
                 Jobs.start(key, p.name, Lane.EXPORT) { progress -> Exporter.run(app, p, spec, progress).let { u -> exported.update { it + (p.id to u) } } }

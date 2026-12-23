@@ -66,6 +66,8 @@ class Editor(private val context: Context, start: Project) {
     private var before: Project? = null
     private var saving: Job? = null
     private val waiting = mutableSetOf<String>()
+    private val tried = mutableSetOf<Pair<String, Span>>()
+    private var voices = emptyMap<String, List<Span>>()
 
     val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.clips.find { it.id == s.id } }
     val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
@@ -87,6 +89,10 @@ class Editor(private val context: Context, start: Project) {
         val media = Store.media.value
         waiting.filter { it in media }.forEach { waiting -= it; addAudio(media.getValue(it)) }
         val ids = project.mediaIds()
+        // The isolated waveform changes with every part that is added
+        val now = ids.associateWith { media[it]?.voice.orEmpty() }
+        now.filter { (id, v) -> v != voices[id] }.keys.forEach { waves.remove("$it/voice") }
+        voices = now
         withContext(Dispatchers.IO) {
             ids.flatMap { id ->
                 listOf("wave.bin" to id, "voice.bin" to "$id/voice").filter { (_, k) -> k !in waves }
@@ -95,6 +101,7 @@ class Editor(private val context: Context, start: Project) {
         }.let { (w, s) -> w.forEach { (k, v) -> waves[k] = v }; s.forEach { (k, v) -> strips[k] = v } }
         version++
         player.redraw()
+        extendVoice()
     }
 
     // ---- Editing
@@ -130,6 +137,7 @@ class Editor(private val context: Context, start: Project) {
         future.clear()
         project = project.copy(modifiedAt = System.currentTimeMillis())
         marks()
+        extendVoice()
     }
 
     private fun marks() { canUndo = past.isNotEmpty(); canRedo = future.isNotEmpty() }
@@ -162,7 +170,7 @@ class Editor(private val context: Context, start: Project) {
         /** Hands the result of a long job to the open editor, or to the saved project when it was closed meanwhile. */
         fun deliver(projectId: String, f: (Project) -> Project) {
             val open = current?.takeIf { it.project.id == projectId }
-            if (open != null) { open.waves.keys.removeAll { it.endsWith("/voice") }; open.edit(f); open.scope.launch { open.refresh() } }
+            if (open != null) open.edit(f)
             else Store.project(projectId)?.let { Store.save(f(it)) }
         }
     }
@@ -257,19 +265,49 @@ class Editor(private val context: Context, start: Project) {
         )
     }
 
-    fun isolate(model: String) {
+    private fun wanted(s: Sound): Span {
+        val whole = Store.media.value[s.mediaId]?.durationUs ?: s.outUs
+        return if (Store.settings.value.voiceCutOnly) Span(s.inUs, s.outUs) else Span(0, whole)
+    }
+
+    private fun covered(s: Sound) = Store.media.value[s.mediaId]?.voice.orEmpty().missing(Span(s.inUs, s.outUs)).isEmpty()
+
+    /** Switches the selected sound to its voice, isolating what is still missing. [redo] runs again with the chosen model. */
+    fun voiceOnly(redo: Boolean = false) {
         val s = sound ?: return
-        val m = Models.voice.first { it.id == model }
-        val pid = project.id
-        Jobs.start("voice:${s.mediaId}", "Voice", Lane.MODEL) { progress ->
+        setSound(voice = true); end()
+        val have = Store.media.value[s.mediaId]?.voice.orEmpty()
+        val parts = if (redo) listOf(wanted(s)) else if (covered(s)) emptyList() else have.missing(wanted(s))
+        if (parts.isNotEmpty()) isolate(s.mediaId, parts)
+    }
+
+    private fun isolate(mediaId: String, parts: List<Span>) {
+        tried += parts.map { mediaId to it }
+        val m = Models.voice.find { it.id == Store.settings.value.voiceModel } ?: Models.voice.last()
+        Jobs.start("voice:$mediaId", "Voice", Lane.MODEL) { progress ->
             val get = m.id !in Models.ready.value
             if (get) Models.fetch(context, m) { progress(it * 0.3f) }
-            VoiceIsolator.run(s.mediaId, m, Store.settings.value.threads) { progress(if (get) 0.3f + it * 0.7f else it) }
-            withContext(Dispatchers.Main) {
-                deliver(pid) { q ->
-                    q.copy(clips = q.clips.map { if (it.id == s.id) it.copy(voiceOnly = true) else it }, audio = q.audio.map { if (it.id == s.id) it.copy(voiceOnly = true) else it })
-                }
-            }
+            VoiceIsolator.run(mediaId, parts, m, Store.settings.value.threads) { progress(if (get) 0.3f + it * 0.7f else it) }
+        }
+    }
+
+    /** Longer trims can reach sound that was never isolated; that part is added on its own, once. */
+    private fun extendVoice() {
+        (project.clips + project.audio).filter { it.voiceOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
+            if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
+            val have = Store.media.value[id]?.voice ?: return@forEach
+            val parts = l.flatMap { have.missing(Span(it.inUs, it.outUs)) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
+            if (parts.isNotEmpty()) isolate(id, parts)
+        }
+    }
+
+    fun fade(fadeIn: Long? = null, fadeOut: Long? = null) {
+        val id = sound?.id ?: return
+        live { p ->
+            p.copy(
+                clips = p.clips.map { if (it.id == id) it.copy(fadeInUs = fadeIn ?: it.fadeInUs, fadeOutUs = fadeOut ?: it.fadeOutUs) else it },
+                audio = p.audio.map { if (it.id == id) it.copy(fadeInUs = fadeIn ?: it.fadeInUs, fadeOutUs = fadeOut ?: it.fadeOutUs) else it },
+            )
         }
     }
 

@@ -2,6 +2,7 @@ package com.redits.ml
 
 import android.content.Context
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
@@ -21,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.log10
 
 /** WhisperX-style pipeline: voice activity cuts the audio, a recogniser writes it, attention alignment times each word. */
 object Transcriber {
@@ -30,16 +32,16 @@ object Transcriber {
         val audio = listen(p)
         val spans = speech(context, audio)
         if (spans.isEmpty()) return emptyList()
-        val whisper = model.files.size == 3
         val asr = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
-            whisper = if (whisper) OfflineWhisperModelConfig(model.file(0).path, model.file(1).path, language, enableTokenTimestamps = true) else OfflineWhisperModelConfig(),
-            transducer = if (whisper) OfflineTransducerModelConfig() else OfflineTransducerModelConfig(model.file(0).path, model.file(1).path, model.file(2).path),
-            tokens = model.files.last().let { model.file(it.name).path },
-            modelType = if (whisper) "whisper" else "nemo_transducer",
+            whisper = if (model.kind == Kind.WHISPER) OfflineWhisperModelConfig(model.file(0).path, model.file(1).path, language, enableTokenTimestamps = true) else OfflineWhisperModelConfig(),
+            transducer = if (model.kind == Kind.TDT) OfflineTransducerModelConfig(model.file(0).path, model.file(1).path, model.file(2).path) else OfflineTransducerModelConfig(),
+            nemo = if (model.kind == Kind.CTC) OfflineNemoEncDecCtcModelConfig(model.file(0).path) else OfflineNemoEncDecCtcModelConfig(),
+            tokens = model.file(model.files.lastIndex).path,
+            modelType = when (model.kind) { Kind.WHISPER -> "whisper"; Kind.TDT -> "nemo_transducer"; else -> "nemo_ctc" },
             numThreads = threads,
         )))
         try {
-            return spans.flatMapIndexed { i, (from, to) ->
+            val words = spans.flatMapIndexed { i, (from, to) ->
                 currentCoroutineContext().ensureActive()
                 progress(i.toFloat() / spans.size)
                 val s = asr.createStream()
@@ -47,9 +49,10 @@ object Transcriber {
                     s.acceptWaveform(audio.copyOfRange(from, to), HZ)
                     asr.decode(s)
                     val r = asr.getResult(s)
-                    wordsOf(r.text, r.tokens.asList(), r.timestamps.asList(), r.durations.asList(), from * 1_000_000L / HZ, to * 1_000_000L / HZ)
+                    wordsOf(r.text, r.tokens.asList(), r.timestamps.asList(), r.durations.asList(), from * 1_000_000L / HZ, to * 1_000_000L / HZ, model.lagMs * 1000L)
                 } finally { s.release() }
             }
+            return startOnSound(words, audio, HZ)
         } finally { asr.release() }
     }
 
@@ -97,6 +100,27 @@ object Transcriber {
     }
 }
 
+/** A word reported during silence starts where the sound does, if that is within 0.4 s. */
+fun startOnSound(words: List<Word>, audio: FloatArray, hz: Int): List<Word> {
+    val step = hz / 100
+    val level = FloatArray(audio.size / step) { k ->
+        var e = 0f
+        for (i in k * step until (k + 1) * step) e += audio[i] * audio[i]
+        10 * log10(e / step + 1e-10f)
+    }
+    if (level.isEmpty()) return words
+    val sorted = level.sortedArray()
+    val quiet = sorted[sorted.size / 10]
+    val loud = quiet + (sorted[(sorted.size - 1) * 95 / 100] - quiet) * 0.35f
+    return words.mapIndexed { i, w ->
+        val k = (w.startUs / 10_000).toInt()
+        val on = (k..k + 40).firstOrNull { it in level.indices && level[it] > loud } ?: return@mapIndexed w
+        val us = on * 10_000L
+        val limit = minOf(w.endUs, words.getOrNull(i + 1)?.startUs ?: Long.MAX_VALUE) - 30_000
+        if (on > k && us < limit) w.copy(startUs = us) else w
+    }
+}
+
 fun joinSpans(spans: List<Pair<Int, Int>>, max: Int): List<Pair<Int, Int>> = buildList {
     spans.forEach { s ->
         val l = lastOrNull()
@@ -105,11 +129,11 @@ fun joinSpans(spans: List<Pair<Int, Int>>, max: Int): List<Pair<Int, Int>> = bui
 }
 
 /** Groups recogniser tokens into words. A token that starts with a space starts a word. */
-fun wordsOf(text: String, tokens: List<String>, starts: List<Float>, durations: List<Float>, offsetUs: Long, endUs: Long): List<Word> {
+fun wordsOf(text: String, tokens: List<String>, starts: List<Float>, durations: List<Float>, offsetUs: Long, endUs: Long, lagUs: Long = 0): List<Word> {
     val n = minOf(tokens.size, starts.size)
     val plain = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (plain.isEmpty()) return emptyList()
-    fun at(i: Int) = (offsetUs + (starts[i] * 1_000_000).toLong()).coerceIn(offsetUs, endUs)
+    fun at(i: Int) = (offsetUs + (starts[i] * 1_000_000).toLong() - lagUs).coerceIn(offsetUs, endUs)
     class Group(var text: String, val first: Int) { var stop = -1 }
     val groups = mutableListOf<Group>()
     for (i in 0 until n) {
@@ -135,7 +159,8 @@ fun wordsOf(text: String, tokens: List<String>, starts: List<Float>, durations: 
         val end = when {
             durations.size >= n -> at(lastToken) + (durations[lastToken] * 1_000_000).toLong()
             g.stop >= 0 -> at(g.stop)
-            else -> next
+            // No end known: a pause after the word must not count as part of it
+            else -> minOf(next, start + 250_000 + 60_000L * g.text.length)
         }.coerceAtMost(next)
         Word(text = names[k], startUs = start, endUs = end.coerceIn(minOf(start + 60_000, maxOf(next, start + 1)), maxOf(next, start + 60_000)))
     }

@@ -1,5 +1,6 @@
 package com.redits.audio
 
+import com.redits.model.Fade
 import com.redits.model.Project
 import com.redits.model.Sound
 import java.io.File
@@ -16,7 +17,7 @@ class Pcm(file: File) {
     val frames: Long = (data.limit() / 2).toLong()
 
     /** Adds [count] frames from [first] into [out], ignoring anything outside the file. */
-    fun addTo(out: FloatArray, outFrame: Int, first: Long, count: Int, gain: Float, tmp: ShortArray) {
+    fun addTo(out: FloatArray, outFrame: Int, first: Long, count: Int, gain: Float, tmp: ShortArray, fade: Fade? = null, fadeFrame: Long = 0) {
         val a = maxOf(first, 0L)
         val b = minOf(first + count, frames)
         if (b <= a) return
@@ -24,7 +25,13 @@ class Pcm(file: File) {
         data.duplicate().apply { position((a * 2).toInt()) }.get(tmp, 0, n)
         val o = (outFrame + (a - first).toInt()) * 2
         val g = gain / 32768f
-        for (i in 0 until n) out[o + i] += tmp[i] * g
+        if (fade == null || fade.none) { for (i in 0 until n) out[o + i] += tmp[i] * g; return }
+        val t = fadeFrame + a - first
+        for (i in 0 until n / 2) {
+            val k = g * fade.at((t + i).toDouble())
+            out[o + i * 2] += tmp[i * 2] * k
+            out[o + i * 2 + 1] += tmp[i * 2 + 1] * k
+        }
     }
 
     fun mono(first: Long, out: FloatArray) {
@@ -62,7 +69,7 @@ class Mixer(private val pcm: (mediaId: String, voice: Boolean) -> Pcm?) {
         val b = minOf(to, first + count)
         if (b <= a) return
         val src = pcm(s.mediaId, s.voiceOnly) ?: return
-        src.addTo(out, (a - first).toInt(), usToFrames(s.inUs) + a - from, (b - a).toInt(), dbToGain(s.gainDb), tmp)
+        src.addTo(out, (a - first).toInt(), usToFrames(s.inUs) + a - from, (b - a).toInt(), dbToGain(s.gainDb), tmp, Fade((to - from).toDouble(), usToFrames(s.fadeInUs).toDouble(), usToFrames(s.fadeOutUs).toDouble()), a - from)
     }
 
     fun loudness(s: Sound): Loudness {

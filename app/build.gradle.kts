@@ -57,6 +57,8 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     implementation("k2fsa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    // The version youtubedl-android is built against
+    implementation("org.apache.commons:commons-compress:1.12")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.7.0")
