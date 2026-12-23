@@ -202,15 +202,22 @@ class TimelineUiTest {
         assertEquals(3.5, e.project.captions.items[0].startUs / 1e6, .01)
     }
 
-    @Test fun wordEdgeMovesAlone() {
+    @Test fun wordMarkerMovesAlone() {
         tap(x(S), captionY)
         assertEquals("c", e.caption?.id)
         tap(x(3 * S / 2), wordY)
         assertEquals("w2", e.word?.id)
-        drag(x(2 * S) + 6 * d, wordY, x(2 * S) + 6 * d - 24 * d)
-        val w = e.project.captions.items[0].words
-        assertTrue("${w[1]}", abs(w[1].endUs - 1_600_000) < 60_000)
-        assertEquals(S, w[1].startUs); assertEquals(2 * S, w[2].startUs)
-        assertEquals(S / 2, e.project.captions.items[0].startUs)
+        drag(x(S) + 6 * d, wordY, x(S) + 6 * d + 24 * d)
+        val c = e.project.captions.items[0]
+        assertEquals(1.4, c.words[1].startUs / 1e6, .06)
+        assertEquals(S / 2, c.words[0].startUs); assertEquals(2 * S, c.words[2].startUs)
+        assertEquals(S / 2 to 5 * S / 2, c.startUs to c.endUs)
+    }
+
+    @Test fun repeatedSplitsStayUsable() {
+        scene.onActivity { e.select(Sel.OfCaption("c")); repeat(6) { _ -> e.project.captions.items.forEach { e.select(Sel.OfCaption(it.id)); e.splitCaption() } } }
+        val l = e.project.captions.items
+        assertEquals(listOf("w1", "w2", "w3"), l.map { it.text })
+        assertTrue("$l", l.all { it.endUs - it.startUs >= MIN_CAPTION_US })
     }
 }

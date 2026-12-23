@@ -79,7 +79,7 @@ private sealed interface Hit {
     data class OnClip(val id: String, val edge: Int) : Hit
     data class OnAudio(val id: String, val edge: Int) : Hit
     data class OnCaption(val id: String, val edge: Int) : Hit
-    data class OnWord(val id: String, val word: String, val edge: Int) : Hit
+    data class OnWord(val id: String, val word: String) : Hit
 }
 
 /** Where rows sit, in pixels from the top. */
@@ -151,9 +151,16 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         }
         e.caption?.let { c ->
             if (o.y in r.wordTop..r.wordTop + r.wordH) {
-                val w = e.word
-                if (w != null) edge(w.startUs, w.endUs, true)?.let { return Hit.OnWord(c.id, w.id, it) }
-                c.words.forEach { q -> edge(q.startUs, q.endUs, false)?.let { return Hit.OnWord(c.id, q.id, 0) } }
+                val xs = c.words.indices.map { px(minOf(c.wordStart(it), c.endUs).toDouble()) }
+                if (xs.isNotEmpty() && o.x in xs[0] - grab..px(c.endUs.toDouble()) + grab) {
+                    // The selected marker is easy to catch, but never at the cost of its neighbours
+                    val i = c.words.indexOfFirst { it.id == e.word?.id }
+                    if (i >= 0) {
+                        val room = listOfNotNull(xs.getOrNull(i - 1), xs.getOrNull(i + 1)).minOfOrNull { abs(it - xs[i]) / 2 } ?: grab
+                        if (abs(o.x - xs[i]) <= room.coerceIn(8 * d, grab)) return Hit.OnWord(c.id, c.words[i].id)
+                    }
+                    return Hit.OnWord(c.id, c.words[max(0, xs.indexOfLast { it <= o.x + 6 * d })].id)
+                }
             }
         }
         if (r.captions && o.y in r.capTop..r.capTop + r.capH) {
@@ -346,7 +353,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         val from = usAt(start.x)
                         if (h.edge != 0) drag(start.x) { x ->
                             val t = snap((if (h.edge < 0) c.startUs else c.endUs) + usAt(x) - from, fixed)
-                            e.liveTrack { track.place(if (h.edge < 0) c.copy(startUs = min(t, c.endUs - p0.frameUs)) else c.copy(endUs = max(t, c.startUs + p0.frameUs)), p0.frameUs) }
+                            e.liveTrack { track.place(if (h.edge < 0) c.copy(startUs = min(t, c.endUs - MIN_CAPTION_US)) else c.copy(endUs = max(t, c.startUs + MIN_CAPTION_US))) }
                         } else if (beyondSlop(start) == true) drag(start.x) { x -> e.liveTrack { track.move(c, snap(c.startUs + usAt(x) - from, fixed)) } }
                         else { tap(h, e, add); return@awaitEachGesture }
                         release()
@@ -356,31 +363,9 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                     h is Hit.OnWord && h.word == e.word?.id -> {
                         val c = e.caption!!
                         val i = c.words.indexOfFirst { it.id == h.word }
-                        val w = c.words[i]
-                        val lo = c.words.getOrNull(i - 1)?.startUs?.plus(p0.frameUs) ?: c.startUs
-                        val hi = c.words.getOrNull(i + 1)?.endUs?.minus(p0.frameUs) ?: c.endUs
-                        val from = usAt(start.x)
-                        if (h.edge == 0 && beyondSlop(start) != true) { tap(h, e, add); return@awaitEachGesture }
-                        drag(start.x) { x ->
-                            val moved = usAt(x) - from
-                            val s: Long; val t: Long
-                            when (h.edge) {
-                                -1 -> { s = snap(w.startUs + moved, fixed).coerceIn(min(lo, w.startUs), w.endUs - p0.frameUs); t = w.endUs }
-                                1 -> { s = w.startUs; t = snap(w.endUs + moved, fixed).coerceIn(w.startUs + p0.frameUs, max(hi, w.startUs + p0.frameUs)) }
-                                else -> { val len = w.endUs - w.startUs; s = snap(w.startUs + moved, fixed).coerceIn(min(lo, w.startUs), max(lo, hi - len)); t = s + len }
-                            }
-                            // Neighbours give way so words never overlap
-                            e.liveTrack { p0.captions.edit(c.id) { q ->
-                                q.copy(words = q.words.mapIndexed { k, v ->
-                                    when (k) {
-                                        i -> v.copy(startUs = s, endUs = t)
-                                        i - 1 -> v.copy(endUs = min(v.endUs, s))
-                                        i + 1 -> v.copy(startUs = max(v.startUs, t), endUs = max(v.endUs, t + 1))
-                                        else -> v
-                                    }
-                                })
-                            } }
-                        }
+                        val from = usAt(start.x) - min(c.wordStart(i), c.endUs)
+                        if (beyondSlop(start) != true) { tap(h, e, add); return@awaitEachGesture }
+                        drag(start.x) { x -> e.liveTrack { p0.captions.moveWord(c.id, i, snap(usAt(x) - from, fixed), p0.frameUs) } }
                         release()
                         return@awaitEachGesture
                     }
@@ -488,14 +473,17 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 p.captions.landing(i, e.markers, settings.snapWindowMs * 1000L, p.frameUs)?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.capTop), Offset(x, r.bottom), 2 * d) }
             }
             e.caption?.let { c ->
-                c.words.forEach { w ->
-                    if (!seen(w.startUs, w.endUs)) return@forEach
+                // A word has no length here, only the moment it appears
+                c.words.forEachIndexed { i, w ->
+                    val at0 = minOf(c.wordStart(i), c.endUs); val at1 = c.words.getOrNull(i + 1)?.startUs?.coerceIn(at0, c.endUs) ?: c.endUs
+                    if (!seen(at0, at1)) return@forEachIndexed
                     val on = w.id == e.word?.id
-                    block(px(w.startUs.toDouble()), px(w.endUs.toDouble()), r.wordTop, r.wordH, d, if (on) Color.White else Tone.Raised) { l, width ->
-                        label(texts, w.text, l, r.wordTop, width, r.wordH, d, if (on) Color.Black else Color.White)
-                    }
+                    val l = px(at0.toDouble()); val q = px(at1.toDouble())
+                    val tint = if (on) Color.White else Tone.Dim
+                    clipRect(left = l, right = max(l, q - 3 * d)) { label(texts, w.text, l, r.wordTop + 3 * d, max(q - l, 14 * d), r.wordH, d, tint) }
+                    drawLine(tint, Offset(l, r.wordTop + 4 * d), Offset(l, r.wordTop + r.wordH), if (on) 3 * d else 1.5f * d)
+                    drawCircle(tint, if (on) 6 * d else 3 * d, Offset(l, r.wordTop + 4 * d))
                 }
-                e.word?.let { frame(px(it.startUs.toDouble()), px(it.endUs.toDouble()), r.wordTop, r.wordH, d) }
                 frame(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d)
             }
 

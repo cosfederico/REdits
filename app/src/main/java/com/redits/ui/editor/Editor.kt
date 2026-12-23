@@ -43,7 +43,8 @@ enum class Panel { CROP, ADJUST, VOLUME, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPT
 enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All") }
 
 /** State and actions of one open project. Main thread only. */
-class Editor(private val context: Context, start: Project) {
+class Editor(private val context: Context, saved: Project) {
+    private val start = saved.tidy()
     private val scope: CoroutineScope = MainScope()
     var project by mutableStateOf(start); private set
     var sel by mutableStateOf<Sel>(Sel.None); private set
@@ -131,6 +132,7 @@ class Editor(private val context: Context, start: Project) {
     fun end() {
         val b = before ?: return
         before = null
+        project.tidy().let { if (it != project) set(it) }
         if (b == project) return
         past += b.copy()
         if (past.size > 200) past.removeFirst()
@@ -384,7 +386,7 @@ class Editor(private val context: Context, start: Project) {
         val start = if (next != null && next.startUs <= t) next.endUs else t
         val limit = p.captions.items.firstOrNull { it.startUs >= start }?.startUs ?: Long.MAX_VALUE
         val end = minOf(start + 1_500_000, limit)
-        if (end - start < p.frameUs) return
+        if (end - start < MIN_CAPTION_US) return say("No room for text here")
         val c = Caption(startUs = start, endUs = end, words = listOf(Word(text = "Text", startUs = start, endUs = end)))
         track { q -> q.copy(items = (q.items + c).sortedBy { it.startUs }) }
         select(Sel.OfCaption(c.id))
@@ -394,8 +396,9 @@ class Editor(private val context: Context, start: Project) {
     /** Before the selected word, or at the word under the playhead. */
     fun splitCaption() {
         val c = caption ?: return
-        val i = word?.let { w -> c.words.indexOfFirst { it.id == w.id } } ?: c.words.indices.firstOrNull { it > 0 && c.wordStart(it) >= now } ?: c.words.lastIndex
-        track { it.split(c.id, i) }
+        val i = word?.let { w -> c.words.indexOfFirst { it.id == w.id } }?.takeIf { it > 0 } ?: c.words.indices.firstOrNull { it > 0 && c.wordStart(it) >= now } ?: c.words.lastIndex
+        val new = project.captions.split(c.id, i)
+        if (new == project.captions) say("Too short to split") else track { new }
     }
 
     fun mergeCaption() { caption?.let { c -> track { it.mergeWithNext(c.id) } } }

@@ -187,6 +187,41 @@ class TimelineTest {
         assertEquals(t, t.place(c))
     }
 
+    private fun three() = Caption(id = "c", startUs = S, endUs = 5 * S / 2, words = words("a", "b", "c").map { it.copy(startUs = it.startUs + S, endUs = it.endUs + S) })
+
+    @Test fun splitsNeverLeaveSlivers() {
+        // The last word starts after the caption ends, as in captions that were cut short
+        val c = three().copy(endUs = 2 * S)
+        var t = CaptionTrack(items = listOf(c)).split("c", 2)
+        assertEquals(listOf(S to 2 * S - MIN_CAPTION_US, 2 * S - MIN_CAPTION_US to 2 * S), t.items.map { it.startUs to it.endUs })
+        repeat(5) { n -> t.items.forEach { t = t.split(it.id, 1 + n % 2) } }
+        assertTrue(t.items.all { it.endUs - it.startUs >= MIN_CAPTION_US }); assertEquals("a b c", t.items.joinToString(" ") { it.text })
+        val short = CaptionTrack(items = listOf(three().copy(endUs = S + 100_000)))
+        assertEquals(short, short.split("c", 1))
+    }
+
+    @Test fun sliversGoAwayAndKeepTheirWords() {
+        val a = caption("a", 0, S); val sliver = caption("x", S, S + 1); val b = caption("b", 2 * S, 3 * S)
+        assertEquals(listOf("a x" to S + 1, "b" to 3 * S), CaptionTrack(items = listOf(a, sliver, b)).tidy().items.map { it.text to it.endUs })
+        assertEquals(listOf("x b"), CaptionTrack(items = listOf(caption("x", 2 * S - 1, 2 * S), b)).tidy().items.map { it.text })
+        assertEquals(listOf("b"), CaptionTrack(items = listOf(caption("x", S, S + 1), b)).tidy().items.map { it.text })
+        val p = two.copy(clips = two.clips + Clip("s", "m", 0, 5), audio = listOf(AudioClip("m", "s", 0, 0, 9), AudioClip("n", "s", 0, 0, S)), captions = CaptionTrack(items = listOf(b)))
+        assertEquals(listOf("a", "b"), p.tidy().clips.map { it.id }); assertEquals(listOf("n"), p.tidy().audio.map { it.id })
+        assertEquals(two, two.tidy())
+    }
+
+    @Test fun wordMarkersMoveBetweenNeighbours() {
+        val t = CaptionTrack(items = listOf(three()))
+        fun starts(q: CaptionTrack) = q.items[0].words.map { it.startUs }
+        assertEquals(listOf(S, S + 700_000, 2 * S), starts(t.moveWord("c", 1, S + 700_000, 1000)))
+        assertEquals(S + 700_000, t.moveWord("c", 1, S + 700_000, 1000).items[0].words[0].endUs)
+        assertEquals(listOf(S, 2 * S - 1000, 2 * S), starts(t.moveWord("c", 1, 9 * S, 1000)))
+        assertEquals(listOf(S, S + 1000, 2 * S), starts(t.moveWord("c", 1, 0, 1000)))
+        // The first one is the start of the caption
+        val first = t.moveWord("c", 0, S / 2, 1000).items[0]
+        assertEquals(S / 2, first.startUs); assertEquals(S / 2, first.words[0].startUs); assertEquals(5 * S / 2, first.endUs)
+    }
+
     @Test fun styleScopes() {
         val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")), caption("d", S, 2 * S)))
         val big: (CaptionStyle) -> CaptionStyle = { it.copy(size = 100f) }
