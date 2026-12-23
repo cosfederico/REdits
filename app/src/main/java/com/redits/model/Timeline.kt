@@ -26,7 +26,7 @@ fun Project.splitClip(us: Long): Project {
     val i = clipIndexAt(us)
     val c = clips.getOrNull(i) ?: return this
     val at = c.inUs + us - clipStart(i)
-    if (at - c.inUs < frameUs / 2 || c.outUs - at < frameUs / 2) return this
+    if (at - c.inUs < frameUs * 9 / 10 || c.outUs - at < frameUs * 9 / 10) return this
     return copy(clips = clips.toMutableList().apply {
         this[i] = c.copy(outUs = at, fadeOutUs = 0)
         add(i + 1, c.copy(id = newId(), inUs = at, fadeInUs = 0))
@@ -35,7 +35,7 @@ fun Project.splitClip(us: Long): Project {
 
 fun Project.splitAudio(id: String, us: Long): Project {
     val a = audio.find { it.id == id } ?: return this
-    if (us - a.startUs < frameUs / 2 || a.endUs - us < frameUs / 2) return this
+    if (us - a.startUs < frameUs * 9 / 10 || a.endUs - us < frameUs * 9 / 10) return this
     val at = a.inUs + us - a.startUs
     return copy(audio = audio.flatMap {
         if (it.id == id) listOf(a.copy(outUs = at, fadeOutUs = 0), a.copy(id = newId(), startUs = us, inUs = at, fadeInUs = 0)) else listOf(it)
@@ -53,7 +53,7 @@ fun Project.withClips(new: List<Clip>, follow: Boolean): Project {
             val from = if (c.startUs >= l.old.first) maxOf(s.startUs, l.new.first) else maxOf(s.startUs, 0)
             val to = if (c.endUs <= l.old.last + 1) minOf(s.endUs, l.new.last + 1) else s.endUs
             val words = s.words.filter { it.endUs > from && it.startUs < to }
-            if (words.isEmpty() || to <= from) null else s.copy(startUs = from, endUs = to, words = words)
+            if (words.isEmpty() || to - from < MIN_CAPTION_US * 9 / 10) null else s.copy(startUs = from, endUs = to, words = words)
         }
     }
     return copy(clips = new, captions = captions.copy(items = moved.sortedBy { it.startUs }.withoutOverlap()))
@@ -227,13 +227,60 @@ fun CaptionTrack.move(c: Caption, startUs: Long): CaptionTrack {
     return edit(c.id) { c.shift(s - c.startUs) }
 }
 
+/** Cuts before [word]. Both halves stay long enough to see and grab; a caption too short for that is left alone. */
 fun CaptionTrack.split(id: String, word: Int): CaptionTrack = copy(items = items.flatMap { c ->
-    if (c.id != id || word !in 1..c.words.lastIndex) listOf(c)
+    if (c.id != id || word !in 1..c.words.lastIndex || c.endUs - c.startUs < 2 * MIN_CAPTION_US) listOf(c)
     else {
-        val at = c.wordStart(word).coerceIn(c.startUs + 1, c.endUs - 1)
-        listOf(c.copy(endUs = at, words = c.words.take(word)), c.copy(id = newId(), startUs = at, words = c.words.drop(word)))
+        val at = c.wordStart(word).coerceIn(c.startUs + MIN_CAPTION_US, c.endUs - MIN_CAPTION_US)
+        val tail = c.words.drop(word).map { w -> maxOf(w.startUs, at).let { w.copy(startUs = it, endUs = maxOf(w.endUs, it + 1)) } }
+        listOf(c.copy(endUs = at, words = c.words.take(word)), c.copy(id = newId(), startUs = at, words = tail))
     }
 })
+
+/** Moves the moment word [i] appears, between its neighbours. The first word appears with the caption, so it takes the caption's start along. */
+fun CaptionTrack.moveWord(id: String, i: Int, us: Long, min: Long): CaptionTrack {
+    val c = items.find { it.id == id } ?: return this
+    if (i == 0) return place(c.copy(startUs = us))
+    val old = c.words[i]
+    val next = c.words.getOrNull(i + 1)?.startUs ?: c.endUs
+    val lo = c.wordStart(i - 1) + min
+    val s = us.coerceIn(lo, maxOf(lo, next - min))
+    return edit(id) { it.copy(words = it.words.mapIndexed { k, w ->
+        when (k) {
+            i -> w.copy(startUs = s, endUs = w.endUs.coerceIn(s + 1, maxOf(next, s + 1)))
+            // How long a word is heard only shows up in pauses, and there was none if they touched
+            i - 1 -> w.copy(endUs = if (w.endUs >= old.startUs) s else minOf(w.endUs, s))
+            else -> w
+        }
+    }) }
+}
+
+private val Caption.tiny get() = words.isEmpty() || endUs - startUs < MIN_CAPTION_US * 9 / 10
+
+/** Captions too short to see or grab give their words to a neighbour they touch, or go away. */
+fun CaptionTrack.tidy(): CaptionTrack {
+    var t = this
+    while (true) {
+        val i = t.items.indexOfFirst { it.tiny }
+        if (i < 0) return t
+        val c = t.items[i]
+        fun touch(a: Caption?, b: Caption?) = a != null && b != null && b.startUs - a.endUs < 1000
+        t = when {
+            c.words.isEmpty() -> t.copy(items = t.items - c)
+            touch(t.items.getOrNull(i - 1), c) -> t.mergeWithNext(t.items[i - 1].id)
+            touch(c, t.items.getOrNull(i + 1)) -> t.mergeWithNext(c.id)
+            else -> t.copy(items = t.items - c)
+        }
+    }
+}
+
+/** Leaves out whatever became too short to handle: clips and songs under a frame, tiny captions. */
+fun Project.tidy(): Project {
+    val short = frameUs * 9 / 10
+    val c = clips.filter { it.durationUs >= short }
+    val p = if (c.size == clips.size) this else withClips(c, true)
+    return p.copy(audio = p.audio.filter { it.durationUs >= short }, captions = p.captions.tidy())
+}
 
 fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {
     val i = items.indexOfFirst { it.id == id }
