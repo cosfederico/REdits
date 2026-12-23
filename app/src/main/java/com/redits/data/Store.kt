@@ -41,7 +41,7 @@ data class Settings(
     val loop: Boolean = false,
     val detectCuts: Boolean = true,
     val sceneSensitivity: Float = 0.5f,
-    val beatSensitivity: Float = 0.5f,
+    val beatSensitivity: Float = 0.15f,
     val snapWindowMs: Int = 250,
     val speechModel: String = "whisper-base",
     val language: String = "",
