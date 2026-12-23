@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -124,7 +125,7 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
         }
         fun matches(s: Song) = query.isBlank() || "${s.title} ${s.artist}".contains(query.trim(), true)
         val listed = if (tab == BOOKMARKED) bookmarks.filter(::matches) else found.orEmpty()
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) { LazyColumn(Modifier.fillMaxSize()) {
             // Downloads still on their way
             items(jobs.values.filter { it.key.startsWith("song:") && tab == DOWNLOADED }, { it.key }) { j ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -156,6 +157,14 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
                         else if (found!!.isEmpty()) Text("No results", color = Tone.Dim)
                     }
                 }
+            }
+        }
+            if (SongPlayer.fetching) Row(
+                Modifier.align(Alignment.BottomCenter).padding(12.dp).background(Color.White, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = Color.Black, strokeWidth = 2.dp)
+                Text("Fetching preview", color = Color.Black, style = MaterialTheme.typography.labelLarge)
             }
         }
         if (use != null) MiniPlayer()
