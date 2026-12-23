@@ -3,6 +3,7 @@ package com.redits.engine
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
@@ -10,7 +11,9 @@ import android.opengl.GLES30
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import android.view.Surface
+import java.util.concurrent.ConcurrentHashMap
 
 fun MediaFormat.int(key: String, or: Int): Int = if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(or) else or
 
@@ -27,7 +30,12 @@ class VideoSource(context: Context, uri: Uri) {
     private val extractor = MediaExtractor().apply { setDataSource(context, uri, null) }
     private val texture = SurfaceTexture(false)
     private val surface = Surface(texture)
-    private val codec: MediaCodec
+    private val format: MediaFormat
+    private val decoders: ArrayDeque<String>
+    private var name = ""
+    private var codec: MediaCodec
+    private var proven = false
+    private var soughtUs = 0L
     private val info = MediaCodec.BufferInfo()
     private var held: Out? = null
     private var next: Out? = null
@@ -45,33 +53,68 @@ class VideoSource(context: Context, uri: Uri) {
         val track = extractor.track("video/")
         check(track >= 0) { "No video track" }
         extractor.selectTrack(track)
-        val format = extractor.getTrackFormat(track)
+        format = extractor.getTrackFormat(track)
         // The renderer applies rotation itself, decoders disagree on whether they do
         format.setInteger(MediaFormat.KEY_ROTATION, 0)
         val transfer = format.int(MediaFormat.KEY_COLOR_TRANSFER, 0)
         if (Build.VERSION.SDK_INT >= 31 && (transfer == MediaFormat.COLOR_TRANSFER_HLG || transfer == MediaFormat.COLOR_TRANSFER_ST2084))
             format.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
         texture.setOnFrameAvailableListener({ synchronized(lock) { arrived++; lock.notifyAll() } }, callbacks)
-        codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        try {
-            codec.configure(format, surface, null, 0)
-            codec.start()
-        } catch (e: Exception) {
-            codec.release(); surface.release(); texture.release(); extractor.release()
+        val mime = format.getString(MediaFormat.KEY_MIME)!!
+        decoders = ArrayDeque(MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { c -> !c.isEncoder && c.supportedTypes.any { it.equals(mime, true) } }.map { it.name }.sortedBy { it in broken })
+        try { codec = start() } catch (e: Exception) {
+            surface.release(); texture.release(); extractor.release()
             throw e
+        }
+    }
+
+    /** Opens the first decoder that accepts the format. */
+    private fun start(): MediaCodec {
+        while (true) {
+            name = decoders.removeFirstOrNull() ?: error("No decoder for this video")
+            val c = MediaCodec.createByCodecName(name)
+            try {
+                c.configure(format, surface, null, 0)
+                c.start()
+                return c
+            } catch (e: IllegalStateException) { c.release(); broken += name }
+            catch (e: IllegalArgumentException) { c.release(); broken += name }
         }
     }
 
     private fun seek(us: Long) {
         held = null; next = null
-        codec.flush()
-        extractor.seekTo(us, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        inputDone = false; outputDone = false
+        soughtUs = us
+        try { codec.flush() } catch (e: IllegalStateException) { replace(e) }
+        rewind()
         shownUs = NONE; coverFrom = NONE
     }
 
-    /** Next decoded frame, or null at the end of the stream. */
+    /** Next decoded frame, or null at the end of the stream. A decoder that dies before its first frame is replaced. */
     private fun dequeue(): Out? {
+        while (true) try {
+            return decode()?.also { proven = true }
+        } catch (e: IllegalStateException) {
+            replace(e)
+            rewind()
+        }
+    }
+
+    private fun rewind() {
+        extractor.seekTo(soughtUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        inputDone = false; outputDone = false
+    }
+
+    private fun replace(e: IllegalStateException) {
+        if (proven || decoders.isEmpty()) throw e
+        Log.w("VideoSource", "$name failed, trying ${decoders.first()}", e)
+        broken += name
+        codec.release()
+        codec = start()
+    }
+
+    private fun decode(): Out? {
         val deadline = System.nanoTime() + 4_000_000_000
         while (!outputDone) {
             if (!inputDone) {
@@ -160,6 +203,7 @@ class VideoSource(context: Context, uri: Uri) {
 
     private companion object {
         const val NONE = Long.MIN_VALUE
+        val broken: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val callbacks = Handler(HandlerThread("frames").apply { start() }.looper)
     }
 }

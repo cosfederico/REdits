@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.opengl.GLES30.*
 import android.opengl.GLUtils
+import android.util.Log
 import com.redits.caption.CaptionPainter
 import com.redits.model.Adjust
 import com.redits.model.Clip
@@ -99,7 +100,8 @@ class FrameRenderer(private val context: Context) {
         if (clip.id in slots) return
         slots[clip.id] = Slot(m.id, opener.submit<VideoSource?> {
             // A file that was moved or revoked renders as black instead of taking the editor down
-            runCatching { VideoSource(context, Uri.parse(m.uri)).also { it.prepare(at) } }.getOrNull()
+            runCatching { VideoSource(context, Uri.parse(m.uri)).also { it.prepare(at) } }
+                .onFailure { Log.e("FrameRenderer", "Cannot open ${m.name}", it) }.getOrNull()
         })
     }
 

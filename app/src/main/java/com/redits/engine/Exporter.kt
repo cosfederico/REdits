@@ -26,6 +26,9 @@ import kotlin.math.roundToInt
 data class ExportSpec(val format: VideoFormat, val width: Int, val height: Int, val mbps: Float, val audioKbps: Int)
 
 object Exporter {
+    /** Android's AAC encoder puts two frames of silence before the sound and MediaMuxer does not mark them. */
+    private const val AAC_PRIMING_PACKETS = 2
+
     /** Project size scaled so its short side is [side] (0 keeps it), rounded to even numbers. */
     fun size(p: Project, side: Int): Pair<Int, Int> {
         val k = if (side == 0) 1.0 else side.toDouble() / min(p.width, p.height)
@@ -76,7 +79,8 @@ object Exporter {
         }
     }
 
-    private class Track(val codec: MediaCodec) {
+    private class Track(val codec: MediaCodec, var skip: Int = 0) {
+        val shiftUs = framesToUs(skip * 1024L)
         var index = -1
         var done = false
         val waiting = ArrayDeque<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
@@ -84,7 +88,8 @@ object Exporter {
 
     private suspend fun encode(context: Context, p: Project, s: ExportSpec, muxer: MediaMuxer, progress: (Float) -> Unit) {
         val video = Track(MediaCodec.createByCodecName(checkNotNull(encoder(s)) { "Format not supported" }))
-        val audio = Track(MediaCodec.createEncoderByType(if (s.format.webm) MediaFormat.MIMETYPE_AUDIO_OPUS else MediaFormat.MIMETYPE_AUDIO_AAC))
+        val audio = Track(MediaCodec.createEncoderByType(if (s.format.webm) MediaFormat.MIMETYPE_AUDIO_OPUS else MediaFormat.MIMETYPE_AUDIO_AAC),
+            if (s.format.webm) 0 else AAC_PRIMING_PACKETS)
         val tracks = listOf(video, audio)
         val info = MediaCodec.BufferInfo()
         var started = false
@@ -102,7 +107,8 @@ object Exporter {
                 }
                 if (i < 0) return
                 val b = t.codec.getOutputBuffer(i)!!
-                if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && t.skip-- <= 0) {
+                    info.presentationTimeUs = maxOf(0, info.presentationTimeUs - t.shiftUs)
                     b.position(info.offset); b.limit(info.offset + info.size)
                     if (started) muxer.writeSampleData(t.index, b, info)
                     else t.waiting += ByteBuffer.allocateDirect(info.size).put(b).apply { flip() } to
