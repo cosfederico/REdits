@@ -109,7 +109,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     val thumbs = remember { LruCache<Pair<String, Int>, ImageBitmap>(300) }
     val add by rememberUpdatedState(onAdd)
 
-    // While trimming, the view stays put and only the preview jumps to the edge being cut
+    // While something is dragged the view can be somewhere else than the playhead
     var held by remember { mutableStateOf<Double?>(null) }
     var down by remember { mutableFloatStateOf(0f) }
     var drop by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -227,6 +227,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
             val push = if (!scroll || !armed) 0f else if (x < zone) x - zone else if (x > width - zone) x - (width - zone) else 0f
             if (push != 0f) held = (held!! + push / d / e.zoom * 1e6 * 0.15).coerceIn(0.0, e.project.durationUs * 1.0 + 1e6)
             if (ev != null || push != 0f) move(x)
+            // Scrolling is the one thing that takes the playhead along
+            if (push != 0f) e.player.seek(held!!.toLong())
         }
     }
 
@@ -280,7 +282,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                                 val to = (near ?: (out - p0.toFrame((out - want).toLong() + (fit?.shift ?: 0)))).coerceIn(0, out - p0.frameUs)
                                 held = view0 - (to - c.inUs)
                                 e.trimClip(c.id, to, out)
-                                e.player.seek(s)
+                                // The picture under the playhead stays, unless the trim reaches it
+                                if (view0 >= s) e.player.seek(max(s, held!!.toLong()))
                             }
                         } else {
                             val marks = (fixed.filter { it.kind == MarkerKind.BEAT || it.us < s } +
@@ -288,7 +291,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                             drag(start.x) { x ->
                                 val end = snap(usAt(x) - grab, marks).coerceIn(s + p0.frameUs, s + length - c.inUs)
                                 e.trimClip(c.id, c.inUs, c.inUs + end - s)
-                                e.player.seek(end - p0.frameUs)
                             }
                         }
                         release()
@@ -308,7 +310,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                                     if (h.edge < 0) { val s = t.coerceIn(max(0L, a.startUs - a.inUs), a.endUs - p0.frameUs); a.copy(startUs = s, inUs = a.inUs + s - a.startUs) }
                                     else a.copy(outUs = a.inUs + (t - a.startUs).coerceIn(p0.frameUs, length - a.inUs))
                                 }
-                                e.player.seek(t)
                             }
                             release()
                             return@awaitEachGesture
@@ -346,7 +347,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         if (h.edge != 0) drag(start.x) { x ->
                             val t = snap((if (h.edge < 0) c.startUs else c.endUs) + usAt(x) - from, fixed)
                             e.liveTrack { track.place(if (h.edge < 0) c.copy(startUs = min(t, c.endUs - p0.frameUs)) else c.copy(endUs = max(t, c.startUs + p0.frameUs)), p0.frameUs) }
-                            e.player.seek(if (h.edge < 0) t else t - p0.frameUs)
                         } else if (beyondSlop(start) == true) drag(start.x) { x -> e.liveTrack { track.move(c, snap(c.startUs + usAt(x) - from, fixed)) } }
                         else { tap(h, e, add); return@awaitEachGesture }
                         release()
@@ -380,7 +380,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                                     }
                                 })
                             } }
-                            e.player.seek(if (h.edge > 0) t - p0.frameUs else s)
                         }
                         release()
                         return@awaitEachGesture
@@ -564,16 +563,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 }
 
 private fun tap(h: Hit, e: Editor, add: () -> Unit) {
-    // What gets selected should be on screen
-    fun show(from: Long, to: Long) { if (e.project.sample(e.player.position.value) !in from until to) e.player.seek(e.project.toFrame(from)) }
-    (h as? Hit.OnClip)?.takeIf { it.id != e.clip?.id }?.let { c ->
-        val i = e.project.clips.indexOfFirst { it.id == c.id }
-        val from = e.project.clipStart(i); val to = from + e.project.clips[i].durationUs
-        // The near end, so the timeline moves as little as possible
-        if (e.player.position.value >= to) e.player.seek(to - e.project.frameUs) else show(from, to)
-    }
-    e.project.captions.items.find { it.id == (h as? Hit.OnCaption)?.id }?.let { show(it.startUs, it.endUs) }
-    e.caption?.words?.find { it.id == (h as? Hit.OnWord)?.word }?.let { show(it.startUs, it.endUs) }
     when (h) {
         Hit.Add -> add()
         Hit.Empty -> e.select(Sel.None)

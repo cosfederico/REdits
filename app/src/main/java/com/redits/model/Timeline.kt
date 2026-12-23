@@ -194,13 +194,28 @@ fun Caption.reveal(us: Long, style: CaptionStyle): FloatArray {
 
 fun CaptionTrack.edit(id: String, f: (Caption) -> Caption): CaptionTrack = copy(items = items.map { if (it.id == id) f(it) else it })
 
-/** Keeps [c] between its neighbours and at least [min] long. */
+/**
+ * Gives the caption the start and end of [c], kept between its neighbours. The first and last word go along with the edge
+ * they touch, so an edge stops [min] before it would swallow its word.
+ */
 fun CaptionTrack.place(c: Caption, min: Long = MIN_CAPTION_US): CaptionTrack {
     val i = items.indexOfFirst { it.id == c.id }
+    val old = items.getOrNull(i) ?: return this
     val lo = items.getOrNull(i - 1)?.endUs ?: 0L
     val hi = items.getOrNull(i + 1)?.startUs ?: Long.MAX_VALUE
-    val s = c.startUs.coerceIn(lo, maxOf(lo, hi - min))
-    return edit(c.id) { c.copy(startUs = s, endUs = c.endUs.coerceIn(minOf(s + min, hi), hi)) }
+    val words = old.words.toMutableList()
+    var s = old.startUs; var e = old.endUs
+    if (c.startUs != s) {
+        val most = minOf(words.getOrNull(1)?.startUs ?: maxOf(e, c.endUs), words.firstOrNull()?.takeIf { words.size > 1 }?.endUs ?: Long.MAX_VALUE) - min
+        s = c.startUs.coerceIn(lo, maxOf(lo, most))
+        if (words.isNotEmpty()) words[0] = words[0].copy(startUs = s)
+    }
+    if (c.endUs != e) {
+        val least = maxOf(words.lastOrNull()?.startUs ?: s, s) + min
+        e = c.endUs.coerceIn(minOf(least, hi), hi)
+        if (words.isNotEmpty()) words[words.lastIndex] = words.last().copy(endUs = e)
+    }
+    return edit(c.id) { c.copy(startUs = s, endUs = e, words = words) }
 }
 
 /** Moves a whole caption with its words, stopping at the neighbours. */

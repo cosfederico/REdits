@@ -148,7 +148,8 @@ class Editor(private val context: Context, start: Project) {
         if (s == sel) return
         val same = s::class == sel::class
         sel = s
-        if (!same) panel = null
+        // The text list selects the caption being typed in
+        if (!same && !(panel == Panel.TEXT && s is Sel.OfCaption)) panel = null
         push()
     }
 
@@ -387,7 +388,6 @@ class Editor(private val context: Context, start: Project) {
         val c = Caption(startUs = start, endUs = end, words = listOf(Word(text = "Text", startUs = start, endUs = end)))
         track { q -> q.copy(items = (q.items + c).sortedBy { it.startUs }) }
         select(Sel.OfCaption(c.id))
-        if (start != t) player.seek(start)
         open(Panel.TEXT)
     }
 

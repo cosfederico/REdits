@@ -170,6 +170,23 @@ class TimelineTest {
         assertEquals(3 * S, t.move(b, 9 * S).items[1].words[0].startUs)
     }
 
+    @Test fun edgeWordsFollowTheCaption() {
+        // Words a, b, c of half a second each
+        val c = Caption(id = "c", startUs = S, endUs = S + 3 * S / 2, words = words("a", "b", "c").map { it.copy(startUs = it.startUs + S, endUs = it.endUs + S) })
+        val t = CaptionTrack(items = listOf(c))
+        fun times(q: Caption) = q.words.map { it.startUs to it.endUs }
+        val mid = times(c)[1]
+        val longer = t.place(c.copy(endUs = 4 * S), 1000).items[0]
+        assertEquals(listOf(times(c)[0], mid, 2 * S to 4 * S), times(longer)); assertEquals(4 * S, longer.endUs)
+        assertEquals(2 * S + 100_000, t.place(c.copy(endUs = 2 * S + 100_000), 1000).items[0].words[2].endUs)
+        val earlier = t.place(c.copy(startUs = 0), 1000).items[0]
+        assertEquals(listOf(0L to 3 * S / 2, mid, times(c)[2]), times(earlier))
+        // An edge cannot pass its own word
+        assertEquals(2 * S + 1000, t.place(c.copy(endUs = S), 1000).items[0].let { q -> assertEquals(q.endUs, q.words[2].endUs); q.endUs })
+        assertEquals(3 * S / 2 - 1000, t.place(c.copy(startUs = 3 * S), 1000).items[0].let { q -> assertEquals(q.startUs, q.words[0].startUs); q.startUs })
+        assertEquals(t, t.place(c))
+    }
+
     @Test fun styleScopes() {
         val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")), caption("d", S, 2 * S)))
         val big: (CaptionStyle) -> CaptionStyle = { it.copy(size = 100f) }

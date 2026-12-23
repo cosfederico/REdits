@@ -320,7 +320,8 @@ private fun TextPanel(e: Editor) {
         items(items, { it.id }) { c ->
             val on = c.id == e.caption?.id
             Row(Modifier.fillMaxWidth().background(if (on) Tone.Raised else Color.Transparent).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(clock(c.startUs), Modifier.width(44.dp), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
+                // Goes there; typing in a line does not
+                Text(clock(c.startUs), Modifier.clip(CircleShape).background(Tone.Line).clickable { e.player.seek(e.project.toFrame(c.startUs)) }.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall)
                 var field by remember(c.id) { mutableStateOf(TextFieldValue(c.text)) }
                 // Edits made elsewhere (undo, merge) win over what was typed
                 LaunchedEffect(c.text) { if (field.text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") != c.text) field = TextFieldValue(c.text, TextRange(c.text.length)) }
@@ -335,8 +336,8 @@ private fun TextPanel(e: Editor) {
                             if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text) } }
                         }
                     },
-                    Modifier.weight(1f).padding(vertical = 14.dp).onFocusChanged { f ->
-                        if (f.isFocused) { if (e.caption?.id != c.id) { e.select(Sel.OfCaption(c.id)); e.player.seek(e.project.toFrame(c.startUs)) } } else e.end()
+                    Modifier.weight(1f).padding(start = 10.dp, top = 14.dp, bottom = 14.dp).onFocusChanged { f ->
+                        if (f.isFocused) { if (e.caption?.id != c.id) e.select(Sel.OfCaption(c.id)) } else e.end()
                     },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
                 )

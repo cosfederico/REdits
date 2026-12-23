@@ -161,13 +161,23 @@ class TimelineUiTest {
         assertEquals(3 * S, e.project.clips[0].outUs)
     }
 
-    @Test fun selectedClipComesOnScreen() {
-        tap(x(3 * S + S / 5), clipY)
-        assertEquals(Sel.OfClip("b"), e.sel)
-        assertEquals(3 * S, e.player.position.value)
-        tap(x(5 * S / 2), clipY)
-        assertEquals(Sel.OfClip("a"), e.sel)
-        assertEquals(3 * S - e.project.frameUs, e.player.position.value)
+    @Test fun playheadStaysWhenOthersMove() {
+        scene.onActivity { e.player.seek(S / 5) }
+        inst.waitForIdleSync(); SystemClock.sleep(200)
+        val at = e.player.position.value
+        scene.onActivity { e.open(Panel.TEXT); e.select(Sel.OfCaption("c")) }
+        assertEquals(Panel.TEXT, e.panel)
+        scene.onActivity { e.select(Sel.None) }
+        assertNull(e.panel)
+        inst.waitForIdleSync()
+        fun still(what: String) = assertEquals(what, at, e.player.position.value)
+        tap(x(3 * S + S / 5), clipY); assertEquals(Sel.OfClip("b"), e.sel); still("clip")
+        tap(x(S), captionY); assertEquals("c", e.caption?.id); still("caption")
+        tap(x(9 * S / 4), wordY); assertEquals("w3", e.word?.id); still("word")
+        drag(x(5 * S / 2) + 6 * d, captionY, x(5 * S / 2) + 6 * d - 12 * d); still("caption end")
+        val c = e.project.captions.items[0]
+        assertEquals(2.3, c.endUs / 1e6, .04); assertEquals(c.endUs, c.words.last().endUs)
+        tap(x(2 * S), clipY); drag(x(3 * S) + 6 * d, clipY, x(3 * S) + 6 * d - 25 * d); assertTrue(e.project.clips[0].outUs < 3 * S); still("clip end")
     }
 
     @Test fun leftTrimCutsCaptionAndRestores() {
