@@ -3,6 +3,37 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.0.0] - unreleased
+
+### Added
+- Texts independent of the captions. They overlap freely, each on its own row, and can be moved, resized, turned, split,
+  duplicated and put in front of or behind each other.
+- For captions and texts: gradients, backgrounds as a box or per line, opacity, nine blend modes, and animations in, out
+  and in a loop.
+- Text areas. Justify stretches the lines to both edges, Fit scales every line until the text fills the area. The area is
+  pulled at its sides in the preview. Captions share one area, or each has its own with *Sync area* off.
+- Styles for single words or groups of words: font, size, color, bold, italic, underline, strikethrough, outline, shadow
+  and background.
+- Capitals as typed, all, none, or at the start of the phrase, and a switch that hides punctuation.
+- Video downloads from links to YouTube, Instagram, TikTok and other sites, with a choice of quality, progress, cancel and
+  retry. The video is saved in Downloads, and the app offers to make a project of it.
+- Speed for songs from 0.5× to 2×, with the pitch going along. The song keeps its place, fades and cuts; beats and
+  waveform follow. With *Keep length* off the item gets longer or shorter instead.
+- An eye or a speaker left of every row of the timeline, to hide or mute it.
+- Retry for everything that failed, in the activity list.
+
+### Changed
+- *Text* is now *Edit Captions*, with buttons for Merge up, Merge down, Split and Delete. In the timeline they say Merge
+  left and Merge right.
+- *Add text* adds an independent text. New captions are added in the Captions panel.
+- Changing the style of the captions no longer resets words with a style of their own, and styling a chosen word changes
+  only that word, also with *Sync all* on.
+- The player gets more room while you type or change a style.
+
+### Fixed
+- Letters could get lost when typing fast in the caption list.
+- With equal words in one caption, deleting one could take the timing of another.
+
 ## [1.6.4] - 2026-12-23
 
 ### Added

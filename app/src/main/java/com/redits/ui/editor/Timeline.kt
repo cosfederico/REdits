@@ -621,7 +621,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         if (sees) (if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) else if (on) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
         (if (sees) (if (on) "Hide " else "Show ") else if (on) "Mute " else "Unmute ") + row,
         // At the left edge until the start of the row pushes it out
-        Modifier.offset { val r = rows(); val y = top(r); IntOffset(min(8 * d, px(0.0) - 52 * d).roundToInt(), if (y < r.ruler - tall * d) -10_000 else y.roundToInt()) }.size(44.dp, tall.dp),
+        Modifier.offset { val r = rows(); val y = top(r); IntOffset(min(8 * d, px(0.0) - 52 * d).roundToInt(), if (y < r.ruler) -10_000 else y.roundToInt()) }.size(44.dp, tall.dp),
         tint = if (on) Tone.Dim else Tone.Scene, size = 20.dp,
     ) { e.edit(change) }
     if (p.captions.items.isNotEmpty()) Switch("captions", true, !p.captions.hidden, { it.capTop }, 28) { it.copy(captions = it.captions.copy(hidden = !it.captions.hidden)) }

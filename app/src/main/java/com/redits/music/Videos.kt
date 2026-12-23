@@ -132,7 +132,7 @@ object Videos {
         val title = v.info.title?.trim().orEmpty().ifEmpty { "Video" }
         Jobs.start(key, title, Lane.NET, q.label) { progress ->
             YtDlp.prepare(context)
-            val dir = File(context.cacheDir, "videos/${key.substringAfter(':')}").apply { mkdirs() }
+            val dir = folder(context, key).apply { mkdirs() }
             try {
                 val info = File(dir, "info.json").apply { writeText(v.raw) }
                 val r = YoutubeDLRequest(emptyList<String>()).apply {
@@ -163,6 +163,14 @@ object Videos {
             }
         }
     }
+
+    private fun folder(context: Context, key: String) = File(context.cacheDir, "videos/${key.substringAfter(':')}")
+
+    /** Gives up on a failed download and what is there of it. */
+    fun forget(context: Context, key: String) { Jobs.clearEnded(key); folder(context, key).deleteRecursively() }
+
+    /** Parts of downloads that nobody can retry any more, and logins of runs that were killed. */
+    fun tidy(context: Context) { File(context.cacheDir, "videos").deleteRecursively(); Store.dir("tmp").deleteRecursively() }
 
     private enum class Kind { MP4, WEBM, OTHER }
 

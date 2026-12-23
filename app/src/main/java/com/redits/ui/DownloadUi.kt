@@ -165,6 +165,7 @@ private fun LoginDialog(site: String, close: () -> Unit, done: () -> Unit) = Dia
 fun VideoDownloads() {
     val running by Jobs.running.collectAsState()
     val ended by Jobs.ended.collectAsState()
+    val context = LocalContext.current
     Column {
         running.values.filter { it.key.startsWith(Videos.KEY) }.forEach { j ->
             Line(j.title, listOf(j.detail, if (j.progress > 0f) "${(j.progress * 100).toInt()}%" else "", j.left()).filter { it.isNotEmpty() }.joinToString("  ·  "), Tone.Dim, { Progress(j.progress, 28.dp) }) {
@@ -174,7 +175,7 @@ fun VideoDownloads() {
         ended.filter { it.key.startsWith(Videos.KEY) && it.error != null }.forEach { j ->
             Line(j.title, j.error.orEmpty(), Tone.Cut, { Icon(Icons.Rounded.Download, null, Modifier.size(20.dp), tint = Tone.Cut) }) {
                 IconBtn(Icons.Rounded.Refresh, "Retry", size = 20.dp, click = j.retry)
-                IconBtn(Icons.Rounded.Close, "Dismiss", size = 20.dp) { Jobs.clearEnded(j.key) }
+                IconBtn(Icons.Rounded.Close, "Dismiss", size = 20.dp) { Videos.forget(context, j.key) }
             }
         }
     }

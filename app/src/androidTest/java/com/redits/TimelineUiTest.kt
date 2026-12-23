@@ -276,6 +276,13 @@ class TimelineUiTest {
         drag(l, cy - .15f * h, l + .1f * w, y1 = cy - .05f * h)
         assertEquals(.6f, area().width, .02f); assertEquals(.2f, area().height, .02f); assertEquals(.55f, area().y, .01f)
         assertTrue("synced", e.project.captions.items.all { it.style == null })
+        // A chosen word does not get in the way
+        scene.onActivity { e.choose("w2") }
+        val right = mid + (area().x - .5f + area().width / 2) * w; val start = area().width
+        drag(right, top + area().y * h, right - .1f * w)
+        assertEquals(start - .1f, area().width, .02f); assertTrue(e.project.captions.items[0].words.all { it.style == null })
+        drag(right - .1f * w, top + area().y * h, right)
+        scene.onActivity { e.choose(null) }
         scene.onActivity { e.setSyncArea(false) }
         val before = e.project.captions.style
         drag(mid + (area().x - .5f) * w, top + (area().y + area().height / 2) * h, mid + (area().x - .5f) * w, y1 = top + (area().y + area().height / 2 + .1f) * h)

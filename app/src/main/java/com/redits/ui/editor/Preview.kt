@@ -173,7 +173,7 @@ private fun Touch(e: Editor) {
                 }
                 if (resize) {
                     // The opposite side stays where it is
-                    val s = e.style
+                    val s = e.whole
                     val by = (ev.changes.first().position - last).turned(-s.rotation)
                     last = ev.changes.first().position
                     val least = MIN_AREA * size.width; val low = MIN_AREA * size.height

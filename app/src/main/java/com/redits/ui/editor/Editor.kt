@@ -395,11 +395,14 @@ class Editor(private val context: Context, saved: Project) {
     /** Captions stay on the canvas, layers may hang over. */
     val areaLimit: Float get() = if (text != null) 3f else 1f
 
-    /** Resizes the area around a new centre. */
+    /** Style of the selected text itself, whatever words are chosen in it. */
+    val whole: CaptionStyle get() = text?.style ?: project.captions.let { t -> caption?.let(t::styleOf) ?: t.style }
+
+    /** Resizes the area around a new centre. It belongs to the text as a whole. */
     fun area(x: Float, y: Float, width: Float, height: Float) {
-        place(x, y, style.rotation)
-        val f = { s: CaptionStyle -> s.copy(width = width.coerceIn(MIN_AREA, areaLimit), height = height.coerceIn(MIN_AREA, areaLimit)) }
-        if (text != null) updateText { it.copy(style = f(it.style)) } else liveTrack { it.area(caption?.id, f) }
+        val dx = x - whole.x; val dy = y - whole.y
+        val f = { s: CaptionStyle -> s.copy(x = s.x + dx, y = s.y + dy, width = width.coerceIn(MIN_AREA, areaLimit), height = height.coerceIn(MIN_AREA, areaLimit)) }
+        if (text != null) updateText { it.restyle(emptySet(), f) } else liveTrack { it.area(caption?.id, f) }
     }
 
     fun setSyncArea(on: Boolean) = track { t -> t.syncArea(on, caption?.let(t::styleOf) ?: t.style) }
