@@ -168,8 +168,8 @@ class TimelineUiTest {
         scene.onActivity { e.player.seek(S / 5) }
         inst.waitForIdleSync(); SystemClock.sleep(200)
         val at = e.player.position.value
-        scene.onActivity { e.open(Panel.TEXT); e.select(Sel.OfCaption("c")) }
-        assertEquals(Panel.TEXT, e.panel)
+        scene.onActivity { e.open(Panel.LINES); e.select(Sel.OfCaption("c")) }
+        assertEquals(Panel.LINES, e.panel)
         scene.onActivity { e.select(Sel.None) }
         assertNull(e.panel)
         inst.waitForIdleSync()
@@ -343,13 +343,31 @@ class TimelineUiTest {
         fun texts() = e.project.captions.items.map { it.text }
         assertEquals(listOf("w1", "w2", "w3"), texts())
         val mid = e.project.captions.items[1].id
-        scene.onActivity { e.select(Sel.OfCaption(mid)); e.mergeCaption(false) }
+        scene.onActivity { e.mergeCaption(mid, false) }
         assertEquals(listOf("w1 w2", "w3"), texts()); assertEquals("w1 w2", e.caption?.text)
-        scene.onActivity { e.undo(); e.select(Sel.OfCaption(mid)); e.mergeCaption(true) }
+        scene.onActivity { e.undo(); e.mergeCaption(mid, true) }
         assertEquals(listOf("w1", "w2 w3"), texts()); assertEquals(mid, e.caption?.id)
         // Nothing on that side
-        scene.onActivity { e.mergeCaption(true) }; assertEquals(2, texts().size)
-        scene.onActivity { e.select(Sel.OfCaption("c")); e.mergeCaption(false) }; assertEquals(2, texts().size)
+        scene.onActivity { e.mergeCaption(mid, true) }; assertEquals(2, texts().size)
+        scene.onActivity { e.mergeCaption("c", false) }; assertEquals(2, texts().size)
+    }
+
+    @Test fun styleStaysOpenWhateverChanges() {
+        scene.onActivity { e.select(Sel.None); e.open(Panel.STYLE); e.restyle { it.copy(bold = true) }; e.end() }
+        assertEquals(Panel.STYLE, e.panel)
+        scene.onActivity { e.undo() }; assertEquals(Panel.STYLE, e.panel)
+        scene.onActivity { e.select(Sel.OfCaption("c")); e.open(Panel.STYLE); e.restyle { it.copy(bold = true) }; e.end() }
+        assertEquals(Panel.STYLE, e.panel)
+        // It was about that caption
+        scene.onActivity { e.delete() }; assertNull(e.panel)
+    }
+
+    @Test fun newCaptionGoesToThePlayhead() {
+        scene.onActivity { e.player.seek(S); e.addCaption() }
+        assertEquals(1, e.project.captions.items.size); assertNull(e.panel)
+        scene.onActivity { e.player.seek(3 * S); e.addCaption() }
+        val c = e.caption!!
+        assertEquals(3 * S to 5 * S, c.startUs to c.endUs); assertEquals(Panel.LINES, e.panel); assertEquals(c.id, e.fresh)
     }
 
     @Test fun repeatedSplitsStayUsable() {

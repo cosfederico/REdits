@@ -174,12 +174,32 @@ class TimelineTest {
         assertEquals(t.items[2], t.snapEnds(marks(3 * S - 50_000, 6 * S + 50_000), 200_000, 33_333, "b").items[2])
     }
 
-    @Test fun snappedEndSparesTheLastWordAndTheNextCaption() {
-        val t = CaptionTrack(items = listOf(phrase("a", S, S + 900_000, 2 * S), phrase("b", 2 * S + 150_000, 3 * S, 3 * S)))
-        assertEquals(S + 900_000..2 * S + 150_000, t.reach(0, S, 33_333))
-        // The nearest marker is inside the word, so the one behind it is taken
-        assertEquals(2 * S + 140_000, t.landing(0, marks(S + 890_000, 2 * S + 140_000, 2 * S + 160_000), S, 33_333))
-        assertNull(t.landing(0, marks(S + 890_000, 2 * S + 160_000), S, 33_333))
+    @Test fun endsSnapToBothSides() {
+        val t = CaptionTrack(items = listOf(phrase("a", S, 2 * S, 2 * S), phrase("b", 3 * S, 4 * S, 4 * S)))
+        assertEquals(2 * S - 200_000..2 * S + 200_000, t.reach(0, 200_000, 33_333))
+        // The nearer one wins, also when the caption gets shorter
+        val cut = t.snapEnds(marks(2 * S - 140_000, 2 * S + 150_000), 200_000, 33_333).items[0]
+        assertEquals(2 * S - 140_000, cut.endUs); assertEquals(cut.endUs, cut.words.last().endUs)
+        // Not over the next caption, and the last word still shows
+        assertEquals(S + MIN_CAPTION_US..3 * S, t.reach(0, 3 * S, 33_333))
+        assertNull(t.landing(0, marks(S + 70_000, 3 * S + 10_000), 3 * S, 33_333))
+    }
+
+    @Test fun newCaptionTakesTheGapAtThePlayhead() {
+        val p = Project(name = "p", clips = listOf(Clip(mediaId = "m", inUs = 0, outUs = 10 * S)), captions = CaptionTrack(items = listOf(phrase("a", S, 2 * S, 2 * S), phrase("b", 5 * S, 6 * S, 6 * S))))
+        assertNull(p.captionRoom(S)); assertNull(p.captionRoom(2 * S - 1))
+        assertEquals(Span(2 * S, 4 * S), p.captionRoom(2 * S))
+        assertEquals(Span(4 * S, 5 * S), p.captionRoom(4 * S))
+        // Nothing past the end of the video
+        assertEquals(Span(9 * S, 10 * S), p.captionRoom(9 * S)); assertNull(p.captionRoom(10 * S))
+    }
+
+    @Test fun typedWordsShareTheTimeEvenly() {
+        val new = Caption(startUs = S, endUs = 3 * S, words = listOf(Word(text = "Text", startUs = S, endUs = 3 * S)))
+        val typed = "one two  three four".indices.fold(new) { c, i -> c.retext("one two  three four".take(i + 1)) }
+        assertEquals(listOf("one", "two", "three", "four"), typed.words.map { it.text })
+        assertEquals(listOf(S, S + S / 2, 2 * S, 2 * S + S / 2), typed.words.map { it.startUs })
+        assertEquals(3 * S, typed.words.last().endUs)
     }
 
     @Test fun phrasesStayForAWhile() {

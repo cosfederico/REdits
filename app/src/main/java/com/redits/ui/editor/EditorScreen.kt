@@ -4,9 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -40,7 +48,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +80,10 @@ import com.redits.model.textRows
 import com.redits.ui.*
 import com.redits.work.Jobs
 import kotlinx.coroutines.delay
+import kotlin.reflect.KClass
 
 private val TRANSPORT = 58.dp
+private const val SLIDE_MS = 240
 
 private enum class Sheet { MUSIC, EXPORT, PROJECT }
 
@@ -124,9 +133,10 @@ fun EditorScreen(project: Project, close: () -> Unit) {
         // The player keeps at least 120 dp, unless the rows alone need the room
         val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
-        val paneled = e.panel != null
+        val panel = e.panel.takeIf { it != Panel.LINES }
+        val paneled = panel != null
         // Styling is about the picture, so there the timeline starts out short
-        val styling = e.panel == Panel.STYLE
+        val styling = panel == Panel.STYLE
         var extra by remember(paneled, styling) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (styling) minOf(it, 130f - rows) else if (paneled) minOf(it, 0f) else it }) }
         var dragging by remember { mutableStateOf(false) }
         // What is being typed should be seen, so the keyboard takes its room from the timeline
@@ -145,32 +155,38 @@ fun EditorScreen(project: Project, close: () -> Unit) {
         })
         Timeline(e, Modifier.height(height), ::addVideo)
         Box(Modifier.onSizeChanged { bottom = it.height }) {
-        e.panel?.let { p ->
-            Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
+        // Both hang from the top edge, so a panel slides up and down with it
+        AnimatedContent(panel to e.sel::class, contentKey = { (p, kind) -> p ?: kind }, transitionSpec = {
+            val bars = initialState.first == null && targetState.first == null
+            (if (bars) slideInVertically(tween(SLIDE_MS)) { it } else fadeIn(tween(SLIDE_MS / 2))) togetherWith
+                (if (bars) slideOutVertically(tween(SLIDE_MS)) { it } else fadeOut(tween(SLIDE_MS))) using SizeTransform { _, _ -> tween(SLIDE_MS) }
+        }, label = "panel") { (p, kind) ->
+            if (p == null) Tools(e, kind, ::addVideo) { sheet = Sheet.MUSIC } else Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (p == Panel.TEXT && e.text == null) "Edit Captions" else p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    if (styling && e.text == null && e.words.isEmpty()) {
+                    Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (p == Panel.STYLE && e.text == null && e.words.isEmpty()) {
                         Text("Sync all", Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)
                         Toggle(e.project.captions.syncAll, e::setSync)
                     }
                     IconBtn(Icons.Rounded.Check, "Done") { focus.clearFocus(); e.open(null) }
                 }
-                PanelBody(e)
+                PanelBody(e, p)
             }
-        } ?: Tools(e, ::addVideo) { sheet = Sheet.MUSIC }
+        }
         }
     } }
+    if (e.panel == Panel.LINES) LinesSheet(e)
     when (sheet) {
-        Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> sheet = null; e.addWhenReady(m) }
+        Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> e.addWhenReady(m) }
         Sheet.EXPORT -> { e.end(); ExportSheet(e.project) { sheet = null } }
-        Sheet.PROJECT -> ProjectSheet(e.project, "Done", { sheet = null }) { p -> sheet = null; e.edit { it.copy(name = p.name, width = p.width, height = p.height, fps = p.fps) } }
+        Sheet.PROJECT -> ProjectSheet(e.project, "Done", { sheet = null }) { p -> e.edit { it.copy(name = p.name, width = p.width, height = p.height, fps = p.fps) } }
         null -> Unit
     }
 }
 
 private val Panel.title get() = when (this) {
     Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.SPEED -> "Speed"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
-    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"
+    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Captions"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"
 }
 
 private fun timecode(p: Project, us: Long): String {
@@ -205,23 +221,23 @@ private fun Transport(e: Editor, modifier: Modifier) {
     }
 }
 
+/** For a selection of [kind], which may be gone already while the tools slide away. */
 @Composable
-private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
+private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: () -> Unit, music: () -> Unit) {
     val jobs by Jobs.running.collectAsState()
     val media by Store.media.collectAsState()
     val s = e.sound
     Row(Modifier.padding(vertical = 4.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         // Stays put while the tools scroll
-        if (e.sel != Sel.None) Box(
+        if (kind != Sel.None::class) Box(
             Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).width(28.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(Tone.Raised).clickable(role = Role.Button) { e.select(Sel.None) },
             Alignment.Center,
         ) { Icon(Icons.Rounded.ChevronLeft, "Deselect", Modifier.size(22.dp)) }
-        // Other tools start from the left again
-        key(e.sel::class) { Scroller(Modifier.weight(1f), gap = 2.dp) {
-        when {
-            s != null -> {
+        Scroller(Modifier.weight(1f), gap = 2.dp) {
+        when (kind) {
+            Sel.OfClip::class, Sel.OfAudio::class -> {
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
-                if (e.clip != null) {
+                if (kind == Sel.OfClip::class) {
                     Tool(Icons.Rounded.Crop, "Crop") { e.open(Panel.CROP) }
                     Tool(Icons.Rounded.Tune, "Adjust") { e.open(Panel.ADJUST) }
                 } else {
@@ -229,24 +245,21 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                     Tool(Icons.Rounded.Speed, "Speed") { e.open(Panel.SPEED) }
                     Tool(Icons.Rounded.GraphicEq, "Beats") { e.open(Panel.BEATS) }
                 }
-                val sound = media[s.mediaId]?.hasAudio == true
+                val sound = media[s?.mediaId]?.hasAudio == true
                 Tool(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = sound) { e.open(Panel.VOLUME) }
-                Tool(Icons.Rounded.RecordVoiceOver, "Voice", on = s.voiceOnly, enabled = sound, badge = jobs["voice:${s.mediaId}"]) { e.open(Panel.VOICE) }
+                Tool(Icons.Rounded.RecordVoiceOver, "Voice", on = s?.voiceOnly == true, enabled = sound, badge = jobs["voice:${s?.mediaId}"]) { e.open(Panel.VOICE) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
-            e.caption != null -> {
+            Sel.OfCaption::class -> {
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
-                Tool(Icons.Rounded.Edit, "Edit Captions") { e.open(Panel.TEXT) }
-                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.caption!!.words.size > 1) { e.splitCaption() }
-                Tool(MergeLeft, "Merge left", enabled = e.project.captions.items.first().id != e.caption!!.id) { e.mergeCaption(false) }
-                Tool(MergeRight, "Merge right", enabled = e.project.captions.items.last().id != e.caption!!.id) { e.mergeCaption(true) }
-                Tool(Icons.Rounded.PlaylistAdd, "Add word") { e.addWord() }
+                Tool(Icons.Rounded.Edit, "Edit Captions") { e.open(Panel.LINES) }
+                Tool(Icons.Rounded.Add, "Add caption", enabled = roomForCaption(e)) { e.addCaption() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
-            e.text != null -> {
-                val id = e.text!!.id
+            Sel.OfText::class -> {
+                val id = e.text?.id.orEmpty()
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
                 Tool(Icons.Rounded.Edit, "Edit text") { e.open(Panel.TEXT) }
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
@@ -266,6 +279,6 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                 Tool(Icons.Rounded.TextFields, "Add text") { e.addText() }
             }
         }
-        } }
+        }
     }
 }

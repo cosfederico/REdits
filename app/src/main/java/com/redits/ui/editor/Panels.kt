@@ -12,14 +12,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,7 +62,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,7 +88,7 @@ private fun db(v: Float) = if (v <= -60f) "Off" else "%+.1f dB".format(v)
 private fun pct(v: Float) = "${(v * 100).roundToInt()}%"
 
 @Composable
-fun PanelBody(e: Editor) = when (e.panel) {
+fun PanelBody(e: Editor, panel: Panel) = when (panel) {
     Panel.CROP -> CropPanel(e)
     Panel.ADJUST -> AdjustPanel(e)
     Panel.VOLUME -> VolumePanel(e)
@@ -94,8 +100,9 @@ fun PanelBody(e: Editor) = when (e.panel) {
     Panel.SNAP -> SnapPanel(e)
     Panel.CAPTIONS -> CaptionsPanel(e)
     Panel.STYLE -> StylePanel(e)
-    Panel.TEXT -> if (e.text != null) LayerTextPanel(e) else TextPanel(e)
-    null -> Unit
+    Panel.TEXT -> LayerTextPanel(e)
+    // A sheet of its own
+    Panel.LINES -> Unit
 }
 
 @Composable
@@ -320,7 +327,7 @@ private fun CaptionsPanel(e: Editor) {
                 Progress(job.progress, 30.dp); Text(pct(job.progress), style = MaterialTheme.typography.labelMedium)
                 IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(job.key) }
             } else Pill("Generate", icon = Icons.Rounded.AutoAwesome, enabled = e.project.durationUs > 0) { if (some) replace = true else e.transcribe(from) }
-            Pill("Add caption", icon = Icons.Rounded.Add, filled = false) { e.addCaption() }
+            Pill("Add caption", icon = Icons.Rounded.Add, filled = false, enabled = roomForCaption(e)) { e.addCaption() }
         }
         Chips(Listen.entries.map { it to it.label }, from) { from = it }
         ModelChips(Models.speech, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
@@ -328,23 +335,38 @@ private fun CaptionsPanel(e: Editor) {
         SlideRow("Words per caption", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
         if (some) Scroller {
             Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) }
-            Pill("Edit Captions", icon = Icons.Rounded.Edit, filled = false) { e.open(Panel.TEXT) }
+            Pill("Edit Captions", icon = Icons.Rounded.Edit, filled = false) { e.open(Panel.LINES) }
         }
     }
     if (replace) Confirm("Replace captions?", "Replace", { replace = false }) { e.transcribe(from) }
 }
 
-/** Every caption as an editable line. Enter splits at the cursor, like the button below. */
+/** Whether a new caption fits at the playhead. */
 @Composable
-private fun TextPanel(e: Editor) {
+fun roomForCaption(e: Editor): Boolean {
+    val at = e.player.position.collectAsState()
+    return remember(e) { derivedStateOf { e.project.captionRoom(e.project.toFrame(at.value)) != null } }.value
+}
+
+/** Every caption as an editable line. Enter splits at the cursor, like the button at the top. */
+@Composable
+fun LinesSheet(e: Editor) = Sheet({ e.end(); e.open(null) }) { hide ->
     val items = e.project.captions.items
-    val list = rememberLazyListState()
+    val manager = LocalFocusManager.current
+    // Opens at the selected caption, with a little of what comes before
+    val list = rememberLazyListState((items.indexOfFirst { it.id == e.caption?.id } - 2).coerceAtLeast(0))
     // Words in front of the cursor, for the caption it is in
     var cursor by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    LaunchedEffect(e.caption?.id) { items.indexOfFirst { it.id == e.caption?.id }.takeIf { it >= 0 }?.let { list.animateScrollToItem(it) } }
-    Column {
-    LazyColumn(Modifier.heightIn(max = 210.dp).weight(1f, false), list) {
-        items(items, { it.id }) { c ->
+    val c = e.caption
+    val at = cursor?.takeIf { it.first == c?.id }?.second
+    Column(Modifier.fillMaxHeight(.92f).imePadding()) {
+    Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Edit Captions", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Pill("Split", icon = SplitText, filled = false, enabled = c != null && if (at == null) c.words.size > 1 else at in 1 until c.words.size) { e.splitCaption(at) }
+        IconBtn(Icons.Rounded.Check, "Done") { hide { manager.clearFocus() } }
+    }
+    LazyColumn(Modifier.weight(1f), list) {
+        itemsIndexed(items, { _, it -> it.id }) { i, c ->
             val on = c.id == e.caption?.id
             Row(Modifier.fillMaxWidth().background(if (on) Tone.Raised else Color.Transparent).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Goes there; typing in a line does not
@@ -356,6 +378,10 @@ private fun TextPanel(e: Editor) {
                     val now = e.project.captions.items.find { it.id == c.id }?.text ?: return@LaunchedEffect
                     if (tokens(field.text).joinToString(" ") { it.first } != now) field = TextFieldValue(now, TextRange(now.length))
                 }
+                val focus = remember { FocusRequester() }
+                // The keyboard only comes to a window that has the focus
+                val ready = LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(ready) { if (ready && e.fresh == c.id) { e.fresh = null; field = TextFieldValue(c.text, TextRange(0, c.text.length)); focus.requestFocus() } }
                 BasicTextField(
                     field, { v ->
                         cursor = c.id to tokens(v.text.take(v.selection.min)).size
@@ -368,22 +394,17 @@ private fun TextPanel(e: Editor) {
                             if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text, v.selection.min) } }
                         }
                     },
-                    Modifier.weight(1f).padding(start = 10.dp, top = 14.dp, bottom = 14.dp).onFocusChanged { f ->
+                    Modifier.weight(1f).padding(start = 10.dp, top = 14.dp, bottom = 14.dp).focusRequester(focus).onFocusChanged { f ->
                         if (f.isFocused) { if (e.caption?.id != c.id) e.select(Sel.OfCaption(c.id)) } else e.end()
                     },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
                 )
+                val small = Modifier.width(34.dp)
+                IconBtn(MergeUp, "Merge up", small, i > 0, Tone.Dim, 20.dp) { e.mergeCaption(c.id, false) }
+                IconBtn(MergeDown, "Merge down", small, i < items.lastIndex, Tone.Dim, 20.dp) { e.mergeCaption(c.id, true) }
+                IconBtn(Icons.Rounded.DeleteOutline, "Delete", small, tint = Tone.Dim, size = 20.dp) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c.id }) } }
             }
         }
-    }
-    val c = e.caption
-    val i = items.indexOfFirst { it.id == c?.id }
-    val at = cursor?.takeIf { it.first == c?.id }?.second
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceEvenly) {
-        Tool(MergeUp, "Merge up", enabled = i > 0) { e.mergeCaption(false) }
-        Tool(MergeDown, "Merge down", enabled = i in 0 until items.lastIndex) { e.mergeCaption(true) }
-        Tool(SplitText, "Split", enabled = c != null && if (at == null) c.words.size > 1 else at in 1 until c.words.size) { e.splitCaption(at) }
-        Tool(Icons.Rounded.DeleteOutline, "Delete", enabled = c != null) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c?.id }) } }
     }
     }
 }

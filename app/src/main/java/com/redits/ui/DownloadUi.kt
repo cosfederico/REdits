@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
 
 /** Link in, quality, download. */
 @Composable
-fun DownloadSheet(close: () -> Unit) = Sheet(close) {
+fun DownloadSheet(close: () -> Unit) = Sheet(close) { hide ->
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -125,7 +125,7 @@ fun DownloadSheet(close: () -> Unit) = Sheet(close) {
                     }
                 }
                 Chips(f.qualities.mapIndexed { i, q -> i to q.label + if (q.bytes > 0) "  ${megabytes(q.bytes)}" else "" }, pick) { pick = it }
-                Pill("Download", Modifier.fillMaxWidth().padding(horizontal = 16.dp), Icons.Rounded.Download) { Videos.download(context.applicationContext, f, f.qualities[pick]); close() }
+                Pill("Download", Modifier.fillMaxWidth().padding(horizontal = 16.dp), Icons.Rounded.Download) { hide { Videos.download(context.applicationContext, f, f.qualities[pick]) } }
             }
             url != null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() }
             else -> Pill("Find", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = text.isNotBlank()) { go(text) }

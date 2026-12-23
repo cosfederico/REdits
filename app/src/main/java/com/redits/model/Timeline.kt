@@ -355,7 +355,8 @@ fun phrases(words: List<Word>, maxWords: Int, fits: (List<Word>) -> Boolean = { 
 
 /**
  * Applies typed text while keeping id, timing and style of every word that is still there. An edit ends at the [cursor], so
- * the words behind it are the same as before; that tells equal words apart.
+ * the words behind it are the same as before; that tells equal words apart. Words spread evenly stay so when there are more
+ * or fewer of them.
  */
 fun Caption.retext(text: String, cursor: Int = text.length): Caption {
     val typed = Regex("\\S+").findAll(text).toList()
@@ -391,7 +392,22 @@ fun Caption.retext(text: String, cursor: Int = text.length): Caption {
         else freeNew += j++
     }
     flush(tail.firstOrNull()?.startUs ?: endUs)
-    return copy(words = out.filterNotNull() + tail)
+    val all = out.filterNotNull() + tail
+    return copy(words = if (all.size != words.size && even) spread(all) else all)
+}
+
+/** Shares the time of the caption evenly between [words]. */
+private fun Caption.spread(words: List<Word>): List<Word> {
+    fun at(i: Int) = startUs + (endUs - startUs) * i / words.size
+    return words.mapIndexed { i, w -> w.copy(startUs = at(i), endUs = at(i + 1)) }
+}
+private val Caption.even get() = spread(words).zip(words).all { (a, b) -> abs(a.startUs - b.startUs) < 1000 }
+
+/** Where a caption of up to [lengthUs] fits from [us] on. Null when one is there already or the video is about to end. */
+fun Project.captionRoom(us: Long, lengthUs: Long = 2_000_000): Span? {
+    val next = captions.items.firstOrNull { it.endUs > us }?.startUs ?: Long.MAX_VALUE
+    val end = minOf(us + lengthUs, next, if (soundUs > 0) soundUs else Long.MAX_VALUE)
+    return if (end - us < MIN_CAPTION_US) null else Span(us, end)
 }
 
 /** Latest moment a word that starts at [startUs] can plausibly still be heard. */
@@ -404,15 +420,16 @@ fun List<Caption>.linger(holdUs: Long, limitUs: Long): List<Caption> = mapIndexe
 }
 
 /**
- * Where the end of caption [i] may land when it snaps: up to [range] away, not inside its last word nor over the next caption.
+ * Where the end of caption [i] may land when it snaps: up to [range] away on both sides, not before its last word shows nor
+ * over the next caption.
  * Null when the next one follows directly ([touch] or closer), as moving a shared edge would shift its words.
  */
 fun CaptionTrack.reach(i: Int, range: Long, touch: Long): LongRange? {
     val c = items[i]
     val next = items.getOrNull(i + 1)?.startUs ?: Long.MAX_VALUE
     if (next - c.endUs <= touch) return null
-    val spoken = c.words.lastOrNull()?.let { minOf(it.endUs, longest(it.startUs, it.text), c.endUs) } ?: c.startUs
-    return maxOf(c.endUs - range, spoken, c.startUs + MIN_CAPTION_US)..minOf(c.endUs + range, next)
+    val shown = minOf(maxOf(c.startUs, c.words.lastOrNull()?.startUs ?: 0) + MIN_CAPTION_US, c.endUs)
+    return maxOf(c.endUs - range, shown)..minOf(c.endUs + range, next)
 }
 
 fun CaptionTrack.landing(i: Int, markers: List<Marker>, range: Long, touch: Long): Long? {
@@ -422,7 +439,9 @@ fun CaptionTrack.landing(i: Int, markers: List<Marker>, range: Long, touch: Long
 
 /** Pulls the ends of phrases onto the nearest marker. Starts and words never move. */
 fun CaptionTrack.snapEnds(markers: List<Marker>, range: Long, touch: Long, only: String? = null): CaptionTrack =
-    copy(items = items.mapIndexed { i, c -> if (only != null && c.id != only) c else landing(i, markers, range, touch)?.let { c.copy(endUs = it) } ?: c })
+    copy(items = items.mapIndexed { i, c -> if (only != null && c.id != only) c else landing(i, markers, range, touch)?.let { end ->
+        c.copy(endUs = end, words = c.words.map { it.copy(endUs = minOf(it.endUs, end)) })
+    } ?: c })
 
 // ---- Styling
 

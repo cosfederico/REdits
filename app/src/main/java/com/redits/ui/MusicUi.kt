@@ -71,7 +71,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 @Composable
-fun MusicSheet(close: () -> Unit, use: (String) -> Unit) = Sheet(close) { MusicBrowser(Modifier.fillMaxHeight(.92f), use) }
+fun MusicSheet(close: () -> Unit, use: (String) -> Unit) = Sheet(close) { hide -> MusicBrowser(Modifier.fillMaxHeight(.92f)) { hide { use(it) } } }
 
 private const val DOWNLOADED = 0
 private const val BOOKMARKED = 1

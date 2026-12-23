@@ -23,14 +23,18 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - Retry for everything that failed, in the activity list.
 
 ### Changed
-- *Text* is now *Edit Captions*, with buttons for Merge up, Merge down, Split and Delete. In the timeline they say Merge
-  left and Merge right.
-- *Add text* adds an independent text. New captions are added in the Captions panel.
+- *Text* is now *Edit Captions* and opens over the whole editor. Every line has buttons for Merge up, Merge down and
+  Delete, and Split is at the top. They are no longer among the tools of a selected caption.
+- *Add text* adds an independent text. *Add caption* puts a caption of up to two seconds at the playhead, if there is none
+  yet, and opens the keyboard. The words you type share its time evenly. It replaces *Add word*.
+- Captions snap to markers on both sides of their end, so snapping can also shorten them.
+- Panels, tools and sheets slide in and out.
 - Changing the style of the captions no longer resets words with a style of their own, and styling a chosen word changes
   only that word, also with *Sync all* on.
 - The player gets more room while you type or change a style.
 
 ### Fixed
+- Changing the style of all captions closed the Style panel every time.
 - Letters could get lost when typing fast in the caption list.
 - With equal words in one caption, deleting one could take the timing of another.
 

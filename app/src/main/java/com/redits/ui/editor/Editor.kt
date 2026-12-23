@@ -42,7 +42,7 @@ sealed interface Sel {
     data class OfText(override val id: String, override val words: Set<String> = emptySet()) : OfWords
 }
 
-enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
+enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT }
 /** Smallest side of an area, as a fraction of the canvas. */
 const val MIN_AREA = 0.06f
 
@@ -120,8 +120,8 @@ class Editor(private val context: Context, saved: Project) {
 
     private fun set(p: Project) {
         project = p
-        // Selections of removed things go away
-        if (clip == null && audio == null && caption == null && text == null) { sel = Sel.None; if (panel !in listOf(null, Panel.LEVELS, Panel.SNAP, Panel.CAPTIONS, Panel.TEXT)) panel = null }
+        // Selections of removed things go away, and panels about them
+        if (sel != Sel.None && clip == null && audio == null && caption == null && text == null) { sel = Sel.None; if (panel !in listOf(Panel.LEVELS, Panel.SNAP, Panel.CAPTIONS, Panel.LINES)) panel = null }
         push()
         if (player.position.value > p.durationUs) player.seek(p.durationUs)
         saving?.cancel()
@@ -167,12 +167,12 @@ class Editor(private val context: Context, saved: Project) {
         val same = s::class == sel::class
         sel = s
         // The text list selects the caption being typed in
-        if (!same && !(panel == Panel.TEXT && s is Sel.OfCaption)) panel = null
+        if (!same && !(panel == Panel.LINES && s is Sel.OfCaption)) panel = null
         push()
     }
 
     fun open(p: Panel?) {
-        panel = if (panel == p) null else p
+        panel = p
         if (panel == Panel.LEVELS) measure()
         push()
     }
@@ -451,18 +451,18 @@ class Editor(private val context: Context, saved: Project) {
 
     fun reorder(by: Int) { val id = text?.id ?: return; edit { it.copy(texts = it.texts.reorder(id, by)) } }
 
+    /** New caption whose text the list should put the cursor in. */
+    var fresh: String? = null
+
+    /** At the playhead, ready to be typed in. */
     fun addCaption() {
-        val t = now
-        val p = project
-        val next = p.captions.items.firstOrNull { it.endUs > t }
-        val start = if (next != null && next.startUs <= t) next.endUs else t
-        val limit = p.captions.items.firstOrNull { it.startUs >= start }?.startUs ?: Long.MAX_VALUE
-        val end = minOf(start + 1_500_000, limit)
-        if (end - start < MIN_CAPTION_US) return say("No room for text here")
+        player.pause()
+        val (start, end) = project.captionRoom(now) ?: return
         val c = Caption(startUs = start, endUs = end, words = listOf(Word(text = "Text", startUs = start, endUs = end)))
         track { q -> q.copy(items = (q.items + c).sortedBy { it.startUs }) }
+        fresh = c.id
         select(Sel.OfCaption(c.id))
-        open(Panel.TEXT)
+        open(Panel.LINES)
     }
 
     /** Before the word number [at], or the selected word, or at the word under the playhead. */
@@ -474,28 +474,15 @@ class Editor(private val context: Context, saved: Project) {
         if (new == project.captions) say("Too short to split") else track { new }
     }
 
-    /** Joins the caption with the one after it, or with the one before. The result stays selected. */
-    fun mergeCaption(next: Boolean) {
+    /** Joins a caption with the one after it, or with the one before. The result is selected. */
+    fun mergeCaption(id: String, next: Boolean) {
         val items = project.captions.items
-        val i = items.indexOfFirst { it.id == caption?.id } - if (next) 0 else 1
+        val i = items.indexOfFirst { it.id == id } - if (next) 0 else 1
         if (i !in 0 until items.lastIndex) return
         end()
         val first = items[i].id
         track { it.mergeWithNext(first) }
         select(Sel.OfCaption(first))
-    }
-
-    /** New word after the selected one (or the last), sharing its time. */
-    fun addWord() {
-        val c = caption ?: return
-        val i = word?.let { w -> c.words.indexOfFirst { it.id == w.id } } ?: c.words.lastIndex
-        val a = c.words[i]
-        val until = maxOf(c.words.getOrNull(i + 1)?.startUs ?: c.endUs, a.startUs + 2)
-        val room = until - a.endUs
-        val start = if (room > 100_000) a.endUs else (a.startUs + until) / 2
-        val w = Word(text = "Text", startUs = start, endUs = until, style = a.style)
-        track { t -> t.edit(c.id) { q -> q.copy(words = q.words.take(i) + a.copy(endUs = minOf(a.endUs, start)) + w + q.words.drop(i + 1)) } }
-        select(Sel.OfCaption(c.id, setOf(w.id)))
     }
 
     /** Short message over the player. */
