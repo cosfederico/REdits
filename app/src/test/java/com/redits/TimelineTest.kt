@@ -3,6 +3,7 @@ package com.redits
 import com.redits.model.*
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.abs
 
 private const val S = 1_000_000L
 
@@ -90,6 +91,35 @@ class TimelineTest {
         val b = a.slide(100 * S, 8 * S)
         assertEquals(listOf(S, 4 * S, 5 * S, 8 * S), listOf(b.startUs, b.endUs, b.inUs, b.outUs))
         assertEquals(0L, a.slide(-100 * S, 8 * S).inUs)
+    }
+
+    @Test fun speedChangesWhatIsHeardButNotWhere() {
+        // Seconds 2 to 10 of a 12 s song, from second 1 of the timeline
+        val a = AudioClip("a", "s", S, 2 * S, 10 * S, fadeInUs = S, fadeOutUs = S / 2)
+        val m = Media("s", "", "", false, 12 * S, beats = listOf(S, 2 * S, 3 * S, 5 * S))
+        val half = a.at(.5f, m.durationUs, true)
+        assertEquals(listOf(S, 9 * S, S, S / 2), listOf(half.startUs, half.endUs, half.fadeInUs, half.fadeOutUs))
+        assertEquals(Span(2 * S, 6 * S), half.heard)
+        // The beats spread out from the start of the item
+        fun beats(c: AudioClip) = c.copy(markers = MarkerMode.BEATS).beatTimes(m)
+        assertEquals(listOf(S, 2 * S, 4 * S), beats(a)); assertEquals(listOf(S, 3 * S, 7 * S), beats(half))
+        // Twice as fast there are only 5 s of song left
+        val fast = a.at(2f, m.durationUs, true)
+        assertEquals(6 * S, fast.endUs); assertEquals(Span(2 * S, 12 * S), fast.heard)
+        assertEquals(a, half.at(1f, m.durationUs, true))
+        // The other way the same part is heard and the item changes its length
+        val free = a.at(.5f, m.durationUs, false)
+        assertEquals(17 * S, free.endUs); assertEquals(a.heard, free.heard); assertEquals(5 * S, a.at(2f, m.durationUs, false).endUs)
+        for (v in 50..200) a.at(v / 100f, m.durationUs, true).let { assertEquals(v, it.percent); assertEquals(S, it.startUs); assertTrue(it.heard.to <= m.durationUs && abs(it.heard.from - 2 * S) <= 2) }
+    }
+
+    @Test fun splitsAndSlidesWorkAtAnySpeed() {
+        val a = AudioClip("a", "s", S, 2 * S, 10 * S, fadeInUs = S, fadeOutUs = S).at(.67f, 12 * S, true)
+        val (x, y) = two.copy(audio = listOf(a)).splitAudio("a", 4 * S).audio
+        assertEquals(x.endUs, y.startUs); assertEquals(x.outUs, y.inUs); assertEquals(x.heard.to, y.heard.from); assertEquals(a.endUs, y.endUs)
+        assertEquals(.67f to .67f, x.speed to y.speed)
+        val slid = a.slide(100 * S, a.fromFile(12 * S))
+        assertEquals(a.startUs to a.endUs, slid.startUs to slid.endUs); assertEquals(12.0, slid.heard.to / 1e6, 1e-4)
     }
 
     @Test fun revealStyles() {

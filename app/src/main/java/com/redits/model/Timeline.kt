@@ -2,6 +2,8 @@ package com.redits.model
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class MarkerKind { CUT, SCENE, BEAT }
@@ -83,6 +85,30 @@ fun AudioClip.slide(deltaUs: Long, mediaUs: Long): AudioClip {
     return copy(inUs = inUs + d, outUs = outUs + d)
 }
 
+/** Speed in whole percent, which keeps preview, export and markers on exactly the same samples. */
+val Sound.percent: Int get() = (speed * 100).roundToInt().coerceIn(MIN_SPEED, MAX_SPEED)
+const val MIN_SPEED = 50
+const val MAX_SPEED = 200
+
+/** Place in the file of a moment in played time, and back. */
+fun Sound.toFile(us: Long): Long = us * percent / 100
+fun Sound.fromFile(us: Long): Long = us * 100 / percent
+
+/** What of the file is heard. */
+val Sound.heard: Span get() = Span(toFile(inUs), toFile(outUs))
+
+/**
+ * Changes the speed from the start of the item, which keeps its place in the song. With [keep] it also keeps its end, unless
+ * the song runs out before; otherwise the item gets longer or shorter so that the same part is heard.
+ */
+fun AudioClip.at(speed: Float, mediaUs: Long, keep: Boolean): AudioClip {
+    val new = copy(speed = speed)
+    val a = new.fromFile(toFile(inUs))
+    val b = if (keep) a + durationUs else new.fromFile(toFile(outUs))
+    val end = min(b, new.fromFile(mediaUs))
+    return if (end <= a) this else new.copy(inUs = a, outUs = end)
+}
+
 /** Volume of a sound [us] after its start: equal-power fades, squeezed together when they do not both fit. */
 class Fade(private val length: Double, fadeIn: Double, fadeOut: Double) {
     private val fit = if (fadeIn + fadeOut > length) length / (fadeIn + fadeOut) else 1.0
@@ -124,7 +150,7 @@ fun AudioClip.beatTimes(media: Media): List<Long> = when (markers) {
     MarkerMode.OFF -> emptyList()
     MarkerMode.BEATS -> media.beats
     MarkerMode.PEAKS -> media.peaks.orEmpty().filter { it.strength >= 1f - sensitivity }.map { it.us }
-}.filter { it in inUs until outUs }.map { it - inUs + startUs }
+}.map(::fromFile).filter { it in inUs until outUs }.map { it - inUs + startUs }
 
 fun Project.markers(media: Map<String, Media>, to: SnapTo = snap): List<Marker> = buildList {
     var start = 0L

@@ -130,6 +130,15 @@ class EngineTest {
         assertEquals(1, c.size); assertEquals(2.0, c[0], .005)
     }
 
+    /** The click at second 1 of the file is heard at second 2, and second 5 is past the end of the item. */
+    @Test fun slowedSongKeepsItsPlaceInTheExport() {
+        val song = AudioClip(mediaId = media.id, startUs = 500_000, inUs = 0, outUs = 3_000_000).at(.5f, media.durationUs, true)
+        val out = export(Project(name = "t", width = 320, height = 240, clips = listOf(Clip(mediaId = media.id, inUs = 0, outUs = 4_000_000, muted = true)), audio = listOf(song)))
+        val c = clicks(out.id)
+        Log.i("EngineTest", "slowed clicks $c")
+        assertEquals(1, c.size); assertEquals(2.5, c[0], .005); assertEquals(120, frames(Uri.parse(out.uri)).size)
+    }
+
     @Test fun playbackGoesOnAfterTheVideo() {
         val p = outlasting()
         val player = Player(app, p)

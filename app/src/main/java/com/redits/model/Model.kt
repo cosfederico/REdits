@@ -2,6 +2,7 @@ package com.redits.model
 
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 fun newId(): String = UUID.randomUUID().toString().take(12)
@@ -78,6 +79,8 @@ interface Sound {
     val voiceOnly: Boolean
     val fadeInUs: Long
     val fadeOutUs: Long
+    /** 1 plays as recorded. Pitch goes with it, as on a record player. */
+    val speed: Float get() = 1f
     val durationUs: Long get() = outUs - inUs
 }
 
@@ -119,6 +122,8 @@ data class AudioClip(
     /** 0 keeps only the strongest transients, 1 keeps all of them. */
     // Saved projects leave this out when it is 0.5, so new songs get their value from the settings instead
     val sensitivity: Float = 0.5f,
+    /** [inUs] and [outUs] count played time: at half speed, second 10 of the file is at 20. So everything on the timeline fits as it is. */
+    override val speed: Float = 1f,
 ) : Sound {
     val endUs: Long get() = startUs + durationUs
 }

@@ -162,7 +162,7 @@ fun EditorScreen(project: Project, close: () -> Unit) {
 }
 
 private val Panel.title get() = when (this) {
-    Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
+    Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.SPEED -> "Speed"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
     Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"
 }
 
@@ -218,6 +218,7 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                     Tool(Icons.Rounded.Tune, "Adjust") { e.open(Panel.ADJUST) }
                 } else {
                     Tool(Icons.Rounded.SwapHoriz, "Slide") { e.open(Panel.SLIDE) }
+                    Tool(Icons.Rounded.Speed, "Speed") { e.open(Panel.SPEED) }
                     Tool(Icons.Rounded.GraphicEq, "Beats") { e.open(Panel.BEATS) }
                 }
                 val sound = media[s.mediaId]?.hasAudio == true

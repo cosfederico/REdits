@@ -82,6 +82,7 @@ fun PanelBody(e: Editor) = when (e.panel) {
     Panel.CROP -> CropPanel(e)
     Panel.ADJUST -> AdjustPanel(e)
     Panel.VOLUME -> VolumePanel(e)
+    Panel.SPEED -> SpeedPanel(e)
     Panel.VOICE -> VoicePanel(e)
     Panel.BEATS -> BeatsPanel(e)
     Panel.SLIDE -> SlidePanel(e)
@@ -140,7 +141,7 @@ private fun VolumePanel(e: Editor) {
     fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
     val target = Store.settings.collectAsState().value.clipLufs
     val l = e.loudness[s.id]?.takeIf { it.lufs > -70 }
-    LaunchedEffect(s.id, s.inUs, s.outUs, s.voiceOnly, e.waves[if (s.voiceOnly) "${s.mediaId}/voice" else s.mediaId]) { if (l != null) delay(300); e.measure(s) }
+    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.voiceOnly, e.waves[if (s.voiceOnly) "${s.mediaId}/voice" else s.mediaId]) { if (l != null) delay(300); e.measure(s) }
     Column {
         Scroller(Modifier.padding(bottom = 6.dp)) {
             Pill("Auto", icon = Icons.Rounded.AutoFixHigh, enabled = l != null) { e.levelTo(target); e.end() }
@@ -155,6 +156,23 @@ private fun VolumePanel(e: Editor) {
         SlideRow("Fade out", s.fadeOutUs / 1e6f, 0f..most, shown(s.fadeOutUs), done = e::end) { e.fade(fadeOut = us(it)) }
     }
 }
+
+/** Speed and pitch together. */
+@Composable
+private fun SpeedPanel(e: Editor) {
+    val a = e.audio ?: return
+    val keep = Store.settings.collectAsState().value.speedKeepsLength
+    Column {
+        Scroller(Modifier.padding(bottom = 6.dp)) {
+            listOf(50, 67, 75, 100, 110).forEach { v -> Chip(times(v), a.percent == v) { e.setSpeed(v / 100f); e.end() } }
+        }
+        SlideRow("Speed", a.percent.toFloat(), MIN_SPEED.toFloat()..MAX_SPEED.toFloat(), times(a.percent), done = e::end) { v -> e.setSpeed((if (v in 98f..102f) 100 else v.roundToInt()) / 100f) }
+        SwitchRow("Keep length", keep) { v -> Store.setSettings { it.copy(speedKeepsLength = v) } }
+    }
+}
+
+/** 0.67× */
+fun times(percent: Int) = "%.2f".format(java.util.Locale.ROOT, percent / 100f).trimEnd('0').let { if (it.endsWith('.')) it + "0" else it } + "×"
 
 /** Downloaded models come first, the others carry a download icon. */
 @Composable
@@ -226,9 +244,9 @@ private fun BeatsPanel(e: Editor) {
 @Composable
 private fun SlidePanel(e: Editor) {
     val a = e.audio ?: return
-    val length = Store.media.value[a.mediaId]?.durationUs ?: return
+    val length = Store.media.value[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: return
     val room = (length - a.durationUs).coerceAtLeast(1)
-    SlideRow("Song start", a.inUs / 1e6f, 0f..room / 1e6f, clock(a.inUs), done = e::end) { v -> e.updateAudio { it.slide((v * 1e6).toLong() - it.inUs, length) } }
+    SlideRow("Song start", a.inUs / 1e6f, 0f..room / 1e6f, clock(a.toFile(a.inUs)), done = e::end) { v -> e.updateAudio { it.slide((v * 1e6).toLong() - it.inUs, length) } }
 }
 
 /** Loudness and peak as they come out after [gainDb]. */

@@ -37,6 +37,8 @@ data class Settings(
     val fps: Double = 30.0,
     val fillFrame: Boolean = false,
     val captionsFollow: Boolean = true,
+    /** Changing the speed of a song leaves its start and end on the timeline alone. */
+    val speedKeepsLength: Boolean = true,
     val haptics: Boolean = true,
     val loop: Boolean = false,
     val detectCuts: Boolean = true,

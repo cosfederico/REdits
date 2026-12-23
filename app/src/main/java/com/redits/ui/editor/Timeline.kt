@@ -315,7 +315,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 
                     h is Hit.OnAudio && h.id == e.audio?.id -> {
                         val a = e.audio!!
-                        val length = media[a.mediaId]?.durationUs ?: a.outUs
+                        val length = media[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: a.outUs
                         val own = media[a.mediaId]?.let(a::beatTimes).orEmpty().toSet()
                         val marks = fixed.filter { it.kind != MarkerKind.BEAT || it.us !in own }
                         if (h.edge != 0) {
@@ -576,7 +576,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 block(l, q, top, r.laneH, d, Color(0xFF0E3A33)) { left, w ->
                     (e.waves[if (a.voiceOnly) "${a.mediaId}/voice" else a.mediaId] ?: e.waves[a.mediaId])?.let { wave(it, a, a.startUs, l, q, top + 2 * d, r.laneH - 4 * d, d, e.zoom, Tone.Audio.copy(alpha = if (a.muted) .25f else .8f), ::px) }
                     if (m != null) a.beatTimes(m).forEach { t -> px(t.toDouble()).let { x -> if (x in 0f..size.width) drawCircle(Color.White, 2.2f * d, Offset(x, top + r.laneH - 5 * d)) } }
-                    label(texts, m?.name ?: "", left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
+                    label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }
                 if (on) frame(l, q, top, r.laneH, d)
             }
@@ -690,13 +690,14 @@ private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: F
     val gain = dbToGain(s.gainDb)
     val fade = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble())
     val perPx = 1e6 / zoom / d
+    val rate = WAVE_RATE * s.percent / 100.0
     val x0 = px(startUs.toDouble())
     val points = ArrayList<Offset>()
     var x = max(l, 0f).let { it - (it - x0).mod(step) }
     val end = min(q, size.width)
     while (x < end) {
-        val a = ((s.inUs + (x - x0) * perPx) / 1e6 * WAVE_RATE).toInt()
-        val b = max(a + 1, ((s.inUs + (x + step - x0) * perPx) / 1e6 * WAVE_RATE).toInt())
+        val a = ((s.inUs + (x - x0) * perPx) / 1e6 * rate).toInt()
+        val b = max(a + 1, ((s.inUs + (x + step - x0) * perPx) / 1e6 * rate).toInt())
         var m = 0
         for (i in max(a, 0) until min(b, w.size)) m = max(m, w[i].toInt())
         val half = max(.5f * d, min(1f, m / 127f * gain * if (fade.none) 1f else fade.at((x - x0) * perPx)) * h / 2)

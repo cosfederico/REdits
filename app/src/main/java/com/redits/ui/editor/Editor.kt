@@ -40,7 +40,7 @@ sealed interface Sel {
     data class OfText(val id: String, val word: String? = null) : Sel
 }
 
-enum class Panel { CROP, ADJUST, VOLUME, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
+enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
 enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All") }
 
 /** State and actions of one open project. Main thread only. */
@@ -280,10 +280,10 @@ class Editor(private val context: Context, saved: Project) {
 
     private fun wanted(s: Sound): Span {
         val whole = Store.media.value[s.mediaId]?.durationUs ?: s.outUs
-        return if (Store.settings.value.voiceCutOnly) Span(s.inUs, s.outUs) else Span(0, whole)
+        return if (Store.settings.value.voiceCutOnly) s.heard else Span(0, whole)
     }
 
-    private fun covered(s: Sound) = Store.media.value[s.mediaId]?.voice.orEmpty().missing(Span(s.inUs, s.outUs)).isEmpty()
+    private fun covered(s: Sound) = Store.media.value[s.mediaId]?.voice.orEmpty().missing(s.heard).isEmpty()
 
     /** Switches the selected sound to its voice, isolating what is still missing. [redo] runs again with the chosen model. */
     fun voiceOnly(redo: Boolean = false) {
@@ -309,9 +309,16 @@ class Editor(private val context: Context, saved: Project) {
         (project.clips + project.audio).filter { it.voiceOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
             val have = Store.media.value[id]?.voice ?: return@forEach
-            val parts = l.flatMap { have.missing(Span(it.inUs, it.outUs)) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
+            val parts = l.flatMap { have.missing(it.heard) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
             if (parts.isNotEmpty()) isolate(id, parts)
         }
+    }
+
+    /** Always works from the state before the drag, so a song that ran out at high speed gets its end back when dragging down again. */
+    fun setSpeed(speed: Float) {
+        val a = (before ?: project).audio.find { it.id == audio?.id } ?: return
+        val length = Store.media.value[a.mediaId]?.durationUs ?: return
+        updateAudio { a.at(speed, length, Store.settings.value.speedKeepsLength) }
     }
 
     fun fade(fadeIn: Long? = null, fadeOut: Long? = null) {
