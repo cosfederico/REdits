@@ -1,0 +1,168 @@
+package com.redits.data
+
+import android.content.Context
+import android.util.Log
+import com.redits.audio.Pcm
+import com.redits.model.CaptionStyle
+import com.redits.model.Media
+import com.redits.model.Outline
+import com.redits.model.Project
+import com.redits.model.Reveal
+import com.redits.model.Shadow
+import com.redits.model.Template
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+enum class MusicSource(val label: String) { YOUTUBE("YouTube"), YOUTUBE_MUSIC("YouTube Music"), SOUNDCLOUD("SoundCloud") }
+enum class VideoFormat(val label: String, val mime: String, val webm: Boolean = false) {
+    H264("MP4 H.264", "video/avc"),
+    HEVC("MP4 HEVC", "video/hevc"),
+    AV1("MP4 AV1", "video/av01"),
+    VP9("WebM VP9", "video/x-vnd.on2.vp9", true),
+}
+
+@Serializable
+data class Settings(
+    val width: Int = 1080,
+    val height: Int = 1920,
+    val fps: Double = 30.0,
+    val fillFrame: Boolean = false,
+    val captionsFollow: Boolean = true,
+    val haptics: Boolean = true,
+    val loop: Boolean = false,
+    val scanOnImport: Boolean = true,
+    val sceneSensitivity: Float = 0.5f,
+    val beatSensitivity: Float = 0.5f,
+    val snapWindowMs: Int = 250,
+    val speechModel: String = "whisper-base",
+    val language: String = "",
+    val wordsPerCaption: Int = 5,
+    val template: String? = null,
+    val voiceModel: String = "kim-vocal-2",
+    val threads: Int = 4,
+    val targetLufs: Float = -14f,
+    val country: String = "",
+    val musicSource: MusicSource = MusicSource.YOUTUBE,
+    val updateDownloader: Boolean = true,
+    val downloaderUpdatedAt: Long = 0,
+    val wifiOnly: Boolean = false,
+    val format: VideoFormat = VideoFormat.H264,
+    val exportSide: Int = 0,
+    val exportMbps: Float = 0f,
+    val audioKbps: Int = 256,
+)
+
+/** Everything the app remembers. JSON files under filesDir, mirrored in memory. */
+object Store {
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private lateinit var root: File
+    private val pcms = ConcurrentHashMap<String, Pcm>()
+
+    private val _projects = MutableStateFlow<List<Project>>(emptyList())
+    private val _media = MutableStateFlow<Map<String, Media>>(emptyMap())
+    private val _templates = MutableStateFlow<List<Template>>(emptyList())
+    private val _settings = MutableStateFlow(Settings())
+    val projects: StateFlow<List<Project>> = _projects
+    val media: StateFlow<Map<String, Media>> = _media
+    val templates: StateFlow<List<Template>> = _templates
+    val settings: StateFlow<Settings> = _settings
+
+    fun init(context: Context) {
+        root = context.filesDir
+        _settings.value = read(File(root, "settings.json"), Settings.serializer()) ?: Settings()
+        _templates.value = read(File(root, "templates.json"), ListSerializer(Template.serializer())) ?: starters
+        _projects.value = dir("projects").listFiles().orEmpty().filter { it.extension == "json" }
+            .mapNotNull { read(it, Project.serializer()) }.sortedByDescending { it.modifiedAt }
+        _media.value = dir("media").listFiles().orEmpty()
+            .mapNotNull { read(File(it, "media.json"), Media.serializer()) }.associateBy { it.id }
+    }
+
+    fun dir(name: String) = File(root, name).apply { mkdirs() }
+    fun mediaDir(id: String) = dir("media/$id")
+    fun mediaFile(id: String, name: String) = File(mediaDir(id), name)
+
+    // ---- Projects
+
+    fun project(id: String) = _projects.value.find { it.id == id }
+
+    @Synchronized
+    fun save(p: Project) {
+        write(File(dir("projects"), "${p.id}.json"), Project.serializer(), p)
+        _projects.update { l -> (l.filter { it.id != p.id } + p).sortedByDescending { it.modifiedAt } }
+    }
+
+    fun deleteProject(id: String) {
+        val gone = project(id) ?: return
+        File(dir("projects"), "$id.json").delete()
+        _projects.update { l -> l.filter { it.id != id } }
+        // Songs stay in the library, video analysis nobody else uses goes away
+        gone.mediaIds().filter { m -> media.value[m]?.song == null && _projects.value.none { m in it.mediaIds() } }.forEach(::deleteMedia)
+    }
+
+    // ---- Media
+
+    @Synchronized
+    fun save(m: Media) {
+        write(mediaFile(m.id, "media.json"), Media.serializer(), m)
+        _media.update { it + (m.id to m) }
+    }
+
+    @Synchronized
+    fun updateMedia(id: String, f: (Media) -> Media) { media.value[id]?.let { save(f(it)) } }
+
+    fun deleteMedia(id: String) {
+        _media.update { it - id }
+        pcms.keys.removeAll { it.startsWith("$id/") }
+        mediaDir(id).deleteRecursively()
+    }
+
+    fun pcm(id: String, voice: Boolean): Pcm? {
+        val key = "$id/${if (voice) "voice" else "audio"}"
+        pcms[key]?.let { return it }
+        val f = mediaFile(id, if (voice) "voice.pcm" else "audio.pcm")
+        if (!f.isFile || f.length() < 4) return if (voice) pcm(id, false) else null
+        return pcms.getOrPut(key) { Pcm(f) }
+    }
+
+    fun forgetPcm(id: String) { pcms.keys.removeAll { it.startsWith("$id/") } }
+
+    // ---- Settings and templates
+
+    @Synchronized
+    fun setSettings(f: (Settings) -> Settings) {
+        _settings.update(f)
+        write(File(root, "settings.json"), Settings.serializer(), _settings.value)
+    }
+
+    @Synchronized
+    fun setTemplates(f: (List<Template>) -> List<Template>) {
+        _templates.update(f)
+        write(File(root, "templates.json"), ListSerializer(Template.serializer()), _templates.value)
+    }
+
+    private fun <T> read(f: File, s: KSerializer<T>): T? = if (!f.isFile) null else
+        runCatching { json.decodeFromString(s, f.readText()) }.onFailure { Log.e("Store", "Unreadable ${f.name}", it) }.getOrNull()
+
+    /** Writes beside the target first, so a crash never leaves half a project. */
+    private fun <T> write(f: File, s: KSerializer<T>, value: T) {
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        tmp.writeText(json.encodeToString(s, value))
+        check(tmp.renameTo(f)) { "Cannot write ${f.name}" }
+    }
+
+    private val starters = listOf(
+        Template("clean", "Clean", CaptionStyle(shadow = Shadow(on = true))),
+        Template("bold", "Bold", CaptionStyle(font = "Montserrat", weight = 900, size = 84f, uppercase = true, outline = Outline(true, width = 9f), reveal = Reveal.WORD, maxLines = 1)),
+        Template("pop", "Pop", CaptionStyle(font = "Anton", size = 104f, uppercase = true, color = 0xFFFFE14A.toInt(), outline = Outline(true, width = 7f), reveal = Reveal.ACCUMULATE)),
+        Template("editor", "Editor", CaptionStyle(font = "InstrumentSerif", size = 92f, reveal = Reveal.FADE, fadeMs = 300)),
+        Template("type", "Typewriter", CaptionStyle(font = "CourierPrime", size = 58f, reveal = Reveal.CUT)),
+        Template("neon", "Neon", CaptionStyle(font = "Pacifico", size = 84f, color = 0xFFFFD6F5.toInt(), shadow = Shadow(true, 0xFFFF2BD0.toInt(), 1f, 22f, 3f, 0f, 0f), reveal = Reveal.FADE)),
+    )
+}
