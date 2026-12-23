@@ -1,33 +1,301 @@
-# REdits
+<p align="center">
+  <img src="docs/images/hero.png" alt="REdits: word-timed captions, music-synced cuts and real loudness metering, on Android." width="100%">
+</p>
 
-Android video editor built around word-timed captions, music-synced cuts and models that run on the phone.
+<p align="center">
+  <a href="https://github.com/cosfederico/REdits/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cosfederico/REdits?style=flat-square&color=8E7BFF"></a>
+  <a href="https://github.com/cosfederico/REdits/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/cosfederico/REdits/total?style=flat-square&color=8E7BFF"></a>
+  <a href="https://github.com/cosfederico/REdits/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/cosfederico/REdits?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square"></a>
+</p>
 
-## Build
+<p align="center">
+  <img alt="Android 10+" src="https://img.shields.io/badge/-Android%2010%2B-3DDC84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Kotlin" src="https://img.shields.io/badge/-Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white">
+  <img alt="Jetpack Compose" src="https://img.shields.io/badge/-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white">
+  <img alt="OpenGL ES 3" src="https://img.shields.io/badge/-OpenGL%20ES%203-5586A4?style=flat-square&logo=opengl&logoColor=white">
+  <img alt="ONNX Runtime" src="https://img.shields.io/badge/-ONNX%20Runtime-005CED?style=flat-square&logo=onnx&logoColor=white">
+</p>
 
-    ./gradlew :app:assembleDebug      # or assembleRelease
-    ./gradlew :app:testDebugUnitTest
-    ./gradlew :app:connectedDebugAndroidTest   # needs a device; ModelTest downloads about 1.5 GB
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-Needs JDK 17+ and Android SDK 37. `minSdk` is 29, ABIs are `arm64-v8a` and `x86_64`. Release builds are signed with the debug key; set your own `signingConfig` before publishing.
+<div align="center">
 
-## How it works
+<table>
+<tr>
+<td width="25%" align="center">
+  <a href="https://github.com/cosfederico/REdits/releases/latest"><strong>Download</strong></a><br>
+  <sub>APK for Android 10 and later</sub>
+</td>
+<td width="25%" align="center">
+  <a href="CHANGELOG.md"><strong>What's new</strong></a><br>
+  <sub>Every version, newest first</sub>
+</td>
+<td width="25%" align="center">
+  <a href="docs/ARCHITECTURE.md"><strong>How it works</strong></a><br>
+  <sub>Engine, audio, models, tests</sub>
+</td>
+<td width="25%" align="center">
+  <a href="https://github.com/cosfederico/REdits/issues"><strong>Report a problem</strong></a><br>
+  <sub>Bugs and ideas</sub>
+</td>
+</tr>
+</table>
 
-| Package | Role |
-| --- | --- |
-| `model` | Project data and pure timeline logic. Times are microseconds and only meet frames when rendering, so changing fps never drifts. |
-| `audio` | Everything is decoded once to 48 kHz PCM. One mixer feeds playback, export, captions and meters. Transients, beats, BS.1770 loudness. |
-| `engine` | One OpenGL renderer draws both preview and export. Audio is the playback clock. |
-| `caption` | Fonts, layout and painting of captions. |
-| `ml` | Voice isolation (Spleeter and UVR's MDX-NET models, up to Kim Vocal 2) on ONNX Runtime; speech to text (FastConformer, Whisper, Parakeet) on sherpa-onnx with word times. |
-| `music` | Apple Music metadata, audio through yt-dlp, song player. |
-| `work` | Background jobs, their results and the foreground service. |
+</div>
 
-Models are downloaded on first use. Word starts are corrected per model by its median offset from the MFA forced aligner (`lagMs` in `Models.kt`).
+---
 
-## Licences
+REdits is an Android video editor for people who edit for a living. It has what casual apps leave out: a timeline
+locked to frames, captions you can retime one word at a time, a proper unsharp mask, loudness in LUFS, and a meter
+that tells you when the mix clips.
 
-Bundled fonts are under the SIL Open Font License or Apache 2.0. `youtubedl-android` is GPL-3.0, which applies to any APK you distribute. Only download music you have the rights to use.
+Speech recognition and voice isolation run on the phone. You pick the model, and your footage is never uploaded.
 
-## Branches
+```text
+cut → caption → add music → level → export
+```
 
-`develop` holds the work. `master` only gets release merges, tagged `vMAJOR.MINOR.PATCH`.
+## Features
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/images/caps.webp" alt="Captions panel with the choice of speech model, language and words per caption" width="100%">
+      <h3>Captions write themselves</h3>
+      Seven speech models, from 102 MB to 1 GB. Each word gets its own timestamp, phrases break at pauses and at the end
+      of a sentence, and a caption leaves the screen when the speaker stops.
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/images/words.webp" alt="Timeline with one marker per word running down over the waveform" width="100%">
+      <h3>Every word has a marker</h3>
+      When the model is a few frames off, drag the word. Its marker runs down over the waveform, so you can put it on the
+      exact spot where the word is spoken.
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/images/style.webp" alt="Caption style panel on the outline tab, with colours and thickness" width="100%">
+      <h3>Captions in your style</h3>
+      Colour, outline and a shadow with opacity, blur, spread and offset. Style the whole track, one caption or a single
+      word, and save the look as a template.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/search.webp" alt="Music search with previews, bookmarks and downloads" width="100%">
+      <h3>Music without leaving the edit</h3>
+      Search the Apple catalogue, listen to a preview, bookmark or download. Downloaded songs get their peaks and beats
+      detected, and land on the timeline ready to cut to. Your own audio files work too.
+    </td>
+    <td valign="top">
+      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only and the choice of UVR model" width="100%">
+      <h3>Voice out of the music</h3>
+      Pull the voice out of a clip with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included. It can
+      process only the part you use, and it keeps working in the background.
+    </td>
+    <td valign="top">
+      <img src="docs/images/snap.webp" alt="Snap panel with the search range drawn on the timeline and the message 3 captions snapped" width="100%">
+      <h3>Snapping you can see</h3>
+      Cuts inside your footage and transients in the song become markers. The playhead, clips and songs catch on them, and
+      so do beats inside a song you are moving.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/adjust.webp" alt="Adjust panel with contrast, saturation, sharpness, radius and threshold" width="100%">
+      <h3>A real unsharp mask</h3>
+      Sharpness has amount, radius and threshold, like the effect in After Effects, plus a separate control for local
+      detail. Brightness, contrast and saturation sit next to it.
+    </td>
+    <td valign="top">
+      <img src="docs/images/levels.webp" alt="Levels panel during playback, with the output meter in the red and the clipping light on" width="100%">
+      <h3>A meter that shows clipping</h3>
+      Left and right output level while you play. If the mix goes over full scale, a red light comes on and stays on until
+      you play again, so you can't miss it.
+    </td>
+    <td valign="top">
+      <img src="docs/images/volume.webp" alt="Volume panel with the menu of LUFS targets" width="100%">
+      <h3>Loudness in LUFS</h3>
+      Set a target for one clip or level the whole project. You see the loudness and the peak you end up with. Auto stops
+      1 dB below full scale even if the target asks for more.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/font.webp" alt="Font picker with typefaces shown in their own design" width="100%">
+      <h3>24 fonts, plus yours</h3>
+      The styles you see on Instagram and TikTok are bundled, and you can import any TTF or OTF. Words can appear all at
+      once, one by one, with a fade, or build up the line.
+    </td>
+    <td valign="top">
+      <img src="docs/images/activity.webp" alt="Activity list with an export, voice isolation and a download, each with progress and time left" width="100%">
+      <h3>Keep editing while it works</h3>
+      Exports, downloads, captions and voice isolation run in the background. The bell shows what is running, how far it
+      is and how long it still needs.
+    </td>
+    <td valign="top">
+      <img src="docs/images/export.webp" alt="Export sheet with format, resolution, video bitrate and audio bitrate" width="100%">
+      <h3>Export on your terms</h3>
+      H.264, HEVC and AV1 in MP4, VP9 in WebM, whichever your phone can encode. Up to 4K, with video and audio bitrate
+      set by you.
+    </td>
+  </tr>
+</table>
+
+The timeline moves in frames. Buttons step one frame back or forward, trims land on frame boundaries, and the
+playhead stays where you left it when you select or resize something. You can change the frame rate of a project at any
+time, between 23.976 and 60 fps, and everything keeps its place.
+
+REdits has no transitions, speed changes, or photo and overlay tracks yet.
+
+## Under the hood
+
+### Captions
+
+Silero VAD finds the speech first. The model you chose transcribes it and reports when each word starts. REdits then
+subtracts the delay typical of that model and moves words that would start in silence onto the sound.
+
+| Model | Download | Languages | Median error of word starts |
+| --- | ---: | --- | ---: |
+| FastConformer 110M | 102 MB | 10, including English, Italian, Spanish, French and German | 41 ms |
+| Whisper Tiny | 104 MB | Multilingual | 53 ms |
+| Parakeet 110M | 104 MB | English | 41 ms |
+| Whisper Base | 161 MB | Multilingual | 47 ms |
+| Whisper Small | 376 MB | Multilingual | not measured |
+| Parakeet v3 | 672 MB | 25 European languages | 41 ms |
+| Whisper Large v3 Turbo | 1.0 GB | Multilingual | not measured |
+
+The errors come from an 11 second English recording, compared with the Montreal Forced Aligner. At 24 fps a frame
+lasts 42 ms. Single words can be off by much more (440 ms was the worst), which is why you can drag them.
+
+### Voice isolation
+
+The MDX-NET models run on ONNX Runtime with UVR's own FFT sizes and volume compensation.
+
+| Model | Download | SDR on a test mix |
+| --- | ---: | ---: |
+| Spleeter | 39 MB | 10.6 dB |
+| MDX-NET Karaoke | 30 MB | 14.4 dB |
+| MDX-NET 9482 | 30 MB | 15.0 dB |
+| MDX-NET 9703 | 30 MB | 16.1 dB |
+| Inst HQ 3 | 67 MB | 16.1 dB |
+| Voc FT | 67 MB | 16.7 dB |
+| Kim Vocal 2 | 67 MB | 16.9 dB |
+
+SDR (signal-to-distortion ratio) compares the isolated voice with the clean recording, and higher is better. This was
+a single 11 second mix of speech and music that started at 1.8 dB, so expect other numbers on your material.
+
+### Sound
+
+- All audio is decoded once to 48 kHz stereo. Playback, export, captions and meters read from the same mixer, so you
+  export what you heard.
+- Loudness is integrated LUFS with gating, as in ITU-R BS.1770. On the test files it matches ffmpeg's `ebur128`. Peaks
+  are sample peaks.
+- The meter covers -48 to 0 dBFS: green up to -12, amber up to -3, red above.
+- Transients come from spectral flux. The sensitivity slider decides how many of them become markers.
+
+### Sync
+
+The preview and the export use the same OpenGL renderer, and sound is the clock. The tests export a clip with white
+flashes and audio clicks at 24, 29.97, 30 and 60 fps, then check that each flash lands within a frame of its time and
+each click within 5 ms.
+
+[How it works](docs/ARCHITECTURE.md) goes through the code.
+
+## Get started
+
+1. Download `REdits-<version>.apk` from the [latest release](https://github.com/cosfederico/REdits/releases/latest) and
+   open it on your phone. You need Android 10 or later and a 64-bit ARM processor.
+2. Android asks you to allow installs from your browser or file manager. The app isn't on the Play Store, so Play
+   Protect may ask as well.
+3. Create a project, tap *Video*, and start cutting. Models download the first time you use them.
+
+To update, install the new APK over the old one. Your projects stay.
+
+> [!IMPORTANT]
+> Leave a few GB free. The app takes about 91 MB to download, models between 30 MB and 1 GB each, and decoded audio
+> about 11 MB per minute. *Settings → Storage* shows what uses the space and clears it.
+
+> [!WARNING]
+> Only download music you have the rights to use. Most songs need a licence before you can publish a video with them,
+> and downloading may be against the terms of the site they come from.
+
+## Privacy
+
+There is no account, no ads and no tracking. Your videos and projects stay on the phone. REdits goes online for these
+things only:
+
+- song search, charts and previews, from Apple
+- song downloads, from YouTube, YouTube Music or SoundCloud, as you choose in Settings
+- models, from Hugging Face and GitHub
+- updates of the bundled yt-dlp, from GitHub, which you can turn off
+
+## Troubleshooting
+
+<details>
+<summary><strong>Songs stopped downloading</strong></summary>
+
+YouTube changes often and breaks older versions of yt-dlp. Tap *yt-dlp* in *Settings → Music* to update it, or choose
+another source there.
+</details>
+
+<details>
+<summary><strong>HEVC or AV1 is missing in the export sheet</strong></summary>
+
+REdits offers the formats your phone has an encoder for at the chosen size. Try a lower resolution, or use H.264.
+</details>
+
+<details>
+<summary><strong>The app doesn't install</strong></summary>
+
+Android needs free space well beyond the size of the APK and refuses the install without it. Phones with a 32-bit
+system aren't supported.
+</details>
+
+<details>
+<summary><strong>A clip turned black</strong></summary>
+
+Videos aren't copied into the app. If you delete or move the original file, the clip has nothing to show.
+</details>
+
+## Build from source
+
+You need JDK 17 or later and the Android SDK, platform 37.
+
+```
+./gradlew :app:assembleRelease             # app/build/outputs/apk/release/app-release.apk
+./gradlew :app:testDebugUnitTest
+./gradlew :app:connectedDebugAndroidTest   # needs a device; the model tests download about 1.5 GB
+```
+
+> [!CAUTION]
+> Run the device tests on an emulator or a spare phone. They clear the video cache, and Gradle uninstalls the app
+> afterwards, projects included.
+
+Release builds are signed with the debug key of the machine that builds them. Set your own `signingConfig` in
+`app/build.gradle.kts` before you distribute a build.
+
+Work goes on `develop`. `master` only gets release merges, tagged `vMAJOR.MINOR.PATCH`.
+
+## License
+
+REdits is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, version 3 or (at your option) any
+later version. It comes without any warranty.
+
+It builds on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://github.com/microsoft/onnxruntime),
+[Silero VAD](https://github.com/snakers4/silero-vad), [yt-dlp](https://github.com/yt-dlp/yt-dlp) through
+[youtubedl-android](https://github.com/JunkFood02/youtubedl-android), and models trained by the
+[UVR](https://github.com/Anjok07/ultimatevocalremovergui) community. The bundled fonts are under the SIL Open Font
+License or Apache 2.0.
+
+<sub>The screenshots show <a href="https://durian.blender.org">Sintel</a>, © Blender Foundation, CC BY 3.0, with
+"Strength of the Titans" and "The Ice Giants" by Kevin MacLeod (<a href="https://incompetech.com">incompetech.com</a>),
+CC BY 4.0. The test recordings use speech from LibriSpeech and sherpa-onnx's sample files, and "Monkeys Spinning
+Monkeys" by Kevin MacLeod, CC BY 4.0.</sub>

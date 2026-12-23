@@ -1,0 +1,72 @@
+# How REdits works
+
+One Gradle module, `app`, in Kotlin with Jetpack Compose. The packages under `com.redits`:
+
+| Package | What it does |
+| --- | --- |
+| `model` | Project data and the timeline logic, as pure functions without Android |
+| `audio` | FFT, resampler, transients and beats, loudness, the mixer |
+| `engine` | OpenGL renderer, video decoder, player, exporter |
+| `caption` | Fonts, layout and painting of captions |
+| `ml` | Model downloads, voice isolation, speech recognition |
+| `music` | Song search, downloads, the preview player |
+| `work` | Background jobs, their progress and the foreground service |
+| `data` | JSON storage, import, analysis of videos |
+| `ui` | Screens; the editor is in `ui/editor` |
+
+## Time
+
+Every position is stored in microseconds and becomes a frame number only when something is drawn. Changing the frame
+rate of a project therefore moves nothing. The playhead rests on frame starts, and captions are judged at the middle of
+a frame, so each one appears on the frame nearest to its time.
+
+A project lasts until its last clip, song or caption ends. Past the video the picture is black.
+
+## Sound
+
+Each file is decoded once to 48 kHz stereo, 16 bit, and memory-mapped from then on. `Mixer` adds up clips and songs
+sample by sample with gain and fades. The player, the exporter, the transcriber and the meters all call it.
+
+Loudness follows ITU-R BS.1770: K-weighting, 400 ms blocks, absolute gate at -70 LUFS and relative gate at -10 LU. Auto
+level brings every sound to the same loudness. When a peak would pass -1 dBFS on the way, it lowers the common target.
+
+## Picture
+
+`FrameRenderer` draws a project at any time, on screen or into the encoder. It places the clip, applies brightness,
+contrast and saturation, then the unsharp mask and local detail, and puts the caption on top. The radius of the unsharp
+mask scales with the output size, so a 480p proof looks like the 4K file.
+
+AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be
+43 ms late.
+
+## Cuts and beats
+
+A scan of each imported video builds the filmstrip and compares every frame with the one before. A cut is a jump that
+stands out from its neighbours, which keeps fast motion from counting.
+
+Songs are analysed with spectral flux for transients and with dynamic programming for the beat. Transients keep their
+strength, and the sensitivity slider is a threshold on it.
+
+## Captions
+
+1. Silero VAD finds the speech. Stretches less than a second apart are joined, up to 28 s. Longer silences stay out,
+   because models stretch words over silence they are given.
+2. The model transcribes each stretch. Whisper gets its word times from cross-attention, FastConformer and Parakeet from
+   the frames of their CTC or transducer output.
+3. The median delay of the model, measured against the Montreal Forced Aligner, is subtracted (`lagMs` in `Models.kt`).
+4. A word that would start in silence moves to where the sound begins, if that is within 0.4 s.
+5. Words are grouped into phrases by count, pause, punctuation and the lines the style allows.
+
+A word also keeps an end time. It is never shown; it serves to find pauses.
+
+## Voice isolation
+
+MDX-NET models work on the spectrogram at 44.1 kHz, with the FFT size and the volume compensation UVR uses for each of
+them. Spleeter estimates voice and music and splits the spectrum by their ratio. The result is written next to the
+original, part by part with short cross-fades, so a longer trim only has to process what is missing.
+
+## Tests
+
+The unit tests cover the timeline, the DSP and the parsing of model output. The device tests export real files and
+decode them again to compare flashes and clicks with their expected times, inject touches into the timeline, and run
+all voice models and five speech models.
