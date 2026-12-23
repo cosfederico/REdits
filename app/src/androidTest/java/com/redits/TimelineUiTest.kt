@@ -100,7 +100,8 @@ class TimelineUiTest {
     /** Scrolls by exactly [us]; the first step is the one that passes the touch slop and does not count. */
     private fun scroll(us: Long) {
         val t = SystemClock.uptimeMillis(); val x0 = mid + 100 * d; val x1 = x0 - 20 * d; val y = clipY
-        send(t, MotionEvent.ACTION_DOWN, x0 to y); send(t, MotionEvent.ACTION_MOVE, x1 to y); SystemClock.sleep(100)
+        // Without the pauses Android predicts the finger further along than it went
+        send(t, MotionEvent.ACTION_DOWN, x0 to y); SystemClock.sleep(100); send(t, MotionEvent.ACTION_MOVE, x1 to y); SystemClock.sleep(100)
         for (i in 1..12) { SystemClock.sleep(16); send(t, MotionEvent.ACTION_MOVE, x1 - us / 1e6f * 60 * d * i / 12 to y) }
         SystemClock.sleep(120)
         send(t, MotionEvent.ACTION_UP, x1 - us / 1e6f * 60 * d to y); SystemClock.sleep(500); inst.waitForIdleSync()

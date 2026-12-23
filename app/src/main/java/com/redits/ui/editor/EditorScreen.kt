@@ -232,14 +232,11 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                 Tool(Icons.Rounded.VideoLibrary, "Video", click = addVideo)
                 Tool(Icons.Rounded.MusicNote, "Music", badge = jobs.values.firstOrNull { it.key.startsWith("song:") }, click = music)
                 Tool(Icons.Rounded.ClosedCaption, "Captions", badge = jobs["captions:${e.project.id}"]) { e.open(Panel.CAPTIONS) }
-                Tool(Icons.Rounded.TextFields, "Add text") { e.addCaption() }
-                if (e.project.captions.items.isNotEmpty()) {
-                    Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
-                    Tool(Icons.Rounded.Edit, "Text") { e.open(Panel.TEXT) }
-                }
+                Tool(Icons.Rounded.Style, "Style", enabled = e.project.captions.items.isNotEmpty()) { e.open(Panel.STYLE) }
+                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.clips.isNotEmpty()) { e.split() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
-                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.clips.isNotEmpty()) { e.split() }
+                Tool(Icons.Rounded.TextFields, "Add text") { e.addCaption() }
             }
         }
         }
