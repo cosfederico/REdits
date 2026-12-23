@@ -112,6 +112,39 @@ class EngineTest {
         }
     }
 
+    /** Half a second of video, then music until 3 s, then only a caption until 4 s. */
+    private fun outlasting(): Project {
+        val cap = Caption(startUs = 3_500_000, endUs = 4_000_000, words = listOf(Word(text = "MMM", startUs = 3_500_000, endUs = 4_000_000)))
+        return Project(name = "t", width = 320, height = 240, clips = listOf(Clip(mediaId = media.id, inUs = 0, outUs = 500_000)),
+            audio = listOf(AudioClip(mediaId = media.id, startUs = 1_000_000, inUs = 0, outUs = 2_000_000)),
+            captions = CaptionTrack(CaptionStyle(size = 700f, y = .5f, maxLines = 1, color = 0xFFFFFFFF.toInt()), items = listOf(cap)))
+    }
+
+    @Test fun exportGoesOnAfterTheVideo() {
+        val out = export(outlasting())
+        val f = frames(Uri.parse(out.uri)).map { it.second.average() }
+        val c = clicks(out.id)
+        Log.i("EngineTest", "outlasting ${f.size} $c $f")
+        assertEquals(120, f.size)
+        assertEquals((105..119).toList(), (15..119).filter { f[it] > 10 })
+        assertEquals(1, c.size); assertEquals(2.0, c[0], .005)
+    }
+
+    @Test fun playbackGoesOnAfterTheVideo() {
+        val p = outlasting()
+        val player = Player(app, p)
+        try {
+            player.play()
+            val seen = mutableSetOf<Long>()
+            val end = android.os.SystemClock.uptimeMillis() + 10_000
+            while (player.playing.value && android.os.SystemClock.uptimeMillis() < end) { seen += player.position.value; Thread.sleep(5) }
+            Log.i("EngineTest", "played ${seen.size} positions to ${player.position.value}")
+            assertTrue(seen.any { it in 1_000_000L..2_000_000L }); assertTrue(seen.any { it > 3_600_000L })
+            assertTrue(seen.all { p.toFrame(it) == it })
+            assertEquals(4_000_000L, player.position.value)
+        } finally { player.close() }
+    }
+
     @Test fun otherFormats() {
         val p = Project(name = "t", width = 320, height = 240, clips = listOf(Clip(mediaId = media.id, inUs = 0, outUs = 2_000_000)))
         for (f in VideoFormat.entries) {

@@ -30,6 +30,16 @@ class TimelineTest {
         }
     }
 
+    @Test fun lengthIsWhateverEndsLast() {
+        val song = AudioClip("m", "s", 5 * S, 0, 4 * S)
+        val text = Caption("c", 10 * S, 11 * S, listOf(Word("w", "w", 10 * S, 11 * S)))
+        assertEquals(6 * S, two.durationUs)
+        assertEquals(9 * S, two.copy(audio = listOf(song)).durationUs)
+        val all = two.copy(audio = listOf(song), captions = CaptionTrack(items = listOf(text)))
+        assertEquals(11 * S, all.durationUs); assertEquals(9 * S, all.soundUs)
+        assertEquals(11 * S, all.copy(clips = emptyList(), audio = emptyList()).durationUs)
+    }
+
     @Test fun splitKeepsDuration() {
         val p = two.splitClip(S)
         assertEquals(listOf(S, 3 * S, 2 * S), p.clips.map { it.durationUs })

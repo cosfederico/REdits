@@ -246,10 +246,10 @@ class Editor(private val context: Context, start: Project) {
 
     // ---- Sound
 
-    /** Adds a song at the playhead, cut to the end of the video. */
+    /** Adds a song at the playhead, or at the start when that is at the very end. Over the video it is cut to the end of the video. */
     fun addAudio(m: Media) = edit { p ->
-        val start = now.takeIf { p.clips.isEmpty() || it < p.clipsUs - p.frameUs } ?: 0L
-        val length = if (p.clips.isEmpty()) m.durationUs else minOf(m.durationUs, p.clipsUs - start)
+        val start = now.takeIf { it < p.durationUs - p.frameUs } ?: 0L
+        val length = if (start >= p.clipsUs - p.frameUs) m.durationUs else minOf(m.durationUs, p.clipsUs - start)
         AudioClip(mediaId = m.id, startUs = start, inUs = 0, outUs = length, sensitivity = Store.settings.value.beatSensitivity).let {
             sel = Sel.OfAudio(it.id)
             p.copy(audio = p.audio + it)
@@ -440,6 +440,8 @@ class Editor(private val context: Context, start: Project) {
                     val q = t.copy(style = style)
                     val items = phrases(words, set.wordsPerCaption) { w -> fits(q, w, null) }
                         .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w) }.withoutOverlap()
+                        // Times are estimates; running past the last sound would add black frames at the end
+                        .filter { it.startUs < q0.soundUs }.map { it.copy(endUs = minOf(it.endUs, q0.soundUs)) }
                     // Short holes between phrases would only flicker
                     q.copy(items = items.mapIndexed { i, c -> items.getOrNull(i + 1)?.takeIf { it.startUs - c.endUs in 1..250_000 }?.let { c.copy(endUs = it.startUs) } ?: c })
                 } }
