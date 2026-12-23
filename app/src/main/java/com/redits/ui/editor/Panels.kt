@@ -302,7 +302,10 @@ private fun CaptionsPanel(e: Editor) {
         ModelChips(Models.speech, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
         if (Models.find(set.speechModel)?.kind == Kind.WHISPER) Chips(Languages, set.language) { v -> Store.setSettings { it.copy(language = v) } }
         SlideRow("Words per caption", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
-        if (some) Scroller { Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) } }
+        if (some) Scroller {
+            Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) }
+            Pill("Text", icon = Icons.Rounded.Edit, filled = false) { e.open(Panel.TEXT) }
+        }
     }
     if (replace) Confirm("Replace captions?", "Replace", { replace = false }) { e.transcribe(from) }
 }
