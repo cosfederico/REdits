@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import com.redits.data.rescanCuts
 import com.redits.ml.Model
 import com.redits.ml.Models
 import com.redits.music.Music
+import com.redits.music.SongPlayer
 import com.redits.ui.editor.Languages
 import com.redits.work.Jobs
 import com.redits.work.Lane
@@ -149,20 +151,43 @@ private fun ModelRow(m: Model) {
 
 private fun File.total(): Long = walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
+private enum class Cache(val label: String) { SONGS("Songs"), VIDEO("Video cache"), MODELS("Models") }
+
 @Composable
 private fun Storage() {
     val media by Store.media.collectAsState()
     val projects by Store.projects.collectAsState()
-    val ready by Models.ready.collectAsState()
-    var clear by remember { mutableStateOf(false) }
-    val used = projects.flatMap { it.mediaIds() }.toSet()
-    val idle = media.values.filter { it.song == null && it.id !in used }
-    val sizes by produceState(listOf(0L, 0L, 0L), media, projects, ready) {
-        value = withContext(Dispatchers.IO) { listOf(media.values.filter { it.song != null }.sumOf { Store.mediaDir(it.id).total() }, media.values.filter { it.song == null }.sumOf { Store.mediaDir(it.id).total() }, Store.dir("models").total()) }
+    val jobs by Jobs.running.collectAsState()
+    val scope = rememberCoroutineScope()
+    var ask by remember { mutableStateOf<Cache?>(null) }
+    var cleared by remember { mutableIntStateOf(0) }
+    val songs = media.values.filter { it.song != null }.map { it.id }.toSet()
+    // A running job may be reading or writing any of these
+    val idle = jobs.isEmpty()
+    val sizes by produceState(emptyMap<Cache, Long>(), media, idle, cleared) {
+        value = withContext(Dispatchers.IO) { mapOf(Cache.SONGS to songs.sumOf { Store.mediaDir(it).total() }, Cache.VIDEO to (media.keys - songs).sumOf { Store.mediaDir(it).total() }, Cache.MODELS to Store.dir("models").total()) }
     }
-    Item("Songs", megabytes(sizes[0]))
-    Item("Video cache", megabytes(sizes[1]))
-    Item("Models", megabytes(sizes[2]))
-    if (idle.isNotEmpty()) Item("Clear unused cache", "${idle.size}") { clear = true }
-    if (clear) Confirm("Clear unused cache?", "Clear", { clear = false }) { idle.forEach { Store.deleteMedia(it.id) } }
+    Cache.entries.forEach { c ->
+        val size = sizes[c] ?: 0L
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(c.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(megabytes(size), color = Tone.Dim, style = MaterialTheme.typography.bodyMedium)
+            IconBtn(Icons.Rounded.DeleteOutline, "Clear ${c.label}", enabled = idle && size >= 500_000, tint = Tone.Dim) { ask = c }
+        }
+    }
+    ask?.let { c ->
+        val used = projects.filter { p -> p.audio.any { it.mediaId in songs } }.joinToString { it.name }
+        val title = when (c) {
+            Cache.SONGS -> "Delete all songs?" + if (used.isEmpty()) "" else " Some are used in $used."
+            Cache.VIDEO -> "Clear video cache?"
+            Cache.MODELS -> "Delete all models?"
+        }
+        Confirm(title, if (c == Cache.VIDEO) "Clear" else "Delete", { ask = null }) {
+            if (c == Cache.SONGS) SongPlayer.stop()
+            scope.launch {
+                withContext(Dispatchers.IO) { when (c) { Cache.SONGS -> Store.deleteSongs(songs); Cache.VIDEO -> Store.clearVideoCache(); Cache.MODELS -> Models.deleteAll() } }
+                cleared++
+            }
+        }
+    }
 }

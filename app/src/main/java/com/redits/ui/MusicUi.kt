@@ -153,8 +153,7 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
         val used = projects.filter { m.id in it.mediaIds() }
         Confirm(if (used.isEmpty()) "Delete ${m.name}?" else "Delete ${m.name}? It is used in ${used.joinToString { it.name }}.", "Delete", { remove = null }) {
             if (SongPlayer.now?.song?.trackId == m.song?.trackId) SongPlayer.stop()
-            used.forEach { p -> Store.save(p.copy(audio = p.audio.filter { it.mediaId != m.id })) }
-            Store.deleteMedia(m.id)
+            Store.deleteSongs(setOf(m.id))
         }
     }
 }
