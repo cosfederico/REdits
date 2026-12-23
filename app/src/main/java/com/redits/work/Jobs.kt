@@ -44,7 +44,7 @@ data class JobState(val key: String, val title: String, val detail: String, val 
 }
 
 /** A finished job, or a failed one when [error] is set. */
-class JobEnd(val key: String, val title: String, val detail: String, val error: String?, val at: Long = System.currentTimeMillis())
+class JobEnd(val key: String, val title: String, val detail: String, val error: String?, val at: Long = System.currentTimeMillis(), val retry: () -> Unit = {})
 
 /** Long work that outlives screens. A foreground service keeps the process alive while anything runs. */
 object Jobs {
@@ -66,7 +66,7 @@ object Jobs {
 
     fun fail(message: String) { _errors.tryEmit(message) }
 
-    fun clearEnded() { _ended.value = emptyList() }
+    fun clearEnded(key: String? = null) = _ended.update { l -> l.filter { key != null && it.key != key } }
 
     /** Starts [block] unless a job with this key is already running. */
     @Synchronized
@@ -74,7 +74,7 @@ object Jobs {
         if (handles[key]?.isActive == true) return
         _running.update { it + (key to JobState(key, title, detail)) }
         _ended.update { l -> l.filter { it.key != key } }
-        fun end(error: String?) = _ended.update { l -> (listOf(JobEnd(key, title, detail, error)) + l).take(50) }
+        fun end(error: String?) = _ended.update { l -> (listOf(JobEnd(key, title, detail, error) { start(key, title, lane, detail, block) }) + l).take(50) }
         handles[key] = scope.launch(Dispatchers.IO) {
             try {
                 lane.gate.withPermit {

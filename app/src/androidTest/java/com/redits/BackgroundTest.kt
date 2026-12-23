@@ -87,11 +87,14 @@ class BackgroundTest {
         assertTrue(Jobs.running.value.getValue("t:stop").waiting)
         Jobs.cancel("t:stop"); go.complete(Unit)
         until("both gone") { Jobs.running.value.keys.none { it.startsWith("t:") } }
-        Jobs.start("t:bad", "bad", Lane.EXPORT) { error("Broken") }
+        var broken = true
+        Jobs.start("t:bad", "bad", Lane.EXPORT) { check(!broken) { "Broken" } }
         until("failed") { Jobs.ended.value.size == 2 }
         assertEquals(listOf("bad" to "Broken", "ok" to null), Jobs.ended.value.map { it.title to it.error })
-        Jobs.start("t:bad", "bad", Lane.EXPORT) {}
+        broken = false
+        Jobs.ended.value[0].retry()
         until("retried") { Jobs.ended.value.firstOrNull()?.let { it.title == "bad" && it.error == null } == true }
         assertEquals(2, Jobs.ended.value.size)
+        Jobs.clearEnded("t:bad"); assertEquals(listOf("ok"), Jobs.ended.value.map { it.title })
     }
 }

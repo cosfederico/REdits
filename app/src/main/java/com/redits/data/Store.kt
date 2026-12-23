@@ -61,6 +61,8 @@ data class Settings(
     val musicSource: MusicSource = MusicSource.YOUTUBE,
     val updateDownloader: Boolean = true,
     val downloaderUpdatedAt: Long = 0,
+    /** Sites the user logged in to for downloads. */
+    val logins: Set<String> = emptySet(),
     val wifiOnly: Boolean = false,
     val format: VideoFormat = VideoFormat.H264,
     val exportSide: Int = 0,

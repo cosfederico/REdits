@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.redits.data.Store
 import com.redits.music.SongPlayer
+import com.redits.ui.DownloadedDialog
 import com.redits.ui.HomeScreen
 import com.redits.ui.MiniPlayer
 import com.redits.ui.MusicBrowser
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
                             1 -> MusicBrowser(m.padding(top = 12.dp))
                             else -> SettingsScreen(m)
                         }
+                        DownloadedDialog { project = it }
                     }
                     SnackbarHost(errors, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp)) { d ->
                         androidx.compose.material3.Snackbar(d, containerColor = Tone.Raised, contentColor = Color.White)

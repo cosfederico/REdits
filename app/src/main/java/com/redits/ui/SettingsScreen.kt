@@ -38,8 +38,8 @@ import com.redits.data.VideoFormat
 import com.redits.data.rescanCuts
 import com.redits.ml.Model
 import com.redits.ml.Models
-import com.redits.music.Music
 import com.redits.music.SongPlayer
+import com.redits.music.YtDlp
 import com.redits.ui.editor.Languages
 import com.redits.work.Jobs
 import com.redits.work.Lane
@@ -93,9 +93,11 @@ fun SettingsScreen(modifier: Modifier) {
         val here = LocalConfiguration.current.locales[0]
         Choice("Catalog", listOf("" to "Auto") + listOf("IT", "US", "GB", "FR", "DE", "ES", "BR", "JP", "KR").map { it to Locale.Builder().setRegion(it).build().getDisplayCountry(here) }, s.country) { v -> set { it.copy(country = v) } }
         SwitchRow("Keep yt-dlp updated", s.updateDownloader) { v -> set { it.copy(updateDownloader = v) } }
-        val version by produceState("", s.downloaderUpdatedAt) { value = withContext(Dispatchers.IO) { Music.downloaderVersion(context) }.orEmpty() }
+        val version by produceState("", s.downloaderUpdatedAt) { value = withContext(Dispatchers.IO) { YtDlp.version(context) }.orEmpty() }
         val updating = jobs["ytdlp"] != null
-        Item("yt-dlp", if (updating) "…" else version.ifEmpty { "Update" }) { Jobs.start("ytdlp", "yt-dlp", Lane.NET) { Music.updateDownloader(context.applicationContext) } }
+        Item("yt-dlp", if (updating) "…" else version.ifEmpty { "Update" }) { Jobs.start("ytdlp", "yt-dlp", Lane.NET) { YtDlp.update(context.applicationContext) } }
+
+        if (s.logins.isNotEmpty()) Item("Log out", s.logins.joinToString()) { YtDlp.logOut() }
 
         Heading("Export")
         Choice("Format", VideoFormat.entries.map { it to it.label }, s.format) { v -> set { it.copy(format = v) } }
