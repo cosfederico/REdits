@@ -320,7 +320,7 @@ private fun CaptionsPanel(e: Editor) {
                 Progress(job.progress, 30.dp); Text(pct(job.progress), style = MaterialTheme.typography.labelMedium)
                 IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(job.key) }
             } else Pill("Generate", icon = Icons.Rounded.AutoAwesome, enabled = e.project.durationUs > 0) { if (some) replace = true else e.transcribe(from) }
-            Pill("Add text", icon = Icons.Rounded.Add, filled = false) { e.addCaption() }
+            Pill("Add caption", icon = Icons.Rounded.Add, filled = false) { e.addCaption() }
         }
         Chips(Listen.entries.map { it to it.label }, from) { from = it }
         ModelChips(Models.speech, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
@@ -328,19 +328,22 @@ private fun CaptionsPanel(e: Editor) {
         SlideRow("Words per caption", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
         if (some) Scroller {
             Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) }
-            Pill("Text", icon = Icons.Rounded.Edit, filled = false) { e.open(Panel.TEXT) }
+            Pill("Edit Captions", icon = Icons.Rounded.Edit, filled = false) { e.open(Panel.TEXT) }
         }
     }
     if (replace) Confirm("Replace captions?", "Replace", { replace = false }) { e.transcribe(from) }
 }
 
-/** Every caption as an editable line. Enter splits at the cursor. */
+/** Every caption as an editable line. Enter splits at the cursor, like the button below. */
 @Composable
 private fun TextPanel(e: Editor) {
     val items = e.project.captions.items
     val list = rememberLazyListState()
+    // Words in front of the cursor, for the caption it is in
+    var cursor by remember { mutableStateOf<Pair<String, Int>?>(null) }
     LaunchedEffect(e.caption?.id) { items.indexOfFirst { it.id == e.caption?.id }.takeIf { it >= 0 }?.let { list.animateScrollToItem(it) } }
-    LazyColumn(Modifier.heightIn(max = 260.dp), list) {
+    Column {
+    LazyColumn(Modifier.heightIn(max = 210.dp).weight(1f, false), list) {
         items(items, { it.id }) { c ->
             val on = c.id == e.caption?.id
             Row(Modifier.fillMaxWidth().background(if (on) Tone.Raised else Color.Transparent).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,6 +358,7 @@ private fun TextPanel(e: Editor) {
                 }
                 BasicTextField(
                     field, { v ->
+                        cursor = c.id to tokens(v.text.take(v.selection.min)).size
                         val cut = v.text.indexOf('\n')
                         if (cut >= 0) {
                             val n = v.text.take(cut).split(Regex("\\s+")).count { it.isNotEmpty() }
@@ -369,10 +373,18 @@ private fun TextPanel(e: Editor) {
                     },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
                 )
-                IconBtn(Icons.Rounded.MergeType, "Merge with next", enabled = c.id != items.last().id, tint = Tone.Dim, size = 20.dp) { e.end(); e.track { it.mergeWithNext(c.id) } }
-                IconBtn(Icons.Rounded.DeleteOutline, "Delete", tint = Tone.Dim, size = 20.dp) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c.id }) } }
             }
         }
+    }
+    val c = e.caption
+    val i = items.indexOfFirst { it.id == c?.id }
+    val at = cursor?.takeIf { it.first == c?.id }?.second
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceEvenly) {
+        Tool(MergeUp, "Merge up", enabled = i > 0) { e.mergeCaption(false) }
+        Tool(MergeDown, "Merge down", enabled = i in 0 until items.lastIndex) { e.mergeCaption(true) }
+        Tool(SplitText, "Split", enabled = c != null && if (at == null) c.words.size > 1 else at in 1 until c.words.size) { e.splitCaption(at) }
+        Tool(Icons.Rounded.DeleteOutline, "Delete", enabled = c != null) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c?.id }) } }
+    }
     }
 }
 

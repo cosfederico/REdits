@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -288,6 +290,17 @@ val Magnet: ImageVector by lazy {
         fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd,
     ).build()
 }
+
+private fun lines(name: String, path: String) = lazy {
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
+}
+
+/** An arrow leaving the open side of a line of text, towards the one it is joined with. */
+val MergeUp by lines("MergeUp", "M12,15V4 M8,8l4,-4l4,4 M4,13v5a2,2 0 0 0 2,2h12a2,2 0 0 0 2,-2v-5")
+val MergeDown by lines("MergeDown", "M12,9v11 M8,16l4,4l4,-4 M4,11V6a2,2 0 0 1 2,-2h12a2,2 0 0 1 2,2v5")
+val MergeLeft by lines("MergeLeft", "M15,12H4 M8,8l-4,4l4,4 M13,4h5a2,2 0 0 1 2,2v12a2,2 0 0 1 -2,2h-5")
+val MergeRight by lines("MergeRight", "M9,12h11 M16,8l4,4l-4,4 M11,4H6a2,2 0 0 0 -2,2v12a2,2 0 0 0 2,2h5")
+val SplitText by lines("SplitText", "M8,4H6a2,2 0 0 0 -2,2v12a2,2 0 0 0 2,2h2 M16,4h2a2,2 0 0 1 2,2v12a2,2 0 0 1 -2,2h-2 M12,3v3 M12,10.5v3 M12,18v3")
 
 fun clock(us: Long): String { val s = us / 1_000_000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 

@@ -462,15 +462,25 @@ class Editor(private val context: Context, saved: Project) {
         open(Panel.TEXT)
     }
 
-    /** Before the selected word, or at the word under the playhead. */
-    fun splitCaption() {
+    /** Before the word number [at], or the selected word, or at the word under the playhead. */
+    fun splitCaption(at: Int? = null) {
+        end()
         val c = caption ?: return
-        val i = word?.let { w -> c.words.indexOfFirst { it.id == w.id } }?.takeIf { it > 0 } ?: c.words.indices.firstOrNull { it > 0 && c.wordStart(it) >= now } ?: c.words.lastIndex
+        val i = at ?: word?.let { w -> c.words.indexOfFirst { it.id == w.id } }?.takeIf { it > 0 } ?: c.words.indices.firstOrNull { it > 0 && c.wordStart(it) >= now } ?: c.words.lastIndex
         val new = project.captions.split(c.id, i)
         if (new == project.captions) say("Too short to split") else track { new }
     }
 
-    fun mergeCaption() { caption?.let { c -> track { it.mergeWithNext(c.id) } } }
+    /** Joins the caption with the one after it, or with the one before. The result stays selected. */
+    fun mergeCaption(next: Boolean) {
+        val items = project.captions.items
+        val i = items.indexOfFirst { it.id == caption?.id } - if (next) 0 else 1
+        if (i !in 0 until items.lastIndex) return
+        end()
+        val first = items[i].id
+        track { it.mergeWithNext(first) }
+        select(Sel.OfCaption(first))
+    }
 
     /** New word after the selected one (or the last), sharing its time. */
     fun addWord() {

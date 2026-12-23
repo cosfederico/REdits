@@ -331,6 +331,20 @@ class TimelineUiTest {
         tap(x, 154 * d); assertFalse(e.project.videoMuted)
     }
 
+    @Test fun captionsMergeTowardsTheChosenSide() {
+        scene.onActivity { e.select(Sel.OfCaption("c")); e.splitCaption(1); e.project.captions.items.last().let { e.select(Sel.OfCaption(it.id)) }; e.splitCaption(1) }
+        fun texts() = e.project.captions.items.map { it.text }
+        assertEquals(listOf("w1", "w2", "w3"), texts())
+        val mid = e.project.captions.items[1].id
+        scene.onActivity { e.select(Sel.OfCaption(mid)); e.mergeCaption(false) }
+        assertEquals(listOf("w1 w2", "w3"), texts()); assertEquals("w1 w2", e.caption?.text)
+        scene.onActivity { e.undo(); e.select(Sel.OfCaption(mid)); e.mergeCaption(true) }
+        assertEquals(listOf("w1", "w2 w3"), texts()); assertEquals(mid, e.caption?.id)
+        // Nothing on that side
+        scene.onActivity { e.mergeCaption(true) }; assertEquals(2, texts().size)
+        scene.onActivity { e.select(Sel.OfCaption("c")); e.mergeCaption(false) }; assertEquals(2, texts().size)
+    }
+
     @Test fun repeatedSplitsStayUsable() {
         scene.onActivity { e.select(Sel.OfCaption("c")); repeat(6) { _ -> e.project.captions.items.forEach { e.select(Sel.OfCaption(it.id)); e.splitCaption() } } }
         val l = e.project.captions.items

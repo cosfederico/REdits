@@ -148,7 +148,7 @@ fun EditorScreen(project: Project, close: () -> Unit) {
         e.panel?.let { p ->
             Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(if (p == Panel.TEXT && e.text == null) "Edit Captions" else p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (styling && e.text == null && e.words.isEmpty()) {
                         Text("Sync all", Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)
                         Toggle(e.project.captions.syncAll, e::setSync)
@@ -237,9 +237,10 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
             }
             e.caption != null -> {
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
-                Tool(Icons.Rounded.Edit, "Text") { e.open(Panel.TEXT) }
+                Tool(Icons.Rounded.Edit, "Edit Captions") { e.open(Panel.TEXT) }
                 Tool(Icons.Rounded.ContentCut, "Split", enabled = e.caption!!.words.size > 1) { e.splitCaption() }
-                Tool(Icons.Rounded.MergeType, "Merge", enabled = e.project.captions.items.lastOrNull()?.id != e.caption!!.id) { e.mergeCaption() }
+                Tool(MergeLeft, "Merge left", enabled = e.project.captions.items.first().id != e.caption!!.id) { e.mergeCaption(false) }
+                Tool(MergeRight, "Merge right", enabled = e.project.captions.items.last().id != e.caption!!.id) { e.mergeCaption(true) }
                 Tool(Icons.Rounded.PlaylistAdd, "Add word") { e.addWord() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
