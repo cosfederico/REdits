@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -65,6 +67,8 @@ import androidx.lifecycle.Lifecycle
 import com.redits.data.Store
 import com.redits.model.Project
 import com.redits.model.lanes
+import com.redits.model.reorder
+import com.redits.model.textRows
 import com.redits.ui.*
 import com.redits.work.Jobs
 import kotlinx.coroutines.delay
@@ -114,14 +118,17 @@ fun EditorScreen(project: Project, close: () -> Unit) {
             }
         }
         val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
-        val rows = 22 + 72 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10
+        val texts = (textRows(e.project.texts).values.maxOrNull() ?: -1) + 1
+        val rows = 22 + 72 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10
         // The player keeps at least 120 dp, unless the rows alone need the room
         val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
         val paneled = e.panel != null
         var extra by remember(paneled) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (paneled) minOf(it, 0f) else it }) }
         var dragging by remember { mutableStateOf(false) }
-        val tall = (rows + extra).dp.coerceIn(110.dp, most)
+        // What is being typed should be seen, so the keyboard takes its room from the timeline
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val tall = if (typing) 96.dp else (rows + extra).dp.coerceIn(110.dp, most)
         val height by animateDpAsState(tall, if (dragging) snap() else spring())
         val size by rememberUpdatedState(Triple(tall, rows, most))
         Transport(e, Modifier.pointerInput(paneled) {
@@ -228,6 +235,16 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
+            e.text != null -> {
+                val id = e.text!!.id
+                Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
+                Tool(Icons.Rounded.Edit, "Edit text") { e.open(Panel.TEXT) }
+                Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
+                Tool(Icons.Rounded.FlipToFront, "Forward", enabled = e.project.texts.let { it.reorder(id, 1) !== it }) { e.reorder(1) }
+                Tool(Icons.Rounded.FlipToBack, "Backward", enabled = e.project.texts.let { it.reorder(id, -1) !== it }) { e.reorder(-1) }
+                Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
+                Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+            }
             else -> {
                 Tool(Icons.Rounded.VideoLibrary, "Video", click = addVideo)
                 Tool(Icons.Rounded.MusicNote, "Music", badge = jobs.values.firstOrNull { it.key.startsWith("song:") }, click = music)
@@ -236,7 +253,7 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                 Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.clips.isNotEmpty()) { e.split() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
-                Tool(Icons.Rounded.TextFields, "Add text") { e.addCaption() }
+                Tool(Icons.Rounded.TextFields, "Add text") { e.addText() }
             }
         }
         }

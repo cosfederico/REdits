@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
@@ -13,12 +14,14 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.redits.caption.CaptionPainter
 import com.redits.data.Store
 import com.redits.data.probe
 import com.redits.model.*
 import com.redits.ui.REditsTheme
 import com.redits.ui.editor.Editor
 import com.redits.ui.editor.Panel
+import com.redits.ui.editor.Preview
 import com.redits.ui.editor.Sel
 import com.redits.ui.editor.Timeline
 import org.junit.After
@@ -53,7 +56,7 @@ class TimelineUiTest {
         scene.onActivity { a ->
             e = Editor(app, p)
             mid = a.resources.displayMetrics.widthPixels / 2f; d = a.resources.displayMetrics.density
-            a.setContent { REditsTheme { Timeline(e, Modifier.fillMaxWidth().height(260.dp)) {} } }
+            a.setContent { REditsTheme { Column { Timeline(e, Modifier.fillMaxWidth().height(260.dp)) {}; Preview(e, Modifier.fillMaxWidth().height(300.dp)) } } }
         }
         inst.waitForIdleSync(); SystemClock.sleep(400)
     }
@@ -73,12 +76,12 @@ class TimelineUiTest {
         ui.injectInputEvent(ev, true); ev.recycle()
     }
 
-    private fun drag(x0: Float, y: Float, x1: Float, hold: Long = 0) {
+    private fun drag(x0: Float, y: Float, x1: Float, hold: Long = 0, y1: Float = y) {
         val t = SystemClock.uptimeMillis()
         send(t, MotionEvent.ACTION_DOWN, x0 to y); SystemClock.sleep(hold)
-        for (i in 1..12) { send(t, MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 12 to y); SystemClock.sleep(16) }
+        for (i in 1..12) { send(t, MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 12 to y + (y1 - y) * i / 12); SystemClock.sleep(16) }
         SystemClock.sleep(120)
-        send(t, MotionEvent.ACTION_UP, x1 to y); SystemClock.sleep(700); inst.waitForIdleSync()
+        send(t, MotionEvent.ACTION_UP, x1 to y1); SystemClock.sleep(700); inst.waitForIdleSync()
     }
 
     private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); inst.waitForIdleSync() }
@@ -212,6 +215,51 @@ class TimelineUiTest {
         assertEquals(1.4, c.words[1].startUs / 1e6, .06)
         assertEquals(S / 2, c.words[0].startUs); assertEquals(2 * S, c.words[2].startUs)
         assertEquals(S / 2 to 5 * S / 2, c.startUs to c.endUs)
+    }
+
+    private fun layer(id: String, from: Long, to: Long) = TextLayer(id, from, to, listOf(Word(text = "Text", startUs = 0, endUs = 0)))
+
+    @Test fun textsMoveAndStackInTheTimeline() {
+        scene.onActivity { e.edit { it.copy(texts = listOf(layer("t", 3 * S / 2, 5 * S / 2), layer("u", 0, S / 2))) } }
+        inst.waitForIdleSync()
+        // Rows of captions, then texts
+        val y = 73 * d
+        tap(x(2 * S), y); assertEquals(Sel.OfText("t"), e.sel)
+        drag(x(2 * S), y, x(2 * S) - 50 * d)
+        val t = e.project.texts[0]
+        assertEquals(.7, t.startUs / 1e6, .06); assertEquals(S, t.endUs - t.startUs); assertEquals(e.project.toFrame(t.startUs), t.startUs)
+        // The end lands on the cut at 2 s
+        drag(x(t.endUs) + 6 * d, y, x(2 * S) + 9 * d)
+        assertEquals(t.startUs to 2 * S, e.project.texts[0].let { it.startUs to it.endUs })
+        drag(x(t.startUs) - 6 * d, y, x(t.startUs) - 6 * d - 24 * d)
+        // Now they overlap, so u in front keeps its row and t goes below
+        assertEquals(mapOf("u" to 0, "t" to 1), textRows(e.project.texts))
+        tap(x(S), 106 * d); assertEquals(Sel.None, e.sel)
+        scene.onActivity { repeat(3) { e.undo() } }
+        assertEquals(3 * S / 2 to 5 * S / 2, e.project.texts[0].let { it.startUs to it.endUs })
+    }
+
+    @Test fun textMovesGrowsAndTurnsInThePreview() {
+        scene.onActivity { e.edit { it.copy(captions = CaptionTrack(), texts = listOf(layer("under", 0, 3 * S), layer("over", 0, 3 * S))) } }
+        inst.waitForIdleSync()
+        val h = 300 * d; val w = h * 1080 / 1920; val top = 260 * d
+        fun text() = e.project.texts.last()
+        tap(mid, top + h / 2); assertEquals(Sel.OfText("over"), e.sel)
+        drag(mid, top + h / 2, mid + w * .2f, y1 = top + h * .7f)
+        assertEquals(.7f, text().style.x, .06f); assertEquals(.7f, text().style.y, .06f)
+        scene.onActivity { e.edit { p -> p.text("over") { it.copy(style = it.style.copy(x = .5f, y = .5f)) } } }
+        inst.waitForIdleSync()
+        val l = CaptionPainter.layout(text().track, text().caption, w.toInt(), h.toInt())
+        val cx = l.width / 2 + 8 * d; val cy = l.height / 2 + 8 * d
+        drag(mid + cx, top + h / 2 + cy, mid + 2 * cx, y1 = top + h / 2 + 2 * cy)
+        assertEquals(220f, text().style.size, 12f); assertEquals(1.68f, text().style.width, .1f); assertEquals(0f, text().style.rotation, 1f); assertEquals(.5f, text().style.x, .01f)
+        scene.onActivity { e.undo() }
+        assertEquals(110f, text().style.size, .01f)
+        // Around the centre by a quarter
+        drag(mid + cx, top + h / 2 + cy, mid - cy, y1 = top + h / 2 + cx)
+        assertEquals(90f, text().style.rotation, 4f)
+        assertEquals("only one of them", 0f, e.project.texts[0].style.rotation, 0f)
+        tap(mid - w * .45f, top + h * .05f); assertEquals(Sel.None, e.sel)
     }
 
     @Test fun repeatedSplitsStayUsable() {

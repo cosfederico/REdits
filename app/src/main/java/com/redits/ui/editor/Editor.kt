@@ -37,6 +37,7 @@ sealed interface Sel {
     data class OfClip(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
     data class OfCaption(val id: String, val word: String? = null) : Sel
+    data class OfText(val id: String, val word: String? = null) : Sel
 }
 
 enum class Panel { CROP, ADJUST, VOLUME, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
@@ -73,10 +74,11 @@ class Editor(private val context: Context, saved: Project) {
     val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.clips.find { it.id == s.id } }
     val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
     val caption: Caption? get() = (sel as? Sel.OfCaption)?.let { s -> project.captions.items.find { it.id == s.id } }
-    val word: Word? get() = (sel as? Sel.OfCaption)?.word?.let { w -> caption?.words?.find { it.id == w } }
+    val text: TextLayer? get() = (sel as? Sel.OfText)?.let { s -> project.texts.find { it.id == s.id } }
+    val word: Word? get() = (sel as? Sel.OfCaption)?.word?.let { w -> caption?.words?.find { it.id == w } } ?: (sel as? Sel.OfText)?.word?.let { w -> text?.words?.find { it.id == w } }
     val sound: Sound? get() = clip ?: audio
     val now: Long get() = project.toFrame(player.position.value)
-    val style: CaptionStyle get() = project.captions.let { t -> caption?.let { c -> word?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style }
+    val style: CaptionStyle get() = text?.let { word?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> word?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style }
 
     init {
         current = this
@@ -110,7 +112,7 @@ class Editor(private val context: Context, saved: Project) {
     private fun set(p: Project) {
         project = p
         // Selections of removed things go away
-        if (clip == null && audio == null && caption == null) { sel = Sel.None; if (panel !in listOf(null, Panel.LEVELS, Panel.SNAP, Panel.CAPTIONS, Panel.TEXT)) panel = null }
+        if (clip == null && audio == null && caption == null && text == null) { sel = Sel.None; if (panel !in listOf(null, Panel.LEVELS, Panel.SNAP, Panel.CAPTIONS, Panel.TEXT)) panel = null }
         push()
         if (player.position.value > p.durationUs) player.seek(p.durationUs)
         saving?.cancel()
@@ -225,13 +227,20 @@ class Editor(private val context: Context, saved: Project) {
         when (val s = sel) {
             is Sel.OfAudio -> edit { it.splitAudio(s.id, t) }
             is Sel.OfCaption -> splitCaption()
+            is Sel.OfText -> edit { it.splitText(s.id, t) }
             else -> edit { it.splitClip(t) }
         }
     }
 
     fun duplicate() = edit { p ->
         clip?.let { c -> p.clips { l -> l.flatMap { if (it.id == c.id) listOf(it, it.copy(id = newId())) else listOf(it) } } }
-            ?: audio?.let { a -> p.copy(audio = p.audio + a.copy(id = newId(), startUs = a.endUs)) } ?: p
+            ?: audio?.let { a -> p.copy(audio = p.audio + a.copy(id = newId(), startUs = a.endUs)) }
+            // In front of the original and a little off, or it would seem that nothing happened
+            ?: text?.let { t ->
+                val c = t.copy(id = newId(), style = t.style.copy(x = t.style.x + .04f, y = t.style.y + .04f))
+                sel = Sel.OfText(c.id)
+                p.copy(texts = p.texts.flatMap { if (it.id == t.id) listOf(it, c) else listOf(it) })
+            } ?: p
     }
 
     fun delete() = edit { p ->
@@ -243,6 +252,7 @@ class Editor(private val context: Context, saved: Project) {
                 if (s.word != null && c != null && c.words.size > 1) t.edit(s.id) { it.copy(words = it.words.filter { w -> w.id != s.word }) }
                 else t.copy(items = t.items.filter { it.id != s.id })
             })
+            is Sel.OfText -> p.copy(texts = p.texts.filter { it.id != s.id })
             Sel.None -> p
         }
     }
@@ -349,8 +359,15 @@ class Editor(private val context: Context, saved: Project) {
     fun liveTrack(f: (CaptionTrack) -> CaptionTrack) = live { it.track(f) }
 
     fun restyle(f: (CaptionStyle) -> CaptionStyle) {
+        (sel as? Sel.OfText)?.let { s -> return live { p -> p.text(s.id) { it.restyle(s.word, f) } } }
         val s = sel as? Sel.OfCaption
         liveTrack { it.restyle(s?.id, s?.word, f) }
+    }
+
+    /** Makes the selected text larger or smaller. A layer grows as a whole, so its lines stay as they are. */
+    fun scale(by: Float) = restyle { s ->
+        val k = (s.size * by).coerceIn(12f, 1500f) / s.size
+        s.copy(size = s.size * k, width = if (text != null && word == null) s.width * k else s.width)
     }
 
     /** Drags the selected text. Words with their own place keep their distance to the caption. */
@@ -359,8 +376,9 @@ class Editor(private val context: Context, saved: Project) {
         val dx = x - s.x; val dy = y - s.y; val dr = rotation - s.rotation
         val all = project.captions.syncAll
         val c = caption
+        fun moved(q: CaptionStyle) = q.copy(x = q.x + dx, y = q.y + dy, rotation = q.rotation + dr)
+        if (text != null) return restyle(::moved)
         liveTrack { t ->
-            fun moved(q: CaptionStyle) = q.copy(x = q.x + dx, y = q.y + dy, rotation = q.rotation + dr)
             fun words(l: List<Word>) = l.map { w -> w.copy(style = w.style?.let(::moved)) }
             when {
                 all || c == null -> t.copy(style = moved(t.style), items = t.items.map { it.copy(style = it.style?.let(::moved), words = words(it.words)) })
@@ -378,6 +396,20 @@ class Editor(private val context: Context, saved: Project) {
     private fun fits(t: CaptionTrack, w: List<Word>, s: CaptionStyle?) = CaptionPainter.fits(t, w, s, project.width, project.height)
 
     fun autoSplit(words: Int) = track { t -> t.autoSplit(words, Store.settings.value.captionHoldMs * 1000L, project.durationUs) { w, s -> fits(t, w, s) } }
+
+    /** Three seconds at the playhead, or the last three when that is at the very end. */
+    fun addText() {
+        val length = 3_000_000L
+        val start = if (now < project.durationUs - project.frameUs || project.durationUs == 0L) now else project.toFrame((project.durationUs - length).coerceAtLeast(0))
+        val t = TextLayer(startUs = start, endUs = start + length, words = listOf(Word(text = "Text", startUs = 0, endUs = 0)))
+        edit { it.copy(texts = it.texts + t) }
+        select(Sel.OfText(t.id))
+        open(Panel.TEXT)
+    }
+
+    fun updateText(f: (TextLayer) -> TextLayer) { val id = text?.id ?: return; live { it.text(id, f) } }
+
+    fun reorder(by: Int) { val id = text?.id ?: return; edit { it.copy(texts = it.texts.reorder(id, by)) } }
 
     fun addCaption() {
         val t = now

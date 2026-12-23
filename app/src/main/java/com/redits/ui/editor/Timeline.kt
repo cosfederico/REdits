@@ -80,17 +80,21 @@ private sealed interface Hit {
     data class OnAudio(val id: String, val edge: Int) : Hit
     data class OnCaption(val id: String, val edge: Int) : Hit
     data class OnWord(val id: String, val word: String) : Hit
+    data class OnText(val id: String, val edge: Int) : Hit
 }
 
 /** Where rows sit, in pixels from the top. */
-private class Rows(d: Float, val words: Boolean, val captions: Boolean, lanes: Int, scroll: Float) {
+private class Rows(d: Float, val words: Boolean, val captions: Boolean, texts: Int, lanes: Int, scroll: Float) {
     val ruler = 22 * d
     private val gap = 5 * d
     val capTop = ruler + 4 * d - scroll
     val capH = if (captions) 28 * d else 0f
     val wordTop = capTop + capH + (if (captions) gap else 0f)
     val wordH = if (words) 28 * d else 0f
-    val clipTop = wordTop + wordH + (if (words) gap else 0f)
+    private val textTop = wordTop + wordH + (if (words) gap else 0f)
+    val textH = 28 * d
+    fun text(i: Int) = textTop + i * (textH + gap)
+    val clipTop = text(texts)
     val clipH = 58 * d
     val laneTop = clipTop + clipH + gap
     val laneH = 38 * d
@@ -123,7 +127,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     fun usAt(x: Float) = at() + (x - width / 2) / d / e.zoom * 1e6
     fun rows(): Rows {
         val p = e.project
-        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down)
+        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (textRows(p.texts).values.maxOrNull() ?: -1) + 1, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down)
     }
     var ticked by remember { mutableLongStateOf(0L) }
     fun tick(strong: Boolean = false) {
@@ -166,6 +170,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         if (r.captions && o.y in r.capTop..r.capTop + r.capH) {
             e.caption?.let { c -> edge(c.startUs, c.endUs, true)?.let { return Hit.OnCaption(c.id, it) } }
             p.captions.items.forEach { c -> edge(c.startUs, c.endUs, false)?.let { return Hit.OnCaption(c.id, 0) } }
+        }
+        val row = textRows(p.texts)
+        p.texts.sortedBy { it.id != e.text?.id }.forEach { t ->
+            val top = r.text(row.getValue(t.id))
+            if (o.y in top..top + r.textH) edge(t.startUs, t.endUs, t.id == e.text?.id)?.let { return Hit.OnText(t.id, it) }
         }
         if (o.y in r.clipTop..r.clipTop + r.clipH) {
             var s = 0L
@@ -360,6 +369,23 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         return@awaitEachGesture
                     }
 
+                    h is Hit.OnText && h.id == e.text?.id -> {
+                        val t = e.text!!
+                        val from = usAt(start.x)
+                        if (h.edge != 0) drag(start.x) { x ->
+                            val to = snap((if (h.edge < 0) t.startUs else t.endUs) + usAt(x) - from, fixed)
+                            e.updateText { if (h.edge < 0) t.copy(startUs = to.coerceIn(0, t.endUs - p0.frameUs)) else t.copy(endUs = max(to, t.startUs + p0.frameUs)) }
+                        } else if (beyondSlop(start) == true) drag(start.x) { x ->
+                            val free = t.startUs + (usAt(x) - from).toLong()
+                            val ends = listOf(free, free + t.endUs - t.startUs)
+                            val fit = stick(align(fixed, ends, 9) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), ends, 9))
+                            val s = max(0L, if (fit != null) free + fit.shift else p0.toFrame(free))
+                            e.updateText { t.copy(startUs = s, endUs = s + t.endUs - t.startUs) }
+                        } else { tap(h, e, add); return@awaitEachGesture }
+                        release()
+                        return@awaitEachGesture
+                    }
+
                     h is Hit.OnWord && h.word == e.word?.id -> {
                         val c = e.caption!!
                         val i = c.words.indexOfFirst { it.id == h.word }
@@ -487,6 +513,17 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 frame(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d)
             }
 
+            // Texts
+            val row = textRows(p.texts)
+            p.texts.forEach { t ->
+                if (!seen(t.startUs, t.endUs)) return@forEach
+                val top = r.text(row.getValue(t.id))
+                val a = px(t.startUs.toDouble()); val b = px(t.endUs.toDouble())
+                val on = t.id == e.text?.id
+                block(a, b, top, r.textH, d, Tone.Layer.copy(alpha = if (on) 1f else .6f)) { l, w -> label(texts, t.text.replace('\n', ' '), l, top, w, r.textH, d, Color.White) }
+                if (on) frame(a, b, top, r.textH, d)
+            }
+
             // Video
             var s = 0L
             p.clips.forEach { c ->
@@ -566,6 +603,7 @@ private fun tap(h: Hit, e: Editor, add: () -> Unit) {
         is Hit.OnClip -> e.select(if (e.clip?.id == h.id) Sel.None else Sel.OfClip(h.id))
         is Hit.OnAudio -> e.select(if (e.audio?.id == h.id) Sel.None else Sel.OfAudio(h.id))
         is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.word == null) Sel.None else Sel.OfCaption(h.id))
+        is Hit.OnText -> e.select(if (e.text?.id == h.id && e.word == null) Sel.None else Sel.OfText(h.id))
         is Hit.OnWord -> e.select(if (e.word?.id == h.word) Sel.OfCaption(h.id) else Sel.OfCaption(h.id, h.word))
     }
 }

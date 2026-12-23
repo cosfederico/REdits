@@ -7,6 +7,8 @@ import android.opengl.GLES30.*
 import android.opengl.GLUtils
 import android.util.Log
 import com.redits.caption.CaptionPainter
+import com.redits.model.Blend
+import com.redits.model.CaptionTrack
 import com.redits.model.Adjust
 import com.redits.model.Clip
 import com.redits.model.Crop
@@ -14,6 +16,7 @@ import com.redits.model.Media
 import com.redits.model.Project
 import com.redits.model.clipIndexAt
 import com.redits.model.clipStart
+import com.redits.model.pose
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.cos
@@ -45,9 +48,12 @@ class FrameRenderer(private val context: Context) {
     private val quad = floats(16)
     private val full = floats(16).apply { put(floatArrayOf(-1f, -1f, 0f, 0f, 1f, -1f, 1f, 0f, -1f, 1f, 0f, 1f, 1f, 1f, 1f, 1f)) }
 
-    private val textTexture = newTexture()
-    private var textKey: Any? = null
-    private var text: CaptionPainter.Painted? = null
+    /** A painted text stays on the GPU while it is on screen, so moving or fading it costs nothing. */
+    private class Painting { val texture = newTexture(); var key: Any? = null; var area: CaptionPainter.Painted? = null }
+
+    private val mixer = Program(MIX)
+    private val behind = Target()
+    private val paintings = HashMap<String, Painting>()
     private var pixels: Bitmap? = null
 
     /** [uncropped] names a clip to show whole, for the crop tool. */
@@ -82,7 +88,7 @@ class FrameRenderer(private val context: Context) {
             picture.quad(quad)
         }
         if (filtered) sharpen(a, w, h, output)
-        caption(p, us, w, h)
+        texts(p, us, w, h, output)
     }
 
     private fun bindOutput(fbo: Int, w: Int, h: Int) {
@@ -171,42 +177,77 @@ class FrameRenderer(private val context: Context) {
         sharpen.quad(full)
     }
 
-    // ---- Captions
+    // ---- Texts
 
-    private fun caption(p: Project, us: Long, w: Int, h: Int) {
-        val f = CaptionPainter.at(p.captions, p.sample(us)) ?: return
+    private fun texts(p: Project, us: Long, w: Int, h: Int, output: Int) {
+        val t = p.sample(us)
+        // Captions stay readable in front of everything
+        val shown = p.texts.filter { t >= it.startUs && t < it.endUs }.map { it.id to it.track } + (CAPTIONS to p.captions)
+        shown.forEach { (id, track) -> text(id, track, t, w, h, output) }
+        (paintings.keys - shown.map { it.first }.toSet()).forEach { glDeleteTextures(1, intArrayOf(paintings.remove(it)!!.texture), 0) }
+    }
+
+    private fun text(id: String, track: CaptionTrack, us: Long, w: Int, h: Int, output: Int) {
+        val f = CaptionPainter.at(track, us) ?: return
+        val on = paintings.getOrPut(id) { Painting() }
         val key = f.key + listOf(w, h)
-        if (key != textKey) {
-            textKey = key
-            text = CaptionPainter.paint(p.captions, f, w, h, pixels)?.also {
+        if (key != on.key) {
+            on.key = key
+            on.area = CaptionPainter.paint(track, f, w, h, pixels)?.also {
                 pixels = it.bitmap
                 glActiveTexture(GL_TEXTURE0)
-                glBindTexture(GL_TEXTURE_2D, textTexture)
+                glBindTexture(GL_TEXTURE_2D, on.texture)
                 GLUtils.texImage2D(GL_TEXTURE_2D, 0, it.bitmap, 0)
             }
         }
-        val t = text ?: return
-        glEnable(GL_BLEND)
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
-        val l = t.left * 2f / w - 1; val r = (t.left + t.width) * 2f / w - 1
-        val top = 1 - t.top * 2f / h; val bottom = 1 - (t.top + t.height) * 2f / h
+        val t = on.area ?: return
+        val pose = f.style.pose(us - f.caption.startUs, f.caption.endUs - f.caption.startUs)
+        val alpha = f.style.opacity * pose.alpha
+        if (alpha <= 0f) return
+        val unit = CaptionPainter.unit(w, h)
+        val cx = f.style.x * w; val cy = f.style.y * h
+        val rad = Math.toRadians(pose.turn.toDouble())
+        val cos = cos(rad).toFloat() * pose.scale; val sin = sin(rad).toFloat() * pose.scale
         quad.position(0)
-        quad.put(floatArrayOf(l, bottom, 0f, 1f, r, bottom, 1f, 1f, l, top, 0f, 0f, r, top, 1f, 0f))
-        copy.use()
-        copy.texture("tex", 0, textTexture)
-        copy.quad(quad)
-        glDisable(GL_BLEND)
+        for (k in 0..3) {
+            val u = (k % 2).toFloat(); val v = if (k < 2) 1f else 0f
+            val x = t.left + u * t.width - cx; val y = t.top + v * t.height - cy
+            quad.put((x * cos - y * sin + cx + pose.dx * unit) / w * 2 - 1).put(1 - (x * sin + y * cos + cy + pose.dy * unit) / h * 2).put(u).put(v)
+        }
+        if (f.style.blend == Blend.NORMAL) {
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+            copy.use()
+            copy.texture("tex", 0, on.texture)
+            copy.set("alpha", alpha)
+            copy.quad(quad)
+            glDisable(GL_BLEND)
+            return
+        }
+        behind.bind(w, h)
+        bindOutput(output, w, h)
+        glActiveTexture(GL_TEXTURE1)
+        glBindTexture(GL_TEXTURE_2D, behind.texture)
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h)
+        mixer.use()
+        mixer.texture("tex", 0, on.texture)
+        mixer.texture("behind", 1, behind.texture)
+        mixer.set("size", w.toFloat(), h.toFloat())
+        mixer.set("alpha", alpha)
+        mixer.set("mode", f.style.blend.ordinal.toFloat())
+        mixer.quad(quad)
     }
 
     fun release() {
         closeSources()
         opener.shutdown()
-        listOf(picture, blur, sharpen, copy).forEach { it.delete() }
-        listOf(base, t1, t2, t3, t4).forEach { it.delete() }
-        glDeleteTextures(1, intArrayOf(textTexture), 0)
+        listOf(picture, blur, sharpen, copy, mixer).forEach { it.delete() }
+        listOf(base, t1, t2, t3, t4, behind).forEach { it.delete() }
+        paintings.values.forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
     }
 
     companion object {
+        private const val CAPTIONS = "captions"
         const val PICTURE = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
@@ -245,7 +286,27 @@ void main() {
 }"""
         const val COPY = """#version 300 es
 precision mediump float;
-uniform sampler2D tex; in vec2 uv; out vec4 color;
-void main() { color = texture(tex, uv); }"""
+uniform sampler2D tex; uniform float alpha; in vec2 uv; out vec4 color;
+void main() { color = texture(tex, uv) * alpha; }"""
+        /** Blend modes in the order of [Blend], worked out on a copy of the picture so far. */
+        const val MIX = """#version 300 es
+precision highp float;
+uniform sampler2D tex; uniform sampler2D behind; uniform vec2 size; uniform float alpha; uniform float mode;
+in vec2 uv; out vec4 color;
+void main() {
+  vec4 t = texture(tex, uv) * alpha;
+  vec3 b = texture(behind, gl_FragCoord.xy / size).rgb;
+  vec3 s = t.a > 0.0 ? clamp(texture(tex, uv).rgb / texture(tex, uv).a, 0.0, 1.0) : vec3(0.0);
+  int m = int(mode + 0.5);
+  vec3 c = m == 1 ? b * s
+    : m == 2 ? b + s - b * s
+    : m == 3 ? mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b))
+    : m == 4 ? mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (sqrt(b) - b), step(0.5, s))
+    : m == 5 ? min(b + s, 1.0)
+    : m == 6 ? min(b, s)
+    : m == 7 ? max(b, s)
+    : m == 8 ? abs(b - s) : s;
+  color = vec4(mix(b, c, t.a), 1.0);
+}"""
     }
 }

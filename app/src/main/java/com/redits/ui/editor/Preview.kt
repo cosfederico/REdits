@@ -48,6 +48,8 @@ import com.redits.audio.gainToDb
 import com.redits.caption.CaptionPainter
 import com.redits.data.Store
 import com.redits.model.Caption
+import com.redits.model.CaptionTrack
+import com.redits.model.TextLayer
 import com.redits.model.Clip
 import com.redits.model.Crop
 import com.redits.engine.sizeOn
@@ -55,6 +57,7 @@ import com.redits.model.Media
 import com.redits.model.clipIndexAt
 import com.redits.ui.Tone
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -82,6 +85,18 @@ fun Preview(e: Editor, modifier: Modifier = Modifier) = BoxWithConstraints(modif
     }
 }
 
+private const val PAD = 8
+
+/** A caption or a text layer; a layer comes as a track with one caption. */
+private class Shown(val track: CaptionTrack, val caption: Caption, val select: (String?) -> Sel = { Sel.OfCaption(caption.id, it) })
+
+private fun shown(t: TextLayer) = t.track.let { Shown(it, it.items[0]) { w -> Sel.OfText(t.id, w) } }
+
+private fun Offset.turned(degrees: Float): Offset {
+    val r = Math.toRadians(degrees.toDouble())
+    return Offset((x * cos(r) - y * sin(r)).toFloat(), (x * sin(r) + y * cos(r)).toFloat())
+}
+
 @Composable
 private fun Touch(e: Editor) {
     val position by e.player.position.collectAsState()
@@ -90,43 +105,61 @@ private fun Touch(e: Editor) {
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
 
-    fun visible(): Caption? = e.project.sample(position).let { t -> e.project.captions.items.firstOrNull { t >= it.startUs && t < it.endUs } }
+    fun selected(): Shown? = e.caption?.let { Shown(e.project.captions, it) } ?: e.text?.let(::shown)
 
-    /** Box of a caption (or of one word) around its centre, in view pixels. */
-    fun frame(c: Caption, word: String?, size: IntSize): Triple<Offset, Size, Float> {
-        val t = e.project.captions
-        val s = t.styleOf(c)
-        val l = CaptionPainter.layout(t, c, size.width, size.height)
-        val at = Offset(s.x * size.width, s.y * size.height)
-        val b = word?.let { id -> l.boxes.find { c.words[it.index].id == id } } ?: return Triple(at, Size(l.width, l.height), s.rotation)
-        val r = Math.toRadians(s.rotation.toDouble())
-        return Triple(at + Offset((b.cx * cos(r) - b.cy * sin(r)).toFloat(), (b.cx * sin(r) + b.cy * cos(r)).toFloat()), Size(b.width, b.height), s.rotation + b.turn)
+    /** Texts on screen, front to back. */
+    fun visible(): List<Shown> = e.project.let { p ->
+        val t = p.sample(position)
+        listOfNotNull(p.captions.items.firstOrNull { t >= it.startUs && t < it.endUs }?.let { Shown(p.captions, it) }) + p.texts.filter { t >= it.startUs && t < it.endUs }.asReversed().map(::shown)
     }
+
+    /** Box of a text (or of one word) around its centre, in view pixels. */
+    fun frame(c: Shown, word: String?, size: IntSize): Triple<Offset, Size, Float> {
+        val s = c.track.styleOf(c.caption)
+        val l = CaptionPainter.layout(c.track, c.caption, size.width, size.height)
+        val at = Offset(s.x * size.width, s.y * size.height)
+        val b = word?.let { id -> l.boxes.find { c.caption.words[it.index].id == id } } ?: return Triple(at, Size(l.width, l.height), s.rotation)
+        return Triple(at + Offset(b.cx, b.cy).turned(s.rotation), Size(b.width, b.height), s.rotation + b.turn)
+    }
+
+    /** Where the corner to resize and turn with sits. */
+    fun corner(c: Shown, size: IntSize): Offset = frame(c, null, size).let { (at, b, turn) -> at + Offset(b.width / 2 + PAD * d, b.height / 2 + PAD * d).turned(turn) }
 
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Preview" }.pointerInput(e) {
         awaitEachGesture {
             val first = awaitFirstDown()
             val start = first.position
             var moved = false
-            val cap = e.caption ?: visible()
-            val inside = cap?.let {
+            val own = selected()
+            val handle = own != null && (corner(own, size) - start).getDistance() < 24 * d
+            val cap = (listOfNotNull(own) + visible()).firstOrNull {
                 val (at, box, turn) = frame(it, null, size)
-                val r = Math.toRadians(-turn.toDouble()); val o = start - at
-                abs(o.x * cos(r) - o.y * sin(r)) < box.width / 2 + 24 * d && abs(o.x * sin(r) + o.y * cos(r)) < box.height / 2 + 24 * d
-            } == true
+                val o = (start - at).turned(-turn)
+                abs(o.x) < box.width / 2 + 24 * d && abs(o.y) < box.height / 2 + 24 * d
+            }
+            var last = start
             var x = 0f; var y = 0f; var turn = 0f; var scale = 0f
             var ready = false
             while (true) {
                 val ev = awaitPointerEvent()
                 if (ev.changes.none { it.pressed }) break
-                val pan = ev.calculatePan(); val zoom = ev.calculateZoom(); val rot = ev.calculateRotation()
+                var pan = ev.calculatePan(); var zoom = ev.calculateZoom(); var rot = ev.calculateRotation()
                 if (!moved && (ev.changes.first().position - start).getDistance() < viewConfiguration.touchSlop && ev.calculateCentroidSize() == 0f) continue
                 if (!moved) {
                     moved = true
                     e.player.pause()
-                    if (inside && e.caption == null) e.select(Sel.OfCaption(cap!!.id))
+                    if (cap != null && own == null) e.select(cap.select(null))
                 }
-                if (e.caption != null) {
+                if (handle) {
+                    val s = own.let { it!!.track.styleOf(it.caption) }
+                    val centre = Offset(s.x * size.width, s.y * size.height)
+                    val a = last - centre; val b = ev.changes.first().position - centre
+                    last = ev.changes.first().position
+                    pan = Offset.Zero
+                    zoom = if (min(a.getDistance(), b.getDistance()) < d) 1f else b.getDistance() / a.getDistance()
+                    rot = Math.toDegrees((atan2(b.y, b.x) - atan2(a.y, a.x)).toDouble()).toFloat().let { if (it > 180) it - 360 else if (it < -180) it + 360 else it }
+                }
+                if (e.caption != null || e.text != null) {
                     if (!ready) { e.style.let { x = it.x; y = it.y; turn = it.rotation }; ready = true }
                     x += pan.x / size.width; y += pan.y / size.height; turn += rot
                     val sx = abs(x - .5f) * size.width < 8 * d; val sy = abs(y - .5f) * size.height < 8 * d
@@ -134,7 +167,7 @@ private fun Touch(e: Editor) {
                     guideX = sx; guideY = sy
                     val level = Math.round(turn / 90f) * 90f
                     e.place(if (sx) .5f else x.coerceIn(0f, 1f), if (sy) .5f else y.coerceIn(0f, 1f), if (abs(turn - level) < 3) level else turn)
-                    if (zoom != 1f) e.restyle { s -> s.copy(size = (s.size * zoom).coerceIn(12f, 500f)) }
+                    if (zoom != 1f) e.scale(zoom)
                 } else e.clip?.let { c ->
                     if (!ready) { x = c.x; y = c.y; turn = c.rotation; scale = c.scale; ready = true }
                     x += pan.x / size.width; y += pan.y / size.height; turn += rot; scale = (scale * zoom).coerceIn(.1f, 10f)
@@ -148,14 +181,13 @@ private fun Touch(e: Editor) {
             guideX = false; guideY = false
             e.end()
             if (!moved) {
-                val c = if (inside) cap else null
                 when {
-                    c == null -> e.select(Sel.None)
-                    e.caption?.id != c.id -> e.select(Sel.OfCaption(c.id))
+                    cap == null -> e.select(Sel.None)
+                    own?.caption?.id != cap.caption.id -> e.select(cap.select(null))
                     else -> {
-                        // A second tap goes into the caption and picks a word
-                        val hit = c.words.firstOrNull { w -> val (at, box, _) = frame(c, w.id, size); abs(start.x - at.x) < box.width / 2 + 4 * d && abs(start.y - at.y) < box.height / 2 + 6 * d }
-                        e.select(Sel.OfCaption(c.id, hit?.id.takeIf { it != e.word?.id }))
+                        // A second tap goes into the text and picks a word
+                        val hit = cap.caption.words.firstOrNull { w -> val (at, box, _) = frame(cap, w.id, size); abs(start.x - at.x) < box.width / 2 + 4 * d && abs(start.y - at.y) < box.height / 2 + 6 * d }
+                        e.select(cap.select(hit?.id.takeIf { it != e.word?.id }))
                     }
                 }
             }
@@ -179,15 +211,16 @@ private fun Touch(e: Editor) {
                 drawPath(Path.combine(PathOperation.Intersect, turned, view), Color.White, style = Stroke(2 * d))
             }
         }
-        val c = e.caption
-        if (c != null && s.width > 0 && e.project.sample(position) in c.startUs until c.endUs) {
+        val c = selected()
+        if (c != null && s.width > 0 && e.project.sample(position) in c.caption.startUs until c.caption.endUs) {
             fun box(word: String?, color: Color) {
                 val (at, b, turn) = frame(c, word, s)
-                val pad = if (word == null) 8 * d else 2 * d
+                val pad = if (word == null) PAD * d else 2 * d
                 rotate(turn, at) { drawRoundRect(color, Offset(at.x - b.width / 2 - pad, at.y - b.height / 2 - pad), Size(b.width + pad * 2, b.height + pad * 2), CornerRadius(6 * d), style = Stroke(1.5f * d)) }
             }
             box(null, Color.White.copy(alpha = if (e.word == null) 1f else .4f))
             e.word?.let { box(it.id, Color.White) }
+            corner(c, s).let { drawCircle(Color.Black, 9 * d, it); drawCircle(Color.White, 7.5f * d, it) }
         }
     }
 }

@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -87,7 +89,7 @@ fun PanelBody(e: Editor) = when (e.panel) {
     Panel.SNAP -> SnapPanel(e)
     Panel.CAPTIONS -> CaptionsPanel(e)
     Panel.STYLE -> StylePanel(e)
-    Panel.TEXT -> TextPanel(e)
+    Panel.TEXT -> if (e.text != null) LayerTextPanel(e) else TextPanel(e)
     null -> Unit
 }
 
@@ -324,7 +326,11 @@ private fun TextPanel(e: Editor) {
                 Text(clock(c.startUs), Modifier.clip(CircleShape).background(Tone.Line).clickable { e.player.seek(e.project.toFrame(c.startUs)) }.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall)
                 var field by remember(c.id) { mutableStateOf(TextFieldValue(c.text)) }
                 // Edits made elsewhere (undo, merge) win over what was typed
-                LaunchedEffect(c.text) { if (field.text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") != c.text) field = TextFieldValue(c.text, TextRange(c.text.length)) }
+                LaunchedEffect(c.text) {
+                    // More may have been typed since, so compare with the text as it is now
+                    val now = e.project.captions.items.find { it.id == c.id }?.text ?: return@LaunchedEffect
+                    if (tokens(field.text).joinToString(" ") { it.first } != now) field = TextFieldValue(now, TextRange(now.length))
+                }
                 BasicTextField(
                     field, { v ->
                         val cut = v.text.indexOf('\n')
@@ -348,7 +354,30 @@ private fun TextPanel(e: Editor) {
     }
 }
 
-private enum class Tab(val label: String) { TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), REVEAL("Reveal"), PLACE("Position") }
+/** The text of a layer, line breaks included. */
+@Composable
+private fun LayerTextPanel(e: Editor) {
+    val t = e.text ?: return
+    val focus = remember { FocusRequester() }
+    var field by remember(t.id) { mutableStateOf(TextFieldValue(t.text, TextRange(0, t.text.length))) }
+    // Undo wins over what was typed. By the time this runs more may have been typed, so it looks at the text as it is now
+    LaunchedEffect(t.text) { e.text?.text?.let { now -> if (tokens(field.text) != tokens(now)) field = TextFieldValue(now, TextRange(now.length)) } }
+    LaunchedEffect(t.id) { focus.requestFocus() }
+    BasicTextField(
+        field, { v -> field = v; if (v.text.isNotBlank()) e.updateText { it.retext(v.text) } },
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 90.dp, max = 180.dp).background(Tone.Raised, RoundedCornerShape(12.dp)).padding(14.dp).focusRequester(focus).onFocusChanged { if (!it.isFocused) e.end() },
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
+    )
+}
+
+private enum class Tab(val label: String) { TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), BACKGROUND("Background"), BLEND("Blend"), REVEAL("Reveal"), ANIMATE("Animate"), PLACE("Position") }
+
+@Composable
+private fun Label(text: String) = Text(text, Modifier.padding(start = 16.dp, top = 6.dp), color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
+
+private val motions = listOf(
+    Motion.NONE to "None", Motion.FADE to "Fade", Motion.UP to "Up", Motion.DOWN to "Down", Motion.LEFT to "Left", Motion.RIGHT to "Right", Motion.GROW to "Grow", Motion.SHRINK to "Shrink", Motion.SPIN to "Spin",
+)
 
 @Composable
 private fun StylePanel(e: Editor) {
@@ -356,7 +385,7 @@ private fun StylePanel(e: Editor) {
     val s = e.style
     val set = e::restyle
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
+        if (e.text == null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
             Text("Sync all", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             Toggle(e.project.captions.syncAll, e::setSync)
         }
@@ -366,16 +395,25 @@ private fun StylePanel(e: Editor) {
                 Tab.TEMPLATES -> Templates(e, s)
                 Tab.FONT -> FontPicker(s) { f -> set { it.copy(font = f) }; e.end() }
                 Tab.TEXT -> {
-                    SlideRow("Size", s.size, 16f..300f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
+                    SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
                     SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> set { it.copy(weight = (v / 100).roundToInt() * 100) } }
                     SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
                     SlideRow("Letter gap", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(letterSpacing = v) } }
                     SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
-                    SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> set { it.copy(maxLines = v.roundToInt()) } }
-                    SlideRow("Width", s.width, .2f..1f, pct(s.width), done = e::end) { v -> set { it.copy(width = v) } }
+                    if (e.text == null) SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> set { it.copy(maxLines = v.roundToInt()) } }
+                    SlideRow("Width", s.width, .2f..if (e.text == null) 1f else 2f, pct(s.width), done = e::end) { v -> set { it.copy(width = v) } }
                     SwitchRow("Uppercase", s.uppercase) { v -> set { it.copy(uppercase = v) }; e.end() }
                 }
-                Tab.COLOR -> ColorRow(s.color, e::end) { c -> set { it.copy(color = c) } }
+                Tab.COLOR -> {
+                    val g = s.gradient
+                    fun gradient(f: (Gradient) -> Gradient) = set { it.copy(gradient = f(it.gradient)) }
+                    ColorRow(s.color, e::end) { c -> set { it.copy(color = c) } }
+                    SwitchRow("Gradient", g.on) { v -> gradient { it.copy(on = v) }; e.end() }
+                    if (g.on) {
+                        ColorRow(g.color, e::end) { c -> gradient { it.copy(color = c) } }
+                        SlideRow("Angle", g.angle, 0f..360f, "${g.angle.roundToInt()}°", done = e::end) { v -> gradient { it.copy(angle = v) } }
+                    }
+                }
                 Tab.OUTLINE -> {
                     SwitchRow("Outline", s.outline.on) { v -> set { it.copy(outline = it.outline.copy(on = v)) }; e.end() }
                     if (s.outline.on) {
@@ -396,9 +434,33 @@ private fun StylePanel(e: Editor) {
                         SlideRow("Vertical", w.dy, -60f..60f, "${w.dy.roundToInt()}", done = e::end) { v -> shadow { it.copy(dy = v) } }
                     }
                 }
+                Tab.BACKGROUND -> {
+                    val b = s.backdrop
+                    fun backdrop(f: (Backdrop) -> Backdrop) = set { it.copy(backdrop = f(it.backdrop)) }
+                    SwitchRow("Background", b.on) { v -> backdrop { it.copy(on = v) }; e.end() }
+                    if (b.on) {
+                        Chips(listOf(false to "Box", true to "Lines"), b.lines) { v -> backdrop { it.copy(lines = v) }; e.end() }
+                        ColorRow(b.color, e::end) { c -> backdrop { it.copy(color = c) } }
+                        SlideRow("Opacity", b.opacity, 0f..1f, pct(b.opacity), done = e::end) { v -> backdrop { it.copy(opacity = v) } }
+                        SlideRow("Padding", b.pad, 0f..80f, "${b.pad.roundToInt()}", done = e::end) { v -> backdrop { it.copy(pad = v) } }
+                        SlideRow("Corners", b.radius, 0f..80f, "${b.radius.roundToInt()}", done = e::end) { v -> backdrop { it.copy(radius = v) } }
+                    }
+                }
+                Tab.BLEND -> {
+                    SlideRow("Opacity", s.opacity, 0f..1f, pct(s.opacity), done = e::end) { v -> set { it.copy(opacity = v) } }
+                    Chips(Blend.entries.map { it to it.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, s.blend) { v -> set { it.copy(blend = v) }; e.end() }
+                }
+                Tab.ANIMATE -> {
+                    Label("In"); Chips(motions, s.enter) { v -> set { it.copy(enter = v) }; e.end() }
+                    if (s.enter != Motion.NONE) SlideRow("Time", s.enterMs.toFloat(), 50f..2000f, "${s.enterMs} ms", done = e::end) { v -> set { it.copy(enterMs = v.roundToInt()) } }
+                    Label("Out"); Chips(motions, s.leave) { v -> set { it.copy(leave = v) }; e.end() }
+                    if (s.leave != Motion.NONE) SlideRow("Time", s.leaveMs.toFloat(), 50f..2000f, "${s.leaveMs} ms", done = e::end) { v -> set { it.copy(leaveMs = v.roundToInt()) } }
+                    Label("Loop"); Chips(listOf(Idle.NONE to "None", Idle.PULSE to "Pulse", Idle.FLOAT to "Float", Idle.SWING to "Swing", Idle.SPIN to "Spin"), s.idle) { v -> set { it.copy(idle = v) }; e.end() }
+                }
                 Tab.REVEAL -> {
                     Chips(listOf(Reveal.ALL to "All", Reveal.WORD to "One word", Reveal.FADE to "Fade in", Reveal.CUT to "Hard cut", Reveal.ACCUMULATE to "Accumulate"), s.reveal) { v -> set { it.copy(reveal = v) }; e.end() }
                     if (s.reveal == Reveal.FADE) SlideRow("Fade", s.fadeMs.toFloat(), 20f..1000f, "${s.fadeMs} ms", done = e::end) { v -> set { it.copy(fadeMs = v.roundToInt()) } }
+                    e.text?.let { t -> if (s.reveal != Reveal.ALL) SlideRow("Per word", t.wordMs.toFloat(), 30f..1500f, "${t.wordMs} ms", done = e::end) { v -> e.updateText { it.copy(wordMs = v.roundToInt()) } } }
                 }
                 Tab.PLACE -> {
                     SlideRow("X", s.x, 0f..1f, pct(s.x), done = e::end) { v -> e.place(v, s.y, s.rotation) }
@@ -442,6 +504,7 @@ private fun FontPicker(s: CaptionStyle, pick: (String) -> Unit) {
     fonts.chunked((fonts.size + 1) / 2).forEachIndexed { i, row ->
         Scroller(Modifier.padding(vertical = 2.dp)) {
             if (i == 0) Chip("Import", false) { open.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) }
+            if (i == 0 && !Fonts.has(s.font)) Chip("${s.font.substringBeforeLast('.')} is missing", true, dot = Tone.Cut) {}
             row.forEach { f ->
                 val on = f.id == s.font
                 Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Tone.Raised).clickable { pick(f.id) }.padding(horizontal = 16.dp, vertical = 12.dp)) {

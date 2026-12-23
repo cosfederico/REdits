@@ -1,0 +1,69 @@
+package com.redits
+
+import com.redits.model.*
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val S = 1_000_000L
+
+class TextTest {
+    private fun layer(id: String, from: Long, to: Long, text: String = id, style: CaptionStyle = CaptionStyle(reveal = Reveal.ALL)) =
+        TextLayer(id, from, to, listOf(Word(text = "x", startUs = 0, endUs = 0)), style).retext(text)
+
+    @Test fun lineBreaksSurviveEditing() {
+        val t = layer("a", 0, S, "one two\nthree\n\nfour")
+        assertEquals("one two\nthree\n\nfour", t.text)
+        assertEquals(listOf(0, 0, 1, 2), t.words.map { it.breaks })
+        val red = t.restyle(t.words[2].id) { it.copy(color = 1) }
+        val edited = red.retext("one\ntwo three four 🎉")
+        assertEquals("one\ntwo three four 🎉", edited.text)
+        assertEquals(listOf(null, null, 1, null, null), edited.words.map { it.style?.color })
+        assertEquals(t.words[0].id, edited.words[0].id)
+    }
+
+    @Test fun everyWordComesBeforeTheEnd() {
+        val t = layer("a", S, 2 * S, "a b c d").copy(wordMs = 5000)
+        assertEquals(listOf(S, S + S / 4, S + S / 2, S + 3 * S / 4), t.caption.words.map { it.startUs })
+        assertEquals(S + 100_000, t.copy(wordMs = 100).caption.words[1].startUs)
+    }
+
+    @Test fun rowsFollowTheStack() {
+        // c lies in front of b, b in front of a; d shares no time with c
+        val l = listOf(layer("a", 0, 10 * S), layer("b", 5 * S, 15 * S), layer("c", 0, 6 * S), layer("d", 20 * S, 21 * S))
+        assertEquals(mapOf("d" to 0, "c" to 0, "b" to 1, "a" to 2), textRows(l))
+        assertEquals(listOf("b", "a", "c", "d"), l.reorder("a", 1).map { it.id })
+        assertEquals(listOf("a", "c", "b", "d"), l.reorder("c", -1).map { it.id })
+        assertSame(l, l.reorder("c", 1)); assertSame(l, l.reorder("d", -1))
+        assertTrue(textRows(emptyList()).isEmpty())
+    }
+
+    @Test fun splitHidesTheCut() {
+        val s = CaptionStyle(enter = Motion.UP, leave = Motion.FADE, reveal = Reveal.CUT)
+        val p = Project(name = "p", texts = listOf(layer("a", 0, 4 * S, "a b", s))).splitText("a", S)
+        assertEquals(listOf(0L to S, S to 4 * S), p.texts.map { it.startUs to it.endUs })
+        assertEquals(listOf(Motion.UP to Motion.NONE, Motion.NONE to Motion.FADE), p.texts.map { it.style.enter to it.style.leave })
+        assertEquals(Reveal.ALL, p.texts[1].style.reveal)
+        assertEquals(4 * S, p.durationUs)
+        assertEquals(p, p.splitText("a", S))
+    }
+
+    @Test fun animationsStartAndEndInPlace() {
+        for (m in Motion.entries - Motion.NONE) {
+            val s = CaptionStyle(enter = m, leave = m)
+            assertEquals("$m", 0f, s.pose(0, 4 * S).alpha, 1e-3f); assertEquals("$m", 0f, s.pose(4 * S, 4 * S).alpha, 1e-3f)
+            assertEquals("$m", Pose(), s.pose(2 * S, 4 * S))
+        }
+        val up = CaptionStyle(enter = Motion.UP, leave = Motion.UP)
+        assertTrue(up.pose(50_000, 4 * S).dy > 0); assertTrue(up.pose(4 * S - 50_000, 4 * S).dy < 0)
+        // Both take 400 ms but only 400 ms are there: they meet in the middle, fully visible
+        assertEquals(1f, up.pose(200_000, 400_000).alpha, 1e-3f)
+        assertEquals(Pose(), CaptionStyle().pose(0, S))
+    }
+
+    @Test fun textsSurviveOtherEdits() {
+        val p = Project(name = "p", clips = listOf(Clip("a", "m", 0, 4 * S)), texts = listOf(layer("t", S, 9 * S), layer("s", S, S + 5)))
+        assertEquals(9 * S, p.durationUs)
+        assertEquals(listOf("t"), p.tidy().texts.map { it.id })
+        assertEquals(p.texts, p.withClips(emptyList(), true).texts)
+    }
+}

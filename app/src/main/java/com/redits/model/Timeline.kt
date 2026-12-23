@@ -274,12 +274,12 @@ fun CaptionTrack.tidy(): CaptionTrack {
     }
 }
 
-/** Leaves out whatever became too short to handle: clips and songs under a frame, tiny captions. */
+/** Leaves out whatever became too short to handle: clips, songs and texts under a frame, tiny captions. */
 fun Project.tidy(): Project {
     val short = frameUs * 9 / 10
     val c = clips.filter { it.durationUs >= short }
     val p = if (c.size == clips.size) this else withClips(c, true)
-    return p.copy(audio = p.audio.filter { it.durationUs >= short }, captions = p.captions.tidy())
+    return p.copy(audio = p.audio.filter { it.durationUs >= short }, captions = p.captions.tidy(), texts = p.texts.filter { it.endUs - it.startUs >= short })
 }
 
 fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {

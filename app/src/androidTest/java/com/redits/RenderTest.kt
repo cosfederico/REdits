@@ -1,0 +1,143 @@
+package com.redits
+
+import android.opengl.GLES30
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.redits.caption.CaptionPainter
+import com.redits.engine.Egl
+import com.redits.engine.FrameRenderer
+import com.redits.model.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+private const val S = 1_000_000L
+
+/** Reads back what the renderer draws; there is no video, so everything is text on black. */
+@RunWith(AndroidJUnit4::class)
+class RenderTest {
+    private val egl = Egl()
+    private lateinit var frames: FrameRenderer
+
+    @Before fun open() { egl.use(egl.offscreen(1080, 1920)); frames = FrameRenderer(InstrumentationRegistry.getInstrumentation().targetContext) }
+    @After fun close() { frames.release(); egl.release() }
+
+    private class Shot(val w: Int, val h: Int, private val px: IntArray) {
+        /** Red, green, blue at a place given in fractions, from the top left. */
+        fun at(x: Float, y: Float) = px[(h - 1 - (y * h).toInt()) * w + (x * w).toInt()].let { listOf(it and 255, it shr 8 and 255, it shr 16 and 255) }
+        fun light(x: Int, y: Int) = px[(h - 1 - y) * w + x].let { (it and 255) + (it shr 8 and 255) + (it shr 16 and 255) } / 3
+        /** Left, top, right, bottom of everything that is not black. */
+        fun ink(): List<Int> {
+            var l = w; var t = h; var r = -1; var b = -1
+            for (y in 0 until h) for (x in 0 until w) if (light(x, y) > 40) { l = min(l, x); r = max(r, x); t = min(t, y); b = max(b, y) }
+            return listOf(l, t, r, b)
+        }
+        fun small(k: Int) = FloatArray((w / k) * (h / k)) { i -> var s = 0; for (y in 0 until k) for (x in 0 until k) s += light(i % (w / k) * k + x, i / (w / k) * k + y); s / (k * k).toFloat() }
+    }
+
+    private fun shot(p: Project, us: Long = 0, w: Int = 270, h: Int = 480): Shot {
+        frames.draw(p, emptyMap(), us, w, h)
+        val b = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.LITTLE_ENDIAN)
+        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, b)
+        assertEquals(GLES30.GL_NO_ERROR, GLES30.glGetError())
+        return Shot(w, h, IntArray(w * h).also { b.asIntBuffer().get(it) })
+    }
+
+    private fun text(s: String, style: CaptionStyle = CaptionStyle(size = 110f, y = .5f, reveal = Reveal.ALL), id: String = s) =
+        TextLayer(id, 0, 4 * S, listOf(Word(text = "x", startUs = 0, endUs = 0)), style).retext(s)
+
+    /** A plain box of one colour in the middle. */
+    private fun box(color: Long, id: String, f: (CaptionStyle) -> CaptionStyle = { it }) =
+        text("M", f(CaptionStyle(size = 200f, y = .5f, reveal = Reveal.ALL, color = color.toInt(), backdrop = Backdrop(true, color.toInt(), 1f, 80f, 0f))), id)
+
+    private fun project(vararg t: TextLayer) = Project(name = "t", width = 1080, height = 1920, texts = t.toList())
+
+    private fun near(want: List<Int>, got: List<Int>, by: Int = 3, what: String = "") = assertTrue("$what wanted $want got $got", want.zip(got).all { (a, b) -> abs(a - b) <= by })
+
+    @Test fun lastTextIsInFront() {
+        val p = project(box(0xFFFF0000, "a"), box(0xFF00FF00, "b"))
+        near(listOf(0, 255, 0), shot(p).at(.5f, .5f))
+        near(listOf(255, 0, 0), shot(p.copy(texts = p.texts.reorder("a", 1))).at(.5f, .5f))
+        assertEquals(listOf(0, 0, 0), shot(p, 4 * S + 1).at(.5f, .5f))
+        assertEquals(listOf(0, 0, 0), shot(p).at(.05f, .05f))
+    }
+
+    @Test fun blendModesMatchTheirFormulas() {
+        val b = listOf(200, 100, 40); val s = listOf(120, 220, 60)
+        fun soft(b: Double, s: Double) = if (s < .5) b - (1 - 2 * s) * b * (1 - b) else b + (2 * s - 1) * (sqrt(b) - b)
+        val formulas = mapOf<Blend, (Double, Double) -> Double>(
+            Blend.NORMAL to { _, y -> y }, Blend.MULTIPLY to { x, y -> x * y }, Blend.SCREEN to { x, y -> x + y - x * y },
+            Blend.OVERLAY to { x, y -> if (x < .5) 2 * x * y else 1 - 2 * (1 - x) * (1 - y) }, Blend.SOFT_LIGHT to ::soft, Blend.ADD to { x, y -> min(1.0, x + y) },
+            Blend.DARKEN to { x, y -> min(x, y) }, Blend.LIGHTEN to { x, y -> max(x, y) }, Blend.DIFFERENCE to { x, y -> abs(x - y) },
+        )
+        assertEquals(Blend.entries.toSet(), formulas.keys)
+        for ((mode, f) in formulas) for (o in listOf(1f, .5f)) {
+            val got = shot(project(box(0xFFC86428, "a"), box(0xFF78DC3C, "b") { it.copy(blend = mode, opacity = o) })).at(.5f, .5f)
+            near(b.zip(s).map { (x, y) -> (255 * (x / 255.0 * (1 - o) + f(x / 255.0, y / 255.0) * o)).toInt() }, got, 4, "$mode $o")
+        }
+    }
+
+    @Test fun animationMovesWithoutRepainting() {
+        val p = project(box(0xFFFFFFFF, "a") { it.copy(enter = Motion.FADE, enterMs = 1000, leave = Motion.LEFT, leaveMs = 1000) })
+        near(List(3) { 131 }, shot(p, S / 2).at(.5f, .5f), 6)
+        near(List(3) { 255 }, shot(p, 2 * S).at(.5f, .5f))
+        val rest = shot(p, 2 * S).ink(); val going = shot(p, 3 * S + S / 2).ink()
+        assertTrue("$rest $going", going[0] < rest[0] - 3 && going[2] < rest[2] - 3 && going[1] == rest[1])
+    }
+
+    @Test fun gradientRunsAcrossTheWholeText() {
+        val s = CaptionStyle(size = 200f, y = .5f, reveal = Reveal.ALL, color = 0xFFFF0000.toInt(), gradient = Gradient(true, 0xFF0000FF.toInt(), 0f))
+        val shot = shot(project(text("MM MM", s)))
+        val (l, t, r, b) = shot.ink()
+        fun side(from: Int, to: Int) = (t..b).flatMap { y -> (from..to).map { x -> shot.at(x / 270f + .001f, y / 480f + .001f) } }.filter { it.sum() > 200 }.let { c -> List(3) { k -> c.map { it[k] }.average() } }
+        val left = side(l, l + 12); val right = side(r - 12, r)
+        assertTrue("$left $right", left[0] > 200 && left[2] < 60 && right[2] > 200 && right[0] < 60)
+    }
+
+    @Test fun previewLooksLikeTheExport() {
+        val fancy = CaptionStyle(font = "Montserrat", weight = 800, size = 120f, x = .45f, y = .4f, rotation = -12f, reveal = Reveal.ALL, shadow = Shadow(true), outline = Outline(true, 0xFFFF4646.toInt(), 10f), backdrop = Backdrop(true, 0xFF5A6BFF.toInt(), .8f, 24f, 30f, true), enter = Motion.GROW, idle = Idle.SWING)
+        val p = project(text("Hello there\nmy friend 🎉", fancy), text("overlay", CaptionStyle(font = "Pacifico", size = 160f, y = .45f, blend = Blend.OVERLAY, reveal = Reveal.ALL)))
+        for (us in listOf(200_000L, 1_300_000L)) {
+            val a = shot(p, us, 270, 480).small(3); val b = shot(p, us, 1080, 1920).small(12)
+            val off = a.indices.map { abs(a[it] - b[it]) }
+            Log.i("RenderTest", "preview against export: mean ${off.average()} most ${off.max()}")
+            assertTrue("${off.average()}", off.average() < 2.0); assertTrue(b.max() > 150)
+        }
+    }
+
+    @Test fun longTextStaysOnTheCanvas() {
+        val words = List(120) { "overflowing" }.joinToString(" ")
+        val l = text(words).let { CaptionPainter.layout(it.track, it.caption, 1080, 1920) }
+        assertTrue("${l.height}", l.height <= 1920 && l.width <= .84f * 1080 + 1); assertEquals(120, l.boxes.size)
+        val one = text("Donaudampfschifffahrtsgesellschaft").let { CaptionPainter.layout(it.track, it.caption, 1080, 1920) }
+        assertTrue(one.width <= .84f * 1080 + 1)
+        // An empty line takes room
+        fun height(s: String) = text(s).let { CaptionPainter.layout(it.track, it.caption, 1080, 1920) }.height
+        assertEquals(height("a\nb\nc"), height("a\n\nc"), .5f)
+    }
+
+    @Test fun missingFontShowsAsTheDefault() {
+        fun ink(font: String) = shot(project(text("Hamburg", CaptionStyle(font = font, size = 140f, y = .5f, reveal = Reveal.ALL)))).ink()
+        assertEquals(ink("TikTokSans"), ink("Gone.ttf")); assertNotEquals(ink("TikTokSans"), ink("Pacifico"))
+        assertFalse(com.redits.caption.Fonts.has("Gone.ttf")); assertTrue(com.redits.caption.Fonts.has("Pacifico"))
+    }
+
+    @Test fun manyLayersStayCheap() {
+        val p = project(*Array(60) { i -> text("Layer $i", CaptionStyle(size = 90f, x = .3f + i % 5 * .1f, y = .1f + i * .013f, reveal = Reveal.ALL, shadow = Shadow(true), idle = Idle.FLOAT), "l$i") })
+        fun time(from: Int, n: Int): Long { val t = SystemClock.elapsedRealtime(); for (i in from until from + n) shot(p, i * 33_333L, 540, 960); return (SystemClock.elapsedRealtime() - t) / n }
+        val first = time(0, 1); val next = time(1, 15)
+        Log.i("RenderTest", "60 layers: first frame $first ms, then $next ms")
+        // Software rendering here; what counts is that painting happens once
+        assertTrue("$first $next", next < first)
+    }
+}

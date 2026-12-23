@@ -3,18 +3,24 @@ package com.redits.caption
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import com.redits.model.Caption
 import com.redits.model.CaptionStyle
 import com.redits.model.CaptionTrack
 import com.redits.model.Reveal
 import com.redits.model.Word
+import com.redits.model.moves
 import com.redits.model.reveal
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.sin
 
 /** One laid out word. Coordinates are pixels relative to the caption centre. */
 class WordBox(val index: Int, val text: String, val style: CaptionStyle, val width: Float) {
@@ -23,7 +29,12 @@ class WordBox(val index: Int, val text: String, val style: CaptionStyle, val wid
     var baseline = 0f
     var height = 0f
     var turn = 0f
+    var line = 0
+    var lineHeight = 0f
+    val area get() = RectF(cx - width / 2, cy - lineHeight / 2, cx + width / 2, cy + lineHeight / 2)
 }
+
+private fun List<WordBox>.bounds() = RectF(minOf { it.area.left }, minOf { it.area.top }, maxOf { it.area.right }, maxOf { it.area.bottom })
 
 class CaptionLayout(val boxes: List<WordBox>, val lines: Int, val width: Float, val height: Float, val shrink: Float)
 
@@ -45,8 +56,8 @@ object CaptionPainter {
         var shrink = 1f
         while (true) {
             val l = layoutAt(track, c, base, w, h, shrink, visible)
-            // Too long for the allowed lines: scale down instead of dropping words
-            if (l.lines <= base.maxLines && l.width <= base.width * w + 1 || shrink < 0.2f) return l
+            // Too long for the allowed lines or the canvas: scale down instead of dropping words
+            if (l.lines <= base.maxLines && l.width <= base.width * w + 1 && (l.lines == 1 || l.height <= h) || shrink < 0.05f) return l
             shrink *= 0.93f
         }
     }
@@ -69,10 +80,11 @@ object CaptionPainter {
             val s = track.styleOf(c, word)
             val text = shown(s, word.text)
             val b = WordBox(i, text, s, paint(s, unit).measureText(text))
-            if (lines.isEmpty() || x + gap + b.width > max) { lines += mutableListOf(b); x = b.width }
+            if (lines.isNotEmpty()) repeat(word.breaks - 1) { lines += mutableListOf<WordBox>() }
+            if (lines.isEmpty() || word.breaks > 0 || x + gap + b.width > max) { lines += mutableListOf(b); x = b.width }
             else { lines.last() += b; x += gap + b.width }
         }
-        val heights = lines.map { l -> l.maxOf { it.style.size * it.style.lineHeight } * unit }
+        val heights = lines.map { l -> (l.maxOfOrNull { it.style.size * it.style.lineHeight } ?: (base.size * base.lineHeight)) * unit }
         val widths = lines.map { l -> l.sumOf { it.width.toDouble() }.toFloat() + gap * (l.size - 1) }
         var y = -heights.sum() / 2
         lines.forEachIndexed { n, line ->
@@ -84,6 +96,8 @@ object CaptionPainter {
                 b.baseline = -(m.ascent + m.descent) / 2
                 b.height = b.style.size * unit
                 b.turn = b.style.rotation - base.rotation
+                b.line = n
+                b.lineHeight = heights[n]
                 left += b.width + gap
             }
             y += heights[n]
@@ -114,15 +128,18 @@ object CaptionPainter {
             postTranslate(f.style.x * w, f.style.y * h)
         }
         val area = RectF()
+        val back = f.style.backdrop
         l.boxes.forEach { b ->
             val sh = b.style.shadow
             val pad = b.height * 0.6f + (if (b.style.outline.on) b.style.outline.width * unit else 0f) +
-                (if (sh.on) (sh.blur * 2 + sh.spread + maxOf(kotlin.math.abs(sh.dx), kotlin.math.abs(sh.dy))) * unit else 0f)
+                (if (sh.on) (sh.blur * 2 + sh.spread + maxOf(abs(sh.dx), abs(sh.dy))) * unit else 0f) + (if (back.on) back.pad * unit else 0f)
             val r = RectF(-b.width / 2 - pad, -b.height / 2 - pad, b.width / 2 + pad, b.height / 2 + pad)
             Matrix().apply { postRotate(b.turn); postTranslate(b.cx, b.cy); postConcat(place) }.mapRect(r)
             if (area.isEmpty) area.set(r) else area.union(r)
         }
-        if (!area.intersect(0f, 0f, w.toFloat(), h.toFloat())) return null
+        // An animation can bring in what hangs over the edge
+        val slack = if (f.style.moves) .25f else 0f
+        if (!area.intersect(-slack * w, -slack * h, w * (1 + slack), h * (1 + slack))) return null
         val left = floor(area.left).toInt(); val top = floor(area.top).toInt()
         val bw = ceil(area.right).toInt() - left; val bh = ceil(area.bottom).toInt() - top
         if (bw <= 0 || bh <= 0) return null
@@ -131,12 +148,34 @@ object CaptionPainter {
         val canvas = Canvas(bmp)
         canvas.translate(-left.toFloat(), -top.toFloat())
         canvas.concat(place)
+        if (back.on) backdrop(canvas, l, f, unit)
+        val block = l.boxes.bounds()
         // Shadows, then outlines, then fills, so no word paints over its neighbour's letters
-        for (pass in 0..2) l.boxes.forEach { b -> word(canvas, b, f.alpha[b.index], unit, pass) }
+        for (pass in 0..2) l.boxes.forEach { b -> word(canvas, b, f.alpha[b.index], unit, pass, if (b.style.color == f.style.color && b.style.gradient == f.style.gradient) block else b.area) }
         return Painted(bmp, left, top, bw, bh)
     }
 
-    private fun word(canvas: Canvas, b: WordBox, alpha: Float, unit: Float, pass: Int) {
+    private fun backdrop(canvas: Canvas, l: CaptionLayout, f: Frame, unit: Float) {
+        val s = f.style.backdrop
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Lines grow with the words that are there, a box stands from the first one on
+        val parts = if (s.lines) l.boxes.filter { f.alpha[it.index] > 0f }.groupBy { it.line }.values else listOf(l.boxes)
+        val shape = android.graphics.Path()
+        parts.forEach { b -> shape.op(android.graphics.Path().apply { addRoundRect(b.bounds().apply { inset(-s.pad * unit, -s.pad * unit * if (s.lines) .35f else 1f) }, s.radius * unit, s.radius * unit, android.graphics.Path.Direction.CW) }, android.graphics.Path.Op.UNION) }
+        p.color = s.color; p.alpha = (s.opacity * l.boxes.maxOf { f.alpha[it.index] } * 255).toInt().coerceIn(0, 255)
+        canvas.drawPath(shape, p)
+    }
+
+    /** Runs across [area], measured from the centre of the word it paints. */
+    private fun gradient(s: CaptionStyle, area: RectF, b: WordBox): Shader {
+        val r = Math.toRadians(s.gradient.angle.toDouble())
+        val dx = cos(r).toFloat(); val dy = sin(r).toFloat()
+        val reach = (abs(dx) * area.width() + abs(dy) * area.height()) / 2
+        val x = area.centerX() - b.cx; val y = area.centerY() - b.cy
+        return LinearGradient(x - dx * reach, y - dy * reach, x + dx * reach, y + dy * reach, s.color, s.gradient.color, Shader.TileMode.CLAMP)
+    }
+
+    private fun word(canvas: Canvas, b: WordBox, alpha: Float, unit: Float, pass: Int, area: RectF) {
         if (alpha <= 0f) return
         val s = b.style
         val p = paint(s, unit)
@@ -157,7 +196,7 @@ object CaptionPainter {
                 p.style = Paint.Style.STROKE
                 p.strokeWidth = s.outline.width * 2 * unit
             }
-            else -> { p.color = s.color; p.alpha = opacity(1f) }
+            else -> { p.color = s.color; if (s.gradient.on) p.shader = gradient(s, area, b); p.alpha = opacity(1f) }
         }
         canvas.save()
         canvas.translate(b.cx + dx, b.cy + dy)

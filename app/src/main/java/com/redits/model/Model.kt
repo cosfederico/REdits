@@ -19,6 +19,8 @@ data class Project(
     val clips: List<Clip> = emptyList(),
     val audio: List<AudioClip> = emptyList(),
     val captions: CaptionTrack = CaptionTrack(),
+    /** Back to front. */
+    val texts: List<TextLayer> = emptyList(),
     val snap: SnapTo = SnapTo(),
 ) {
     val clipsUs: Long get() = clips.sumOf { it.durationUs }
@@ -26,8 +28,8 @@ data class Project(
     /** End of everything that can be heard. */
     val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0)
 
-    /** Whatever ends last decides the length: past the video, music and captions go on over black. */
-    val durationUs: Long get() = maxOf(soundUs, captions.items.maxOfOrNull { it.endUs } ?: 0)
+    /** Whatever ends last decides the length: past the video, music, captions and texts go on over black. */
+    val durationUs: Long get() = maxOf(soundUs, captions.items.maxOfOrNull { it.endUs } ?: 0, texts.maxOfOrNull { it.endUs } ?: 0)
 
     fun frameToUs(frame: Long): Long = (frame * 1_000_000.0 / fps).roundToLong()
 
@@ -137,6 +139,29 @@ data class Shadow(
 @Serializable
 data class Outline(val on: Boolean = false, val color: Int = 0xFF000000.toInt(), val width: Float = 8f)
 
+/** From the text color to [color]. 0 degrees runs left to right, 90 top to bottom. */
+@Serializable
+data class Gradient(val on: Boolean = false, val color: Int = 0xFFFF3D9A.toInt(), val angle: Float = 90f)
+
+/** Filled shape behind the text: one box, or one per line with [lines]. */
+@Serializable
+data class Backdrop(
+    val on: Boolean = false,
+    val color: Int = 0xFF000000.toInt(),
+    val opacity: Float = 0.7f,
+    val pad: Float = 18f,
+    val radius: Float = 18f,
+    val lines: Boolean = false,
+)
+
+enum class Blend { NORMAL, MULTIPLY, SCREEN, OVERLAY, SOFT_LIGHT, ADD, DARKEN, LIGHTEN, DIFFERENCE }
+
+/** How a text comes in or goes away. Directions say where it moves to. */
+enum class Motion { NONE, FADE, UP, DOWN, LEFT, RIGHT, GROW, SHRINK, SPIN }
+
+/** What a text keeps doing while it is there. */
+enum class Idle { NONE, PULSE, FLOAT, SWING, SPIN }
+
 /** Lengths are pixels of a canvas whose short side is 1080. Positions are fractions of the canvas. */
 @Serializable
 data class CaptionStyle(
@@ -157,6 +182,15 @@ data class CaptionStyle(
     val outline: Outline = Outline(),
     val reveal: Reveal = Reveal.CUT,
     val fadeMs: Int = 180,
+    val gradient: Gradient = Gradient(),
+    val backdrop: Backdrop = Backdrop(),
+    val opacity: Float = 1f,
+    val blend: Blend = Blend.NORMAL,
+    val enter: Motion = Motion.NONE,
+    val enterMs: Int = 400,
+    val leave: Motion = Motion.NONE,
+    val leaveMs: Int = 400,
+    val idle: Idle = Idle.NONE,
 )
 
 /** A null style follows the parent: word -> caption -> track. */
@@ -167,6 +201,8 @@ data class Word(
     val startUs: Long,
     val endUs: Long,
     val style: CaptionStyle? = null,
+    /** Line breaks typed before this word. */
+    val breaks: Int = 0,
 )
 
 @Serializable
