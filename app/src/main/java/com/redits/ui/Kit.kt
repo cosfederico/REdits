@@ -244,6 +244,15 @@ fun FetchButton(job: JobState?, ready: Boolean, download: ImageVector, delete: I
     else -> IconBtn(download, "Download", click = get)
 }
 
+/** Short message floating over other things. */
+@Composable
+fun Bubble(text: String, modifier: Modifier = Modifier, busy: Boolean = false) = Row(
+    modifier.background(Color.White, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+) {
+    if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = Color.Black, strokeWidth = 2.dp)
+    Text(text, color = Color.Black, style = MaterialTheme.typography.labelLarge)
+}
+
 @Composable
 fun Heading(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier.padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 6.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)

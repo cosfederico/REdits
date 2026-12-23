@@ -131,13 +131,35 @@ class TimelineTest {
         assertTrue(c.retext("").words.isEmpty())
     }
 
-    @Test fun autoSnapPrefersNearestAndKeepsOrder() {
-        val t = CaptionTrack(items = listOf(caption("a", S, 2 * S), caption("b", 2 * S, 3 * S)))
-        val m = listOf(S + 50_000, 2 * S - 90_000, 3 * S + 400_000).map { Marker(it, MarkerKind.BEAT) }
-        val r = t.snapTo(m, 200_000).items
-        assertEquals(listOf(S + 50_000, 2 * S - 90_000), listOf(r[0].startUs, r[0].endUs))
-        assertEquals(listOf(2 * S - 90_000, 3 * S), listOf(r[1].startUs, r[1].endUs))
-        assertEquals(t.items[0], t.snapTo(m, 200_000, "b").items[0].copy(endUs = 2 * S))
+    /** One word from [a] to [b], shown until [end]. */
+    private fun phrase(id: String, a: Long, b: Long, end: Long) = Caption(id, a, end, listOf(Word("$id-w", "word", a, b)))
+    private fun marks(vararg us: Long) = us.map { Marker(it, MarkerKind.BEAT) }
+
+    @Test fun onlyFreeEndsSnap() {
+        val t = CaptionTrack(items = listOf(phrase("a", S, 2 * S, 2 * S), phrase("b", 2 * S, 2 * S + S / 2, 3 * S), phrase("c", 5 * S, 5 * S + S / 2, 6 * S)))
+        // Every edge has a marker 50 ms away
+        val r = t.snapEnds(marks(S + 50_000, 2 * S - 50_000, 3 * S - 50_000, 5 * S + 50_000, 6 * S + 50_000), 200_000, 33_333).items
+        assertEquals(listOf(S to 2 * S, 2 * S to 3 * S - 50_000, 5 * S to 6 * S + 50_000), r.map { it.startUs to it.endUs })
+        assertEquals(t.items.map { it.words }, r.map { it.words })
+        assertEquals(t.items[2], t.snapEnds(marks(3 * S - 50_000, 6 * S + 50_000), 200_000, 33_333, "b").items[2])
+    }
+
+    @Test fun snappedEndSparesTheLastWordAndTheNextCaption() {
+        val t = CaptionTrack(items = listOf(phrase("a", S, S + 900_000, 2 * S), phrase("b", 2 * S + 150_000, 3 * S, 3 * S)))
+        assertEquals(S + 900_000..2 * S + 150_000, t.reach(0, S, 33_333))
+        // The nearest marker is inside the word, so the one behind it is taken
+        assertEquals(2 * S + 140_000, t.landing(0, marks(S + 890_000, 2 * S + 140_000, 2 * S + 160_000), S, 33_333))
+        assertNull(t.landing(0, marks(S + 890_000, 2 * S + 160_000), S, 33_333))
+    }
+
+    @Test fun phrasesStayForAWhile() {
+        val l = listOf(phrase("a", 0, S, S), phrase("b", 2 * S, 3 * S, 3 * S), phrase("c", 13 * S, 14 * S, 14 * S))
+        assertEquals(listOf(2 * S, 5 * S, 15 * S), l.linger(2 * S, 15 * S).map { it.endUs })
+        assertEquals(listOf(S, 3 * S, 14 * S), l.linger(0, 15 * S).map { it.endUs })
+        val t = CaptionTrack(items = l).autoSplit(5, 2 * S, 15 * S) { _, _ -> true }
+        assertEquals(listOf(2 * S, 5 * S, 15 * S), t.items.map { it.endUs })
+        // Again changes nothing
+        assertEquals(t.items.map { it.endUs }, t.autoSplit(5, 2 * S, 15 * S) { _, _ -> true }.items.map { it.endUs })
     }
 
     @Test fun placeStopsAtNeighbours() {

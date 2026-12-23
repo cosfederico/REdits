@@ -86,6 +86,7 @@ fun SettingsScreen(modifier: Modifier) {
         Choice("Language", Languages, s.language) { v -> set { it.copy(language = v) } }
         Choice("Template", listOf(null to "None") + templates.map { it.id to it.name }, s.template) { v -> set { it.copy(template = v) } }
         SlideRow("Words per caption", s.wordsPerCaption.toFloat(), 1f..12f, "${s.wordsPerCaption}") { v -> set { it.copy(wordsPerCaption = v.roundToInt()) } }
+        SlideRow("Stay after phrase", s.captionHoldMs / 1000f, 0f..10f, "%.1f s".format(s.captionHoldMs / 1000f)) { v -> set { it.copy(captionHoldMs = (v * 10).roundToInt() * 100) } }
 
         Heading("Music")
         Choice("Source", MusicSource.entries.map { it to it.label }, s.musicSource) { v -> set { it.copy(musicSource = v) } }

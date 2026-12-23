@@ -128,6 +128,21 @@ class ModelTest {
     @Test fun fastConformer() = times("fastconformer-110m", 110)
     @Test fun parakeet110m() = times("parakeet-110m-en", 70)
     @Test fun parakeetV3() = times("parakeet-v3", 70)
+    /** The same speech with 10 s of silence cut in: no word may reach into it. */
+    @Test fun longSilenceBelongsToNoWord() = runBlocking {
+        val v = load("test-voice.ogg", "voice.ogg")
+        val cut = 6_200_000L
+        val p = Project(name = "t", audio = listOf(AudioClip(mediaId = v.id, startUs = 0, inUs = 0, outUs = cut), AudioClip(mediaId = v.id, startUs = cut + 10_000_000, inUs = cut, outUs = v.durationUs)))
+        val bad = Models.speech.filter { it.id in listOf("fastconformer-110m", "whisper-tiny", "parakeet-110m-en", "whisper-base", "parakeet-v3") }.filterNot { m ->
+            Models.fetch(app, m) {}
+            val w = Transcriber.run(app, p, m, "", 8) {}
+            val before = w.last { it.startUs < cut + 5_000_000 }; val after = w.first { it.startUs >= cut + 5_000_000 }
+            Log.i("EngineTest", "${m.id}: ${before.text} ${before.startUs / 1000}-${before.endUs / 1000} | ${after.text} ${after.startUs / 1000}")
+            before.endUs < cut + 500_000 && after.startUs > cut + 9_700_000
+        }
+        assertEquals(emptyList<String>(), bad.map { it.id })
+    }
+
     @Test fun italian() {
         for (id in listOf("fastconformer-110m", "whisper-tiny", "parakeet-v3")) assertTrue(transcribe(id, "italian.ogg").size > 4)
     }

@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,6 +67,7 @@ import com.redits.model.Project
 import com.redits.model.lanes
 import com.redits.ui.*
 import com.redits.work.Jobs
+import kotlinx.coroutines.delay
 
 private val TRANSPORT = 58.dp
 
@@ -100,10 +102,16 @@ fun EditorScreen(project: Project, close: () -> Unit) {
             Pill("Export", Modifier.padding(start = 8.dp), enabled = e.project.durationUs > 0) { e.player.pause(); sheet = Sheet.EXPORT }
             ActivityButton()
         }
-        Row(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0C0C0C))) {
-            Box(Modifier.width(20.dp))
-            Preview(e, Modifier.weight(1f).fillMaxHeight())
-            Meter(e, Modifier.padding(vertical = 14.dp, horizontal = 5.dp).width(10.dp).fillMaxHeight())
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0C0C0C))) {
+            Row {
+                Box(Modifier.width(20.dp))
+                Preview(e, Modifier.weight(1f).fillMaxHeight())
+                Meter(e, Modifier.padding(vertical = 14.dp, horizontal = 5.dp).width(10.dp).fillMaxHeight())
+            }
+            e.notice?.let { n ->
+                LaunchedEffect(n) { delay(2500); e.say(null) }
+                Bubble(n.text, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+            }
         }
         val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
         val rows = 22 + 72 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10

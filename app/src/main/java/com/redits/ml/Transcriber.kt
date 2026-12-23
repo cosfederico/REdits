@@ -18,6 +18,7 @@ import com.redits.audio.usToFrames
 import com.redits.data.Store
 import com.redits.model.Project
 import com.redits.model.Word
+import com.redits.model.longest
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.nio.ByteBuffer
@@ -96,7 +97,7 @@ object Transcriber {
             for (i in 0..audio.size - 512 step 512) { vad.acceptWaveform(audio.copyOfRange(i, i + 512)); take() }
             vad.flush(); take()
         } finally { vad.release() }
-        return joinSpans(found.map { (a, b) -> maxOf(0, a - HZ / 5) to minOf(audio.size, b + HZ / 5) }, 28 * HZ)
+        return joinSpans(found.map { (a, b) -> maxOf(0, a - HZ / 5) to minOf(audio.size, b + HZ / 5) }, 28 * HZ, HZ)
     }
 }
 
@@ -121,10 +122,11 @@ fun startOnSound(words: List<Word>, audio: FloatArray, hz: Int): List<Word> {
     }
 }
 
-fun joinSpans(spans: List<Pair<Int, Int>>, max: Int): List<Pair<Int, Int>> = buildList {
+/** Joins neighbours up to [max] long. A hole above [gap] keeps them apart: models stretch words over silence they are given. */
+fun joinSpans(spans: List<Pair<Int, Int>>, max: Int, gap: Int = Int.MAX_VALUE): List<Pair<Int, Int>> = buildList {
     spans.forEach { s ->
         val l = lastOrNull()
-        if (l != null && s.second - l.first <= max) this[lastIndex] = l.first to s.second else add(s)
+        if (l != null && s.second - l.first <= max && s.first - l.second <= gap) this[lastIndex] = l.first to s.second else add(s)
     }
 }
 
@@ -161,7 +163,7 @@ fun wordsOf(text: String, tokens: List<String>, starts: List<Float>, durations: 
             g.stop >= 0 -> at(g.stop)
             // No end known: a pause after the word must not count as part of it
             else -> minOf(next, start + 250_000 + 60_000L * g.text.length)
-        }.coerceAtMost(next)
+        }.coerceAtMost(minOf(next, longest(start, g.text)))
         Word(text = names[k], startUs = start, endUs = end.coerceIn(minOf(start + 60_000, maxOf(next, start + 1)), maxOf(next, start + 60_000)))
     }
 }

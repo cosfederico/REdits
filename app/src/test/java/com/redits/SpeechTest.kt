@@ -45,6 +45,12 @@ class SpeechTest {
         assertTrue(w[0].endUs < 600_000); assertTrue(w[1].endUs < 3_700_000)
     }
 
+    @Test fun modelsCannotStretchAWordOverSilence() {
+        // Ends as FastConformer (durations) and Whisper (punctuation) report them before a 10 s pause
+        assertTrue(wordsOf("a b", listOf(" a", " b"), listOf(0f, 10f), listOf(10f, .2f), 0, 11_000_000)[0].endUs < 1_200_000)
+        assertTrue(wordsOf("a. b", listOf(" a", ".", " b"), listOf(0f, 9.9f, 10f), emptyList(), 0, 11_000_000)[0].endUs < 1_200_000)
+    }
+
     @Test fun unpackTakesOnlyWantedFiles() = runBlocking {
         val dir = Files.createTempDirectory("tar").toFile()
         val a = File(dir, "a.tar.bz2")
@@ -67,6 +73,7 @@ class SpeechTest {
 
     @Test fun spansJoinUpToTheLimit() {
         assertEquals(listOf(0 to 20, 25 to 40), joinSpans(listOf(0 to 10, 12 to 20, 25 to 40), 28))
+        assertEquals(listOf(0 to 14, 20 to 24), joinSpans(listOf(0 to 10, 12 to 14, 20 to 24), 28, 5))
     }
 
     @Test fun cutsStandOutFromMotion() {
