@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -37,13 +38,18 @@ enum class Lane(permits: Int) {
 }
 
 /** [detail] names what the job works on, when the title does not. */
-data class JobState(val key: String, val title: String, val detail: String, val progress: Float = 0f, val waiting: Boolean = true)
+data class JobState(val key: String, val title: String, val detail: String, val progress: Float = 0f, val waiting: Boolean = true, val pace: Pace? = null) {
+    fun left(now: Long = SystemClock.elapsedRealtime()) = if (waiting) "Waiting" else timeLeft(pace?.left(now))
+}
 
 /** A finished job, or a failed one when [error] is set. */
 class JobEnd(val key: String, val title: String, val detail: String, val error: String?, val at: Long = System.currentTimeMillis())
 
 /** Long work that outlives screens. A foreground service keeps the process alive while anything runs. */
 object Jobs {
+    /** Smaller moves of progress are not worth a redraw. */
+    const val STEP = 0.005f
+
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val handles = HashMap<String, Job>()
@@ -71,8 +77,8 @@ object Jobs {
         handles[key] = scope.launch(Dispatchers.IO) {
             try {
                 lane.gate.withPermit {
-                    _running.update { m -> m[key]?.let { m + (key to it.copy(waiting = false)) } ?: m }
-                    block { p -> _running.update { m -> m[key]?.let { if (p - it.progress >= 0.005f || p < it.progress) m + (key to it.copy(progress = p)) else m } ?: m } }
+                    _running.update { m -> m[key]?.let { m + (key to it.copy(waiting = false, pace = Pace(SystemClock.elapsedRealtime()))) } ?: m }
+                    block { p -> _running.update { m -> m[key]?.let { if (p - it.progress >= STEP || p < it.progress) m + (key to it.copy(progress = p, pace = it.pace?.step(p, SystemClock.elapsedRealtime()))) else m } ?: m } }
                 }
                 end(null)
             } catch (e: CancellationException) {
@@ -127,7 +133,7 @@ class WorkService : Service() {
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_logo)
             .setContentTitle(first?.title ?: getString(R.string.app_name))
-            .setContentText(if (jobs.size > 1) "+${jobs.size - 1}" else null)
+            .setContentText(listOfNotNull(first?.left(), if (jobs.size > 1) "+${jobs.size - 1}" else null).joinToString("  ·  "))
             .setProgress(100, ((first?.progress ?: 0f) * 100).toInt(), first == null || first.progress <= 0f)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
         runCatching { ServiceCompat.startForeground(this, 1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }
