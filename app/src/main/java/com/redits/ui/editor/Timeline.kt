@@ -423,6 +423,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     ) {
         width = size.width; height = size.height
         val p = e.project
+        // Fewer rows or a taller timeline leave less to scroll
+        max(0f, rows().bottom - height).let { if (down > it) down = it }
         val r = rows()
         val media = Store.media.value
         e.version
@@ -517,8 +519,14 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 }
 
 private fun tap(h: Hit, e: Editor, add: () -> Unit) {
-    // Selected text should be on screen
+    // What gets selected should be on screen
     fun show(from: Long, to: Long) { if (e.project.sample(e.player.position.value) !in from until to) e.player.seek(e.project.toFrame(from)) }
+    (h as? Hit.OnClip)?.takeIf { it.id != e.clip?.id }?.let { c ->
+        val i = e.project.clips.indexOfFirst { it.id == c.id }
+        val from = e.project.clipStart(i); val to = from + e.project.clips[i].durationUs
+        // The near end, so the timeline moves as little as possible
+        if (e.player.position.value >= to) e.player.seek(to - e.project.frameUs) else show(from, to)
+    }
     e.project.captions.items.find { it.id == (h as? Hit.OnCaption)?.id }?.let { show(it.startUs, it.endUs) }
     e.caption?.words?.find { it.id == (h as? Hit.OnWord)?.word }?.let { show(it.startUs, it.endUs) }
     when (h) {

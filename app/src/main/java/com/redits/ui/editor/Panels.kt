@@ -1,16 +1,19 @@
 package com.redits.ui.editor
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,12 +22,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -36,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,19 +52,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.redits.audio.Loudness
 import com.redits.caption.Fonts
 import com.redits.data.Store
 import com.redits.ml.Kind
+import com.redits.ml.Model
 import com.redits.ml.Models
 import com.redits.model.*
 import com.redits.ui.*
 import com.redits.work.Jobs
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private fun db(v: Float) = if (v <= -60f) "Off" else "%+.1f dB".format(v)
@@ -123,13 +136,58 @@ private fun VolumePanel(e: Editor) {
     val most = (s.durationUs / 1e6f).coerceIn(.1f, 10f)
     fun shown(us: Long) = if (us == 0L) "Off" else "%.1f s".format(us / 1e6)
     fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
+    val target = Store.settings.collectAsState().value.clipLufs
+    val l = e.loudness[s.id]?.takeIf { it.lufs > -70 }
+    LaunchedEffect(s.id, s.inUs, s.outUs, s.voiceOnly, e.waves[if (s.voiceOnly) "${s.mediaId}/voice" else s.mediaId]) { if (l != null) delay(300); e.measure(s) }
     Column {
+        Scroller(Modifier.padding(bottom = 6.dp)) {
+            Pill("Auto", icon = Icons.Rounded.AutoFixHigh, enabled = l != null) { e.levelTo(target); e.end() }
+            LufsPicker(target, e::end) { v -> Store.setSettings { it.copy(clipLufs = v) }; e.levelTo(v) }
+            if (l != null) Level(l, s.gainDb)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBtn(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (s.muted) "Unmute" else "Mute", Modifier.padding(start = 8.dp)) { e.setSound(muted = !s.muted); e.end() }
             SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v) }
         }
         SlideRow("Fade in", s.fadeInUs / 1e6f, 0f..most, shown(s.fadeInUs), done = e::end) { e.fade(fadeIn = us(it)) }
         SlideRow("Fade out", s.fadeOutUs / 1e6f, 0f..most, shown(s.fadeOutUs), done = e::end) { e.fade(fadeOut = us(it)) }
+    }
+}
+
+/** Downloaded models come first, the others carry a download icon. */
+@Composable
+private fun ModelChips(models: List<Model>, value: String, pick: (String) -> Unit) {
+    val ready by Models.ready.collectAsState()
+    Chips(models.sortedBy { it.id !in ready }.map { it.id to "${it.label}  ${megabytes(it.bytes)}" }, value, icon = { id -> Icons.Rounded.Download.takeIf { id !in ready } }, pick = pick)
+}
+
+/** Dragging scrolls the value, a tap offers common ones. */
+@Composable
+private fun LufsPicker(value: Float, done: () -> Unit = {}, change: (Float) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val now by rememberUpdatedState(value)
+    val set by rememberUpdatedState(change)
+    val end by rememberUpdatedState(done)
+    Box {
+        Row(
+            Modifier.clip(CircleShape).background(Tone.Raised).pointerInput(Unit) {
+                var at = 0f
+                detectDragGestures({ at = now }, { end() }, { end() }) { c, by ->
+                    c.consume()
+                    val was = at.roundToInt()
+                    at = (at + (by.x - by.y) / 12.dp.toPx()).coerceIn(-30f, -6f)
+                    if (at.roundToInt() != was) { if (Store.settings.value.haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); set(at.roundToInt().toFloat()) }
+                }
+            }.clickable { open = true }.padding(start = 16.dp, end = 10.dp).height(40.dp),
+            Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+        ) {
+            Text("${value.roundToInt()} LUFS", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Icon(Icons.Rounded.UnfoldMore, "Target loudness", Modifier.size(18.dp), tint = Tone.Dim)
+        }
+        DropdownMenu(open, { open = false }, containerColor = Tone.Raised) {
+            listOf(-8, -10, -12, -14, -16, -18, -20, -23).forEach { v -> DropdownMenuItem({ Text("$v LUFS") }, { open = false; set(v.toFloat()); end() }) }
+        }
     }
 }
 
@@ -150,7 +208,7 @@ private fun VoicePanel(e: Editor) {
             Chip("Whole file", !set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = false) } }
             if (s.voiceOnly && job == null) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.voiceOnly(redo = true) }
         }
-        Chips(Models.voice.map { it.id to "${it.label}  ${megabytes(it.bytes)}" }, set.voiceModel) { v -> Store.setSettings { it.copy(voiceModel = v) } }
+        ModelChips(Models.voice, set.voiceModel) { v -> Store.setSettings { it.copy(voiceModel = v) } }
     }
 }
 
@@ -171,12 +229,20 @@ private fun SlidePanel(e: Editor) {
     SlideRow("Song start", a.inUs / 1e6f, 0f..room / 1e6f, clock(a.inUs), done = e::end) { v -> e.updateAudio { it.slide((v * 1e6).toLong() - it.inUs, length) } }
 }
 
+/** Loudness and peak as they come out after [gainDb]. */
+@Composable
+private fun Level(l: Loudness, gainDb: Float) {
+    val peak = l.peakDb + gainDb
+    Text("%.1f LUFS".format(l.lufs + gainDb), Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
+    Text("%.1f dB".format(peak), color = if (peak > 0) Tone.Cut else Tone.Dim, style = MaterialTheme.typography.labelSmall)
+}
+
 @Composable
 private fun LevelsPanel(e: Editor) {
     val media by Store.media.collectAsState()
     val target = Store.settings.collectAsState().value.targetLufs
     Column {
-        Scroller(Modifier.padding(bottom = 6.dp)) { Pill("Auto level", icon = Icons.Rounded.AutoFixHigh) { e.autoLevel() }; Text("${target.roundToInt()} LUFS", color = Tone.Dim, style = MaterialTheme.typography.labelMedium) }
+        Scroller(Modifier.padding(bottom = 6.dp)) { Pill("Auto level", icon = Icons.Rounded.AutoFixHigh) { e.autoLevel() }; LufsPicker(target) { v -> Store.setSettings { it.copy(targetLufs = v) } } }
         LazyColumn(Modifier.heightIn(max = 230.dp)) {
             items(e.project.clips + e.project.audio, { it.id }) { s ->
                 Column(Modifier.padding(top = 8.dp)) {
@@ -184,11 +250,7 @@ private fun LevelsPanel(e: Editor) {
                     Row(Modifier.padding(horizontal = 16.dp)) {
                         // The photo picker hides file names, so video clips go by their place
                         Text(e.project.clips.indexOf(s).let { if (it >= 0) "Clip ${it + 1}" else media[s.mediaId]?.name.orEmpty() }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        if (l != null && l.lufs > -70) {
-                            val peak = l.peakDb + s.gainDb
-                            Text("%.1f LUFS".format(l.lufs + s.gainDb), Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
-                            Text("%.1f dB".format(peak), color = if (peak > 0) Tone.Cut else Tone.Dim, style = MaterialTheme.typography.labelSmall)
-                        }
+                        if (l != null && l.lufs > -70) Level(l, s.gainDb)
                     }
                     SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v, id = s.id) }
                 }
@@ -237,9 +299,9 @@ private fun CaptionsPanel(e: Editor) {
             Pill("Add text", icon = Icons.Rounded.Add, filled = false) { e.addCaption() }
         }
         Chips(Listen.entries.map { it to it.label }, from) { from = it }
-        Chips(Models.speech.map { it.id to "${it.label}  ${megabytes(it.bytes)}" }, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
+        ModelChips(Models.speech, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
         if (Models.find(set.speechModel)?.kind == Kind.WHISPER) Chips(Languages, set.language) { v -> Store.setSettings { it.copy(language = v) } }
-        SlideRow("Words", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
+        SlideRow("Words per caption", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
         if (some) Scroller { Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) } }
     }
     if (replace) Confirm("Replace captions?", "Replace", { replace = false }) { e.transcribe(from) }

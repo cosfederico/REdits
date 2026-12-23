@@ -36,6 +36,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
@@ -47,7 +50,9 @@ import com.redits.data.Store
 import com.redits.model.Caption
 import com.redits.model.Clip
 import com.redits.model.Crop
+import com.redits.engine.sizeOn
 import com.redits.model.Media
+import com.redits.model.clipIndexAt
 import com.redits.ui.Tone
 import kotlin.math.abs
 import kotlin.math.cos
@@ -159,6 +164,20 @@ private fun Touch(e: Editor) {
         val s = IntSize(size.width.toInt(), size.height.toInt())
         if (guideX) drawLine(Tone.Scene, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), d)
         if (guideY) drawLine(Tone.Scene, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), d)
+        // Only what shows of the clip gets the outline, or it would vanish past the edges
+        e.clip?.let { k ->
+            val m = Store.media.value[k.mediaId] ?: return@let
+            val at = min(position, e.project.clipsUs - 1)
+            if (position < e.project.clipsUs + e.project.frameUs && e.project.clips.getOrNull(e.project.clipIndexAt(at))?.id == k.id) {
+                val (w, h) = k.sizeOn(m, size.width, size.height)
+                val turned = Path().apply {
+                    addRect(Rect(Offset(-w / 2, -h / 2), Size(w, h)))
+                    transform(Matrix().apply { translate(size.width * (.5f + k.x), size.height * (.5f + k.y)); rotateZ(k.rotation) })
+                }
+                val view = Path().apply { addRect(Rect(Offset.Zero, size).deflate(d)) }
+                drawPath(Path.combine(PathOperation.Intersect, turned, view), Color.White, style = Stroke(2 * d))
+            }
+        }
         val c = e.caption
         if (c != null && s.width > 0 && e.project.sample(position) in c.startUs until c.endUs) {
             fun box(word: String?, color: Color) {

@@ -21,6 +21,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+/** Width and height of the clip on a canvas of [w] × [h], before its rotation. */
+fun Clip.sizeOn(m: Media, w: Float, h: Float): Pair<Float, Float> {
+    val cw = crop.width * m.displayWidth
+    val ch = crop.height * m.displayHeight
+    val fit = (if (fill) max(w / cw, h / ch) else min(w / cw, h / ch)) * scale
+    return cw * fit to ch * fit
+}
+
 /** Draws the finished picture of a project at any time. GL thread only. */
 class FrameRenderer(private val context: Context) {
     private class Slot(val mediaId: String, val source: Future<VideoSource?>)
@@ -118,11 +126,8 @@ class FrameRenderer(private val context: Context) {
     // ---- Geometry
 
     private fun place(c: Clip, m: Media, w: Int, h: Int) {
-        val cw = c.crop.width * m.displayWidth
-        val ch = c.crop.height * m.displayHeight
-        val fit = if (c.fill) max(w / cw, h / ch) else min(w / cw, h / ch)
-        val hw = cw * fit * c.scale / 2
-        val hh = ch * fit * c.scale / 2
+        val (fullW, fullH) = c.sizeOn(m, w.toFloat(), h.toFloat())
+        val hw = fullW / 2; val hh = fullH / 2
         val rad = Math.toRadians(c.rotation.toDouble())
         val cos = cos(rad).toFloat(); val sin = sin(rad).toFloat()
         quad.position(0)

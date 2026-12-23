@@ -318,6 +318,17 @@ class Editor(private val context: Context, start: Project) {
 
     fun measure() = scope.launch { loudness = loud(project) }
 
+    suspend fun measure(s: Sound) {
+        val l = withContext(Dispatchers.Default) { Mixer(Store::pcm).loudness(s) }
+        loudness = loudness + (s.id to l)
+    }
+
+    /** Sets the volume of the selected sound to reach [lufs], or as close as its peaks allow. */
+    fun levelTo(lufs: Float) {
+        val l = loudness[sound?.id] ?: return
+        levelGains(listOf(l), lufs)[0]?.let { setSound(gain = it.coerceIn(-60f, 24f)) }
+    }
+
     fun autoLevel() = scope.launch {
         val p = project
         val l = loud(p)
