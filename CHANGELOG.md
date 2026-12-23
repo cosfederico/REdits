@@ -19,7 +19,8 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
   retry. The video is saved in Downloads, and the app offers to make a project of it.
 - Speed for songs from 0.5× to 2×, with the pitch going along. The song keeps its place, fades and cuts; beats and
   waveform follow. With *Keep length* off the item gets longer or shorter instead.
-- An eye or a speaker left of every row of the timeline, to hide or mute it.
+- An eye or a speaker left of every row of the timeline, to hide or mute it. Video with sound has both, so you can hide the
+  picture and keep the sound, or the other way round.
 - Retry for everything that failed, in the activity list.
 
 ### Changed

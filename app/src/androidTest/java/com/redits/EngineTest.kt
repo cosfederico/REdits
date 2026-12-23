@@ -99,6 +99,13 @@ class EngineTest {
         assertEquals(1.0, c[0], .005); assertEquals(5.0, c[1], .005)
     }
 
+    @Test fun hiddenVideoIsBlackButHeard() {
+        val out = export(Project(name = "t", width = 320, height = 240, clips = listOf(Clip(mediaId = media.id, inUs = 0, outUs = 6_000_000)), videoHidden = true))
+        val f = frames(Uri.parse(out.uri)); val c = clicks(out.id)
+        assertEquals(180, f.size); assertTrue(f.all { (_, v) -> v.all { it < 10 } })
+        assertEquals(2, c.size); assertEquals(1.0, c[0], .005); assertEquals(5.0, c[1], .005)
+    }
+
     @Test fun reorderedClipsStayInSyncAtOtherRates() {
         val clips = listOf(Clip(mediaId = media.id, inUs = 4_000_000, outUs = 6_000_000, fill = true), Clip(mediaId = media.id, inUs = 500_000, outUs = 2_000_000, fill = true))
         for (fps in listOf(24.0, 60.0, 30000 / 1001.0)) {

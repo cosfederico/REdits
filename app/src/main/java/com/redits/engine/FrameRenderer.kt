@@ -59,7 +59,7 @@ class FrameRenderer(private val context: Context) {
     /** [uncropped] names a clip to show whole, for the crop tool. */
     fun draw(p: Project, media: Map<String, Media>, us: Long, w: Int, h: Int, output: Int = 0, uncropped: String? = null) {
         val i = p.clipIndexAt(us)
-        val clip = p.clips.getOrNull(i)?.takeIf { us < p.clipsUs }
+        val clip = p.clips.getOrNull(i)?.takeIf { us < p.clipsUs && (!p.videoHidden || it.id == uncropped) }
         val m = clip?.let { media[it.mediaId] }
         var source: VideoSource? = null
         if (clip != null && m != null) {

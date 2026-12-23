@@ -25,6 +25,8 @@ data class Project(
     val snap: SnapTo = SnapTo(),
     /** Mutes the whole video row; what each clip has set itself stays. */
     val videoMuted: Boolean = false,
+    /** Black instead of the video row, which can still be heard. */
+    val videoHidden: Boolean = false,
 ) {
     val clipsUs: Long get() = clips.sumOf { it.durationUs }
 

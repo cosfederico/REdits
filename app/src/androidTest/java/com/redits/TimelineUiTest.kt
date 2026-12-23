@@ -327,15 +327,18 @@ class TimelineUiTest {
         tap(x, captionY); assertTrue(e.project.captions.hidden); assertEquals(Sel.None, e.sel)
         tap(x, 73 * d); assertEquals(listOf("u"), e.project.texts.filter { it.hidden }.map { it.id })
         tap(x, 106 * d); assertEquals(listOf("t", "u"), e.project.texts.filter { it.hidden }.map { it.id })
-        tap(x, 154 * d); assertTrue(e.project.videoMuted); assertTrue(e.project.clips.none { it.muted })
+        // The video has an eye over a speaker
+        tap(x, 139 * d); assertTrue(e.project.videoHidden); assertFalse(e.project.videoMuted)
+        tap(x, 168 * d); assertTrue(e.project.videoHidden && e.project.videoMuted); assertTrue(e.project.clips.none { it.muted })
+        tap(x, 139 * d); assertFalse(e.project.videoHidden); assertTrue(e.project.videoMuted)
         tap(x, 207 * d); assertTrue(e.project.audio.single().muted)
         tap(x, captionY); assertFalse(e.project.captions.hidden)
-        scene.onActivity { repeat(6) { e.undo() } }
-        assertFalse(e.project.videoMuted || e.project.captions.hidden || e.project.audio.single().muted || e.project.texts.any { it.hidden })
+        scene.onActivity { repeat(8) { e.undo() } }
+        assertFalse(e.project.videoMuted || e.project.videoHidden || e.project.captions.hidden || e.project.audio.single().muted || e.project.texts.any { it.hidden })
         // Out of the way once the row starts further left
         scene.onActivity { e.player.seek(6 * S) }
         inst.waitForIdleSync(); SystemClock.sleep(200)
-        tap(x, 154 * d); assertFalse(e.project.videoMuted)
+        tap(x, 139 * d); tap(x, 168 * d); assertFalse(e.project.videoMuted || e.project.videoHidden)
     }
 
     @Test fun captionsMergeTowardsTheChosenSide() {

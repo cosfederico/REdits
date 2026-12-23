@@ -551,7 +551,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 val end = s + c.durationUs
                 if (seen(s, end)) {
                     val l = px(s.toDouble()); val q = px(end.toDouble())
-                    val a = if (drop?.first == c.id) 0.35f else 1f
+                    val a = if (drop?.first == c.id || p.videoHidden) 0.35f else 1f
                     block(l, q, r.clipTop, r.clipH, d, Tone.Raised) { _, _ ->
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, r, d, e.zoom, thumbs, a) }
@@ -626,7 +626,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     ) { e.edit(change) }
     if (p.captions.items.isNotEmpty()) Switch("captions", true, !p.captions.hidden, { it.capTop }, 28) { it.copy(captions = it.captions.copy(hidden = !it.captions.hidden)) }
     textRows(p.texts).entries.groupBy({ it.value }, { it.key }).forEach { (row, ids) -> key(row) { Switch("text ${row + 1}", true, p.texts.any { it.id in ids && !it.hidden }, { it.text(row) }, 28) { it.toggleTexts(row) } } }
-    if (p.clips.isNotEmpty()) Switch("video", false, !p.videoMuted, { it.clipTop }, 58) { it.copy(videoMuted = !it.videoMuted) }
+    if (p.clips.isNotEmpty()) {
+        val media by Store.media.collectAsState()
+        val sound = p.clips.any { media[it.mediaId]?.hasAudio == true }
+        Switch("video", true, !p.videoHidden, { it.clipTop }, if (sound) 29 else 58) { it.copy(videoHidden = !it.videoHidden) }
+        if (sound) Switch("video", false, !p.videoMuted, { it.clipTop + it.clipH / 2 }, 29) { it.copy(videoMuted = !it.videoMuted) }
+    }
     lanes(p.audio).entries.groupBy({ it.value }, { it.key }).forEach { (lane, ids) -> key(lane) { Switch("music ${lane + 1}", false, p.audio.any { it.id in ids && !it.muted }, { it.lane(lane) }, 38) { it.toggleLane(lane) } } }
     }
 }
