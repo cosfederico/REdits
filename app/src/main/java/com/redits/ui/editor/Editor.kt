@@ -360,7 +360,7 @@ class Editor(private val context: Context, saved: Project) {
     fun autoLevel() = scope.launch {
         val p = project
         val l = loud(p)
-        val sounds = (p.clips + p.audio).filter { !it.muted }
+        val sounds = ((if (p.videoMuted) emptyList() else p.clips) + p.audio).filter { !it.muted }
         val gains = sounds.map { it.id }.zip(levelGains(sounds.map { l.getValue(it.id) }, Store.settings.value.targetLufs)).toMap()
         fun <T : Sound> gain(s: T) = (gains[s.id] ?: s.gainDb).coerceIn(-60f, 24f)
         edit { q -> q.copy(clips = q.clips.map { it.copy(gainDb = gain(it)) }, audio = q.audio.map { it.copy(gainDb = gain(it)) }) }
@@ -508,7 +508,7 @@ class Editor(private val context: Context, saved: Project) {
         val set = Store.settings.value
         val m = Models.speech.firstOrNull { it.id == set.speechModel } ?: Models.speech[0]
         val heard = when (from) {
-            Listen.VIDEO -> p.copy(audio = emptyList())
+            Listen.VIDEO -> p.copy(audio = emptyList(), videoMuted = false)
             Listen.MUSIC -> p.copy(clips = p.clips.map { it.copy(muted = true) })
             Listen.ALL -> p
         }

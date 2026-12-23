@@ -63,7 +63,7 @@ class Mixer(private val pcm: (mediaId: String, voice: Boolean) -> Pcm?) {
     fun mix(p: Project, first: Long, count: Int, out: FloatArray, music: Boolean = true) {
         out.fill(0f, 0, count * 2)
         var start = 0L
-        p.clips.forEach { c ->
+        if (!p.videoMuted) p.clips.forEach { c ->
             add(c, start, first, count, out)
             start += c.durationUs
         }

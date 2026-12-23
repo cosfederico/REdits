@@ -87,6 +87,13 @@ class RenderTest {
         }
     }
 
+    @Test fun hiddenTextsAreNotDrawn() {
+        val a = box(0xFFFF0000, "a"); val b = box(0xFF00FF00, "b")
+        near(listOf(255, 0, 0), shot(project(a, b.copy(hidden = true))).at(.5f, .5f))
+        val c = CaptionTrack(CaptionStyle(size = 400f, y = .5f), items = listOf(Caption("c", 0, S, listOf(Word("w", "MMM", 0, S)))))
+        assertTrue(shot(project().copy(captions = c)).ink()[2] > 0); assertEquals(-1, shot(project().copy(captions = c.copy(hidden = true))).ink()[2])
+    }
+
     @Test fun animationMovesWithoutRepainting() {
         val p = project(box(0xFFFFFFFF, "a") { it.copy(enter = Motion.FADE, enterMs = 1000, leave = Motion.LEFT, leaveMs = 1000) })
         near(List(3) { 131 }, shot(p, S / 2).at(.5f, .5f), 6)

@@ -151,6 +151,15 @@ class DspTest {
         }
     }
 
+    @Test fun mutedVideoRowLeavesTheMusic() {
+        val pcm = tone()
+        fun peak(p: Project) = FloatArray(9600).also { Mixer { _, _ -> pcm }.mix(p, 4800, 4800, it) }.max()
+        val p = Project(name = "p", clips = listOf(Clip("a", "s", 0, 1_000_000)), audio = listOf(AudioClip("m", "s", 0, 0, 1_000_000)))
+        assertEquals(2 * peak(p.copy(audio = emptyList())), peak(p), .01f)
+        assertEquals(peak(p.copy(clips = emptyList())), peak(p.copy(videoMuted = true)), 0f)
+        assertEquals(0f, peak(p.copy(audio = emptyList(), videoMuted = true)), 0f)
+    }
+
     /** The player asks for 960 frames at a time from anywhere, the exporter for 1024 from the start. */
     @Test fun previewAndExportMixTheSameSamples() {
         val pcm = tone()

@@ -17,6 +17,7 @@ data class TextLayer(
     val style: CaptionStyle = CaptionStyle(size = 110f, y = 0.5f, reveal = Reveal.ALL),
     /** Time from one word to the next when they are revealed one by one. */
     val wordMs: Int = 250,
+    val hidden: Boolean = false,
 ) {
     val text: String get() = words.withIndex().joinToString("") { (i, w) -> (if (i == 0) "" else if (w.breaks > 0) "\n".repeat(w.breaks) else " ") + w.text }
 
@@ -54,6 +55,20 @@ fun textRows(texts: List<TextLayer>): Map<String, Int> {
     for (i in texts.indices.reversed())
         rows[texts[i].id] = (i + 1..texts.lastIndex).filter { texts[it].meets(texts[i]) }.maxOfOrNull { rows.getValue(texts[it].id) + 1 } ?: 0
     return rows
+}
+
+/** Hides a whole row of texts, or shows it when nothing in it is visible. */
+fun Project.toggleTexts(row: Int): Project {
+    val ids = textRows(texts).filterValues { it == row }.keys
+    val hide = texts.any { it.id in ids && !it.hidden }
+    return copy(texts = texts.map { if (it.id in ids) it.copy(hidden = hide) else it })
+}
+
+/** Mutes a whole row of songs, or unmutes it when all of them are silent. */
+fun Project.toggleLane(lane: Int): Project {
+    val ids = lanes(audio).filterValues { it == lane }.keys
+    val mute = audio.any { it.id in ids && !it.muted }
+    return copy(audio = audio.map { if (it.id in ids) it.copy(muted = mute) else it })
 }
 
 /** Moves a text in front of ([by] 1) or behind (-1) the next one it overlaps in time. Same list when there is none. */

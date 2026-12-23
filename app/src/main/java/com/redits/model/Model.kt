@@ -23,6 +23,8 @@ data class Project(
     /** Back to front. */
     val texts: List<TextLayer> = emptyList(),
     val snap: SnapTo = SnapTo(),
+    /** Mutes the whole video row; what each clip has set itself stays. */
+    val videoMuted: Boolean = false,
 ) {
     val clipsUs: Long get() = clips.sumOf { it.durationUs }
 
@@ -242,6 +244,7 @@ data class CaptionTrack(
     val syncAll: Boolean = true,
     /** Off lets every caption have its own place and area while the look stays common. */
     val syncArea: Boolean = true,
+    val hidden: Boolean = false,
     val items: List<Caption> = emptyList(),
 ) {
     fun styleOf(c: Caption): CaptionStyle = c.style ?: style

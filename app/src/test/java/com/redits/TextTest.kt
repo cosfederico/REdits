@@ -37,6 +37,18 @@ class TextTest {
         assertTrue(textRows(emptyList()).isEmpty())
     }
 
+    @Test fun rowsAreHiddenAndMutedAsAWhole() {
+        val p = Project(name = "p", texts = listOf(layer("under", 0, 9 * S), layer("a", 0, S), layer("b", 2 * S, 3 * S)),
+            audio = listOf(AudioClip("x", "s", 0, 0, S, muted = true), AudioClip("y", "s", S, 0, S), AudioClip("z", "s", 0, 0, 9 * S)))
+        fun hidden(q: Project) = q.texts.filter { it.hidden }.map { it.id }
+        assertEquals(listOf("a", "b"), hidden(p.toggleTexts(0))); assertEquals(listOf("under"), hidden(p.toggleTexts(1)))
+        assertTrue(hidden(p.toggleTexts(0).toggleTexts(0)).isEmpty())
+        val row = lanes(p.audio).getValue("y"); assertEquals(row, lanes(p.audio)["x"])
+        // One of the two was silent already, so the first tap silences the other
+        assertEquals(listOf("x", "y"), p.toggleLane(row).audio.filter { it.muted }.map { it.id })
+        assertTrue(p.toggleLane(row).toggleLane(row).audio.none { it.muted })
+    }
+
     @Test fun splitHidesTheCut() {
         val s = CaptionStyle(enter = Motion.UP, leave = Motion.FADE, reveal = Reveal.CUT)
         val p = Project(name = "p", texts = listOf(layer("a", 0, 4 * S, "a b", s))).splitText("a", S)

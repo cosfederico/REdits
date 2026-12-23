@@ -182,7 +182,7 @@ class FrameRenderer(private val context: Context) {
     private fun texts(p: Project, us: Long, w: Int, h: Int, output: Int) {
         val t = p.sample(us)
         // Captions stay readable in front of everything
-        val shown = p.texts.filter { t >= it.startUs && t < it.endUs }.map { it.id to it.track } + (CAPTIONS to p.captions)
+        val shown = p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.map { it.id to it.track } + listOf(CAPTIONS to p.captions).filter { !p.captions.hidden }
         shown.forEach { (id, track) -> text(id, track, t, w, h, output) }
         (paintings.keys - shown.map { it.first }.toSet()).forEach { glDeleteTextures(1, intArrayOf(paintings.remove(it)!!.texture), 0) }
     }

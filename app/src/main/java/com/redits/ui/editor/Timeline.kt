@@ -11,12 +11,21 @@ import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +73,7 @@ import com.redits.data.Store
 import com.redits.data.Strip
 import com.redits.data.WAVE_RATE
 import com.redits.model.*
+import com.redits.ui.IconBtn
 import com.redits.ui.Tone
 import com.redits.ui.clock
 import kotlinx.coroutines.Job
@@ -260,8 +270,9 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 
     LaunchedEffect(e) { e.player.playing.collect { if (it) { fling?.cancel(); held = null } } }
 
+    Box(modifier.fillMaxSize().clipToBounds()) {
     Canvas(
-        modifier.fillMaxSize().clipToBounds().systemGestureExclusion().semantics { contentDescription = "Timeline" }.pointerInput(e) {
+        Modifier.fillMaxSize().systemGestureExclusion().semantics { contentDescription = "Timeline" }.pointerInput(e) {
             awaitEachGesture {
                 val first = awaitFirstDown()
                 fling?.cancel()
@@ -480,12 +491,22 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         ruler(p, r, d, e.zoom, from, to, ::px, texts)
 
         clipRect(top = r.ruler) {
+            // Where the rows go on to the left, with their switches
+            val start = px(0.0) - 4 * d
+            val rowsAt = buildList {
+                if (r.captions) add(r.capTop to r.capH)
+                (textRows(p.texts).values.maxOrNull() ?: -1).let { n -> for (i in 0..n) add(r.text(i) to r.textH) }
+                if (p.clips.isNotEmpty()) add(r.clipTop to r.clipH)
+                (lanes(p.audio).values.maxOrNull() ?: -1).let { n -> for (i in 0..n) add(r.lane(i) to r.laneH) }
+            }
+            if (start > 0) rowsAt.forEach { (y, h) -> drawRect(Tone.Panel, Offset(0f, y), Size(start, h)) }
+
             // Captions
             val sync = p.captions.syncAll
             p.captions.items.forEach { c ->
                 if (!seen(c.startUs, c.endUs)) return@forEach
                 val on = c.id == e.caption?.id
-                block(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d, Tone.Caption.copy(alpha = if (on) 1f else 0.55f)) { l, w ->
+                block(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d, Tone.Caption.copy(alpha = (if (on) 1f else 0.55f) * if (p.captions.hidden) .4f else 1f)) { l, w ->
                     label(texts, c.text, l, r.capTop, w, r.capH, d, if (c.style != null && !sync) Tone.Scene else Color.White)
                 }
             }
@@ -520,7 +541,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 val top = r.text(row.getValue(t.id))
                 val a = px(t.startUs.toDouble()); val b = px(t.endUs.toDouble())
                 val on = t.id == e.text?.id
-                block(a, b, top, r.textH, d, Tone.Layer.copy(alpha = if (on) 1f else .6f)) { l, w -> label(texts, t.text.replace('\n', ' '), l, top, w, r.textH, d, Color.White) }
+                block(a, b, top, r.textH, d, Tone.Layer.copy(alpha = (if (on) 1f else .6f) * if (t.hidden) .4f else 1f)) { l, w -> label(texts, t.text.replace('\n', ' '), l, top, w, r.textH, d, Color.White) }
                 if (on) frame(a, b, top, r.textH, d)
             }
 
@@ -535,7 +556,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, r, d, e.zoom, thumbs, a) }
                         val wave = e.waves[if (c.voiceOnly) "${c.mediaId}/voice" else c.mediaId] ?: e.waves[c.mediaId]
-                        if (wave != null && !c.muted) wave(wave, c, s, l, q, r.clipTop + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px)
+                        if (wave != null && !c.muted && !p.videoMuted) wave(wave, c, s, l, q, r.clipTop + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px)
                         m?.scenes?.forEach { t ->
                             if (t > c.inUs && t < c.outUs) {
                                 val x = px((s + t - c.inUs).toDouble())
@@ -593,6 +614,20 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 
         drawLine(Color.White, Offset(size.width / 2, r.ruler - 4 * d), Offset(size.width / 2, size.height), 2 * d)
         stuck?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.ruler - 4 * d), Offset(x, size.height), 2 * d) }
+    }
+    val p = e.project
+    @Composable
+    fun Switch(row: String, sees: Boolean, on: Boolean, top: (Rows) -> Float, tall: Int, change: (Project) -> Project) = IconBtn(
+        if (sees) (if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) else if (on) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+        (if (sees) (if (on) "Hide " else "Show ") else if (on) "Mute " else "Unmute ") + row,
+        // At the left edge until the start of the row pushes it out
+        Modifier.offset { val r = rows(); val y = top(r); IntOffset(min(8 * d, px(0.0) - 52 * d).roundToInt(), if (y < r.ruler - tall * d) -10_000 else y.roundToInt()) }.size(44.dp, tall.dp),
+        tint = if (on) Tone.Dim else Tone.Scene, size = 20.dp,
+    ) { e.edit(change) }
+    if (p.captions.items.isNotEmpty()) Switch("captions", true, !p.captions.hidden, { it.capTop }, 28) { it.copy(captions = it.captions.copy(hidden = !it.captions.hidden)) }
+    textRows(p.texts).entries.groupBy({ it.value }, { it.key }).forEach { (row, ids) -> key(row) { Switch("text ${row + 1}", true, p.texts.any { it.id in ids && !it.hidden }, { it.text(row) }, 28) { it.toggleTexts(row) } } }
+    if (p.clips.isNotEmpty()) Switch("video", false, !p.videoMuted, { it.clipTop }, 58) { it.copy(videoMuted = !it.videoMuted) }
+    lanes(p.audio).entries.groupBy({ it.value }, { it.key }).forEach { (lane, ids) -> key(lane) { Switch("music ${lane + 1}", false, p.audio.any { it.id in ids && !it.muted }, { it.lane(lane) }, 38) { it.toggleLane(lane) } } }
     }
 }
 

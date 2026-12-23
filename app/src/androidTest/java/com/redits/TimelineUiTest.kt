@@ -307,6 +307,26 @@ class TimelineUiTest {
         assertTrue(e.text!!.words.all { it.style == null })
     }
 
+    @Test fun switchesLeftOfTheRowsHideAndMute() {
+        song(0, 3 * S)
+        scene.onActivity { e.select(Sel.None); e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))) }; e.player.seek(0) }
+        inst.waitForIdleSync(); SystemClock.sleep(200)
+        val x = 30 * d
+        // Rows: captions, two of texts, video, music
+        tap(x, captionY); assertTrue(e.project.captions.hidden); assertEquals(Sel.None, e.sel)
+        tap(x, 73 * d); assertEquals(listOf("u"), e.project.texts.filter { it.hidden }.map { it.id })
+        tap(x, 106 * d); assertEquals(listOf("t", "u"), e.project.texts.filter { it.hidden }.map { it.id })
+        tap(x, 154 * d); assertTrue(e.project.videoMuted); assertTrue(e.project.clips.none { it.muted })
+        tap(x, 207 * d); assertTrue(e.project.audio.single().muted)
+        tap(x, captionY); assertFalse(e.project.captions.hidden)
+        scene.onActivity { repeat(6) { e.undo() } }
+        assertFalse(e.project.videoMuted || e.project.captions.hidden || e.project.audio.single().muted || e.project.texts.any { it.hidden })
+        // Out of the way once the row starts further left
+        scene.onActivity { e.player.seek(6 * S) }
+        inst.waitForIdleSync(); SystemClock.sleep(200)
+        tap(x, 154 * d); assertFalse(e.project.videoMuted)
+    }
+
     @Test fun repeatedSplitsStayUsable() {
         scene.onActivity { e.select(Sel.OfCaption("c")); repeat(6) { _ -> e.project.captions.items.forEach { e.select(Sel.OfCaption(it.id)); e.splitCaption() } } }
         val l = e.project.captions.items
