@@ -1,0 +1,106 @@
+package com.redits.ui
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.redits.data.Store
+import com.redits.data.Strip
+import com.redits.model.Project
+import com.redits.model.newId
+import com.redits.ui.editor.NameDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
+    val projects by Store.projects.collectAsState()
+    var create by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf<Project?>(null) }
+    var delete by remember { mutableStateOf<Project?>(null) }
+    Column(modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("REdits", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            Pill("New project", icon = Icons.Rounded.Add) { create = true }
+        }
+        if (projects.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(Icons.Rounded.Movie, null, Modifier.fillMaxWidth(.2f).aspectRatio(1f), tint = Tone.Line) }
+        LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            items(projects, { it.id }) { p -> Card(p, { open(p.id) }, { rename = p }, { delete = p }) }
+        }
+    }
+    if (create) {
+        val s by Store.settings.collectAsState()
+        ProjectSheet(Project(name = "Project ${projects.size + 1}", width = s.width, height = s.height, fps = s.fps), "Create", { create = false }) { create = false; Store.save(it); open(it.id) }
+    }
+    rename?.let { p -> NameDialog("Rename", p.name, { rename = null }) { n -> Store.save(p.copy(name = n)) } }
+    delete?.let { p -> Confirm("Delete ${p.name}?", "Delete", { delete = null }) { Store.deleteProject(p.id) } }
+}
+
+@Composable
+private fun Card(p: Project, open: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val media by Store.media.collectAsState()
+    val first = p.clips.firstOrNull()
+    val cover by produceState<ImageBitmap?>(null, first, first?.let { media[it.mediaId] }) {
+        value = first?.let { c -> withContext(Dispatchers.IO) {
+            Strip.open(c.mediaId)?.let { s -> Bitmap.createBitmap(s.width, s.height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(s.pixels((c.inUs / s.stepUs).toInt() + 1)) }.asImageBitmap() }
+        } }
+    }
+    Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = open)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(.8f).clip(RoundedCornerShape(14.dp)).background(Tone.Raised), Alignment.Center) {
+            cover?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.Movie, null, tint = Tone.Dim)
+            Text(clock(p.durationUs), Modifier.align(Alignment.BottomStart).padding(8.dp).background(Tone.Bg.copy(alpha = .65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
+        }
+        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text("${p.width}×${p.height}", color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
+            }
+            Box {
+                IconBtn(Icons.Rounded.MoreVert, "More", size = 20.dp) { menu = true }
+                DropdownMenu(menu, { menu = false }, containerColor = Tone.Raised) {
+                    DropdownMenuItem({ Text("Rename") }, { menu = false; rename() })
+                    DropdownMenuItem({ Text("Duplicate") }, { menu = false; System.currentTimeMillis().let { t -> Store.save(p.copy(id = newId(), name = "${p.name} copy", createdAt = t, modifiedAt = t)) } })
+                    DropdownMenuItem({ Text("Delete", color = Tone.Cut) }, { menu = false; delete() })
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,400 @@
+package com.redits.ui.editor
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.redits.audio.Loudness
+import com.redits.audio.Mixer
+import com.redits.audio.levelGains
+import com.redits.caption.CaptionPainter
+import com.redits.data.Importer
+import com.redits.data.Store
+import com.redits.data.Strip
+import com.redits.engine.Player
+import com.redits.ml.Models
+import com.redits.ml.Transcriber
+import com.redits.ml.VoiceIsolator
+import com.redits.model.*
+import com.redits.work.Jobs
+import com.redits.work.Lane
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+sealed interface Sel {
+    data object None : Sel
+    data class OfClip(val id: String) : Sel
+    data class OfAudio(val id: String) : Sel
+    data class OfCaption(val id: String, val word: String? = null) : Sel
+}
+
+enum class Panel { CROP, ADJUST, VOLUME, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
+enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All") }
+
+/** State and actions of one open project. Main thread only. */
+class Editor(private val context: Context, start: Project) {
+    private val scope: CoroutineScope = MainScope()
+    var project by mutableStateOf(start); private set
+    var sel by mutableStateOf<Sel>(Sel.None); private set
+    var panel by mutableStateOf<Panel?>(null); private set
+    var zoom by mutableFloatStateOf(60f)
+    /** Pixel ratio the crop tool is locked to, null for free. */
+    var cropRatio by mutableStateOf<Float?>(null)
+    var version by mutableLongStateOf(0); private set
+    var canUndo by mutableStateOf(false); private set
+    var canRedo by mutableStateOf(false); private set
+    var loudness by mutableStateOf<Map<String, Loudness>>(emptyMap()); private set
+
+    val player = Player(context, start).also { it.loop = Store.settings.value.loop }
+    val strips = mutableStateMapOf<String, Strip>()
+    val waves = mutableStateMapOf<String, ByteArray>()
+    val markers by derivedStateOf { version; project.markers(Store.media.value) }
+
+    private val past = ArrayDeque<Project>()
+    private val future = ArrayDeque<Project>()
+    private var before: Project? = null
+    private var saving: Job? = null
+    private val waiting = mutableSetOf<String>()
+
+    val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.clips.find { it.id == s.id } }
+    val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
+    val caption: Caption? get() = (sel as? Sel.OfCaption)?.let { s -> project.captions.items.find { it.id == s.id } }
+    val word: Word? get() = (sel as? Sel.OfCaption)?.word?.let { w -> caption?.words?.find { it.id == w } }
+    val sound: Sound? get() = clip ?: audio
+    val now: Long get() = project.toFrame(player.position.value)
+    val style: CaptionStyle get() = project.captions.let { t -> caption?.let { c -> word?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style }
+
+    init {
+        current = this
+        project.mediaIds().forEach { id -> Store.media.value[id]?.let { Importer.analyse(context, it) } }
+        // Analysis results arrive while editing
+        scope.launch { Store.media.collect { refresh() } }
+        scope.launch { Jobs.running.collect { refresh() } }
+    }
+
+    private suspend fun refresh() {
+        val media = Store.media.value
+        waiting.filter { it in media }.forEach { waiting -= it; addAudio(media.getValue(it)) }
+        val ids = project.mediaIds()
+        withContext(Dispatchers.IO) {
+            ids.flatMap { id ->
+                listOf("wave.bin" to id, "voice.bin" to "$id/voice").filter { (_, k) -> k !in waves }
+                    .mapNotNull { (f, k) -> Store.mediaFile(id, f).takeIf { it.isFile }?.let { k to it.readBytes() } }
+            } to ids.filter { it !in strips }.mapNotNull { id -> Strip.open(id)?.let { id to it } }
+        }.let { (w, s) -> w.forEach { (k, v) -> waves[k] = v }; s.forEach { (k, v) -> strips[k] = v } }
+        version++
+        player.redraw()
+    }
+
+    // ---- Editing
+
+    private fun set(p: Project) {
+        project = p
+        // Selections of removed things go away
+        if (clip == null && audio == null && caption == null) { sel = Sel.None; if (panel !in listOf(null, Panel.LEVELS, Panel.SNAP, Panel.CAPTIONS, Panel.TEXT)) panel = null }
+        push()
+        if (player.position.value > p.durationUs) player.seek(p.durationUs)
+        saving?.cancel()
+        saving = scope.launch { delay(400); withContext(Dispatchers.IO) { Store.save(project) } }
+    }
+
+    private fun push() = player.update(project, if (panel == Panel.CROP) clip?.id else null)
+
+    /** One undoable change. */
+    fun edit(f: (Project) -> Project) { live(f); end() }
+
+    /** A step of a continuous change; [end] turns all of them into one undo entry. */
+    fun live(f: (Project) -> Project) {
+        if (before == null) before = project
+        val next = f(project)
+        if (next != project) set(next)
+    }
+
+    fun end() {
+        val b = before ?: return
+        before = null
+        if (b == project) return
+        past += b.copy()
+        if (past.size > 200) past.removeFirst()
+        future.clear()
+        project = project.copy(modifiedAt = System.currentTimeMillis())
+        marks()
+    }
+
+    private fun marks() { canUndo = past.isNotEmpty(); canRedo = future.isNotEmpty() }
+    fun undo() { end(); past.removeLastOrNull()?.let { future += project; set(it); marks() } }
+    fun redo() { future.removeLastOrNull()?.let { past += project; set(it); marks() } }
+
+    fun select(s: Sel) {
+        if (s == sel) return
+        val same = s::class == sel::class
+        sel = s
+        if (!same) panel = null
+        push()
+    }
+
+    fun open(p: Panel?) {
+        panel = if (panel == p) null else p
+        if (panel == Panel.LEVELS) measure()
+        push()
+    }
+
+    fun save() { saving?.cancel(); Store.save(project) }
+    fun close() {
+        if (current === this) current = null
+        end(); save(); player.close(); scope.cancel()
+    }
+
+    private companion object {
+        var current: Editor? = null
+
+        /** Hands the result of a long job to the open editor, or to the saved project when it was closed meanwhile. */
+        fun deliver(projectId: String, f: (Project) -> Project) {
+            val open = current?.takeIf { it.project.id == projectId }
+            if (open != null) { open.waves.keys.removeAll { it.endsWith("/voice") }; open.edit(f); open.scope.launch { open.refresh() } }
+            else Store.project(projectId)?.let { Store.save(f(it)) }
+        }
+    }
+
+    // ---- Transport
+
+    fun step(frames: Int) {
+        player.pause()
+        val f = project.frameAt(player.position.value) + frames
+        player.seek(project.frameToUs(f.coerceIn(0, project.frameCount)))
+    }
+
+    fun toggle() = if (player.playing.value) player.pause() else player.play()
+
+    // ---- Clips
+
+    fun addVideos(uris: List<Uri>) = scope.launch {
+        val new = withContext(Dispatchers.IO) {
+            uris.mapNotNull { u -> runCatching { Importer.video(context, u) }.onFailure { Jobs.fail(it.message ?: "Cannot open video") }.getOrNull() }
+        }
+        if (new.isEmpty()) return@launch
+        val fill = Store.settings.value.fillFrame
+        edit { p ->
+            val at = if (p.clips.isEmpty()) 0 else {
+                val i = p.clipIndexAt(player.position.value)
+                if (player.position.value - p.clipStart(i) < p.clips[i].durationUs / 2) i else i + 1
+            }
+            val clips = new.map { Clip(mediaId = it.id, inUs = 0, outUs = it.durationUs, fill = fill) }
+            p.withClips(p.clips.take(at) + clips + p.clips.drop(at), Store.settings.value.captionsFollow)
+        }
+        refresh()
+    }
+
+    private fun Project.clips(f: (List<Clip>) -> List<Clip>) = withClips(f(clips), Store.settings.value.captionsFollow)
+
+    /** Works from the state before the drag, so captions cut off on the way return when dragging back. */
+    fun trimClip(id: String, inUs: Long, outUs: Long) {
+        val base = before ?: project
+        live { base.clips { l -> l.map { if (it.id == id) it.copy(inUs = inUs, outUs = outUs) else it } } }
+    }
+
+
+    fun moveClip(id: String, to: Int) = edit { p -> p.clips { l -> val c = l.first { it.id == id }; (l - c).toMutableList().apply { add(to.coerceIn(0, size), c) } } }
+    fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { p -> p.copy(clips = p.clips.map { if (it.id == id) f(it) else it }) } }
+    fun updateAudio(f: (AudioClip) -> AudioClip) { val id = audio?.id ?: return; live { p -> p.copy(audio = p.audio.map { if (it.id == id) f(it) else it }) } }
+
+    fun split() {
+        val t = now
+        when (val s = sel) {
+            is Sel.OfAudio -> edit { it.splitAudio(s.id, t) }
+            is Sel.OfCaption -> splitCaption()
+            else -> edit { it.splitClip(t) }
+        }
+    }
+
+    fun duplicate() = edit { p ->
+        clip?.let { c -> p.clips { l -> l.flatMap { if (it.id == c.id) listOf(it, it.copy(id = newId())) else listOf(it) } } }
+            ?: audio?.let { a -> p.copy(audio = p.audio + a.copy(id = newId(), startUs = a.endUs)) } ?: p
+    }
+
+    fun delete() = edit { p ->
+        when (val s = sel) {
+            is Sel.OfClip -> p.clips { l -> l.filter { it.id != s.id } }
+            is Sel.OfAudio -> p.copy(audio = p.audio.filter { it.id != s.id })
+            is Sel.OfCaption -> p.copy(captions = p.captions.let { t ->
+                val c = caption
+                if (s.word != null && c != null && c.words.size > 1) t.edit(s.id) { it.copy(words = it.words.filter { w -> w.id != s.word }) }
+                else t.copy(items = t.items.filter { it.id != s.id })
+            })
+            Sel.None -> p
+        }
+    }
+
+    // ---- Sound
+
+    /** Adds a song at the playhead, cut to the end of the video. */
+    fun addAudio(m: Media) = edit { p ->
+        val start = now.takeIf { p.clips.isEmpty() || it < p.clipsUs - p.frameUs } ?: 0L
+        val length = if (p.clips.isEmpty()) m.durationUs else minOf(m.durationUs, p.clipsUs - start)
+        AudioClip(mediaId = m.id, startUs = start, inUs = 0, outUs = length, sensitivity = Store.settings.value.beatSensitivity).let {
+            sel = Sel.OfAudio(it.id)
+            p.copy(audio = p.audio + it)
+        }
+    }
+
+    fun addWhenReady(mediaId: String) { waiting += mediaId; scope.launch { refresh() } }
+
+    fun setSound(gain: Float? = null, muted: Boolean? = null, voice: Boolean? = null, id: String? = sound?.id) = live { p ->
+        p.copy(
+            clips = p.clips.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it },
+            audio = p.audio.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it },
+        )
+    }
+
+    fun isolate(model: String) {
+        val s = sound ?: return
+        val m = Models.voice.first { it.id == model }
+        val pid = project.id
+        Jobs.start("voice:${s.mediaId}", "Voice", Lane.MODEL) { progress ->
+            val get = m.id !in Models.ready.value
+            if (get) Models.fetch(context, m) { progress(it * 0.3f) }
+            VoiceIsolator.run(s.mediaId, m, Store.settings.value.threads) { progress(if (get) 0.3f + it * 0.7f else it) }
+            withContext(Dispatchers.Main) {
+                deliver(pid) { q ->
+                    q.copy(clips = q.clips.map { if (it.id == s.id) it.copy(voiceOnly = true) else it }, audio = q.audio.map { if (it.id == s.id) it.copy(voiceOnly = true) else it })
+                }
+            }
+        }
+    }
+
+    private suspend fun loud(p: Project): Map<String, Loudness> = withContext(Dispatchers.Default) {
+        val mixer = Mixer(Store::pcm)
+        (p.clips + p.audio).associate { it.id to mixer.loudness(it) }
+    }
+
+    fun measure() = scope.launch { loudness = loud(project) }
+
+    fun autoLevel() = scope.launch {
+        val p = project
+        val l = loud(p)
+        val sounds = (p.clips + p.audio).filter { !it.muted }
+        val gains = sounds.map { it.id }.zip(levelGains(sounds.map { l.getValue(it.id) }, Store.settings.value.targetLufs)).toMap()
+        fun <T : Sound> gain(s: T) = (gains[s.id] ?: s.gainDb).coerceIn(-60f, 24f)
+        edit { q -> q.copy(clips = q.clips.map { it.copy(gainDb = gain(it)) }, audio = q.audio.map { it.copy(gainDb = gain(it)) }) }
+        loudness = l
+    }
+
+    // ---- Captions
+
+    private fun Project.track(f: (CaptionTrack) -> CaptionTrack) = copy(captions = f(captions))
+    fun track(f: (CaptionTrack) -> CaptionTrack) = edit { it.track(f) }
+    fun liveTrack(f: (CaptionTrack) -> CaptionTrack) = live { it.track(f) }
+
+    fun restyle(f: (CaptionStyle) -> CaptionStyle) {
+        val s = sel as? Sel.OfCaption
+        liveTrack { it.restyle(s?.id, s?.word, f) }
+    }
+
+    /** Drags the selected text. Words with their own place keep their distance to the caption. */
+    fun place(x: Float, y: Float, rotation: Float) {
+        val s = style
+        val dx = x - s.x; val dy = y - s.y; val dr = rotation - s.rotation
+        val all = project.captions.syncAll
+        val c = caption
+        liveTrack { t ->
+            fun moved(q: CaptionStyle) = q.copy(x = q.x + dx, y = q.y + dy, rotation = q.rotation + dr)
+            fun words(l: List<Word>) = l.map { w -> w.copy(style = w.style?.let(::moved)) }
+            when {
+                all || c == null -> t.copy(style = moved(t.style), items = t.items.map { it.copy(style = it.style?.let(::moved), words = words(it.words)) })
+                word != null -> t.restyle(c.id, word!!.id, ::moved)
+                else -> t.edit(c.id) { it.copy(style = moved(t.styleOf(it)), words = words(it.words)) }
+            }
+        }
+    }
+
+    fun setSync(on: Boolean) = track { t -> if (on) t.copy(syncAll = true).unify(caption?.let(t::styleOf) ?: t.style) else t.copy(syncAll = false) }
+
+    /** Position belongs to the project, not to a template. */
+    fun apply(t: Template) { restyle { s -> t.style.copy(x = s.x, y = s.y, rotation = s.rotation) }; end() }
+
+    private fun fits(t: CaptionTrack, w: List<Word>, s: CaptionStyle?) = CaptionPainter.fits(t, w, s, project.width, project.height)
+
+    fun autoSplit(words: Int) = track { t -> t.autoSplit(words) { w, s -> fits(t, w, s) } }
+
+    fun addCaption() {
+        val t = now
+        val p = project
+        val next = p.captions.items.firstOrNull { it.endUs > t }
+        val start = if (next != null && next.startUs <= t) next.endUs else t
+        val limit = p.captions.items.firstOrNull { it.startUs >= start }?.startUs ?: Long.MAX_VALUE
+        val end = minOf(start + 1_500_000, limit)
+        if (end - start < p.frameUs) return
+        val c = Caption(startUs = start, endUs = end, words = listOf(Word(text = "Text", startUs = start, endUs = end)))
+        track { q -> q.copy(items = (q.items + c).sortedBy { it.startUs }) }
+        select(Sel.OfCaption(c.id))
+        if (start != t) player.seek(start)
+        open(Panel.TEXT)
+    }
+
+    /** Before the selected word, or at the word under the playhead. */
+    fun splitCaption() {
+        val c = caption ?: return
+        val i = word?.let { w -> c.words.indexOfFirst { it.id == w.id } } ?: c.words.indices.firstOrNull { it > 0 && c.wordStart(it) >= now } ?: c.words.lastIndex
+        track { it.split(c.id, i) }
+    }
+
+    fun mergeCaption() { caption?.let { c -> track { it.mergeWithNext(c.id) } } }
+
+    /** New word after the selected one (or the last), sharing its time. */
+    fun addWord() {
+        val c = caption ?: return
+        val i = word?.let { w -> c.words.indexOfFirst { it.id == w.id } } ?: c.words.lastIndex
+        val a = c.words[i]
+        val until = maxOf(c.words.getOrNull(i + 1)?.startUs ?: c.endUs, a.startUs + 2)
+        val room = until - a.endUs
+        val start = if (room > 100_000) a.endUs else (a.startUs + until) / 2
+        val w = Word(text = "Text", startUs = start, endUs = until, style = a.style)
+        track { t -> t.edit(c.id) { q -> q.copy(words = q.words.take(i) + a.copy(endUs = minOf(a.endUs, start)) + w + q.words.drop(i + 1)) } }
+        select(Sel.OfCaption(c.id, w.id))
+    }
+
+    fun snapCaptions(to: SnapTo, all: Boolean) {
+        val m = project.markers(Store.media.value, to)
+        val only = if (all) null else caption?.id ?: return
+        track { it.snapTo(m, Store.settings.value.snapWindowMs * 1000L, only, project.frameUs * 2) }
+    }
+
+    fun transcribe(from: Listen) {
+        val p = project
+        val set = Store.settings.value
+        val m = Models.speech.firstOrNull { it.id == set.speechModel } ?: Models.speech[0]
+        val heard = when (from) {
+            Listen.VIDEO -> p.copy(audio = emptyList())
+            Listen.MUSIC -> p.copy(clips = p.clips.map { it.copy(muted = true) })
+            Listen.ALL -> p
+        }
+        Jobs.start("captions:${p.id}", "Captions", Lane.MODEL) { progress ->
+            val get = m.id !in Models.ready.value
+            if (get) Models.fetch(context, m) { progress(it * 0.5f) }
+            val words = Transcriber.run(context, heard, m, set.language, set.threads) { progress(if (get) 0.5f + it * 0.5f else it) }
+            check(words.isNotEmpty()) { "No speech" }
+            withContext(Dispatchers.Main) {
+                val look = set.template?.let { id -> Store.templates.value.find { it.id == id } }
+                deliver(p.id) { q0 -> q0.track { t ->
+                    val style = if (t.items.isEmpty() && look != null) look.style else t.style
+                    val q = t.copy(style = style)
+                    val items = phrases(words, set.wordsPerCaption) { w -> fits(q, w, null) }
+                        .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w) }.withoutOverlap()
+                    // Short holes between phrases would only flicker
+                    q.copy(items = items.mapIndexed { i, c -> items.getOrNull(i + 1)?.takeIf { it.startUs - c.endUs in 1..250_000 }?.let { c.copy(endUs = it.startUs) } ?: c })
+                } }
+            }
+        }
+    }
+}

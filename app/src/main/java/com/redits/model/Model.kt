@@ -1,0 +1,222 @@
+package com.redits.model
+
+import kotlinx.serialization.Serializable
+import java.util.UUID
+import kotlin.math.roundToLong
+
+fun newId(): String = UUID.randomUUID().toString().take(12)
+
+/** All times are microseconds. They are only rounded to frames when editing or rendering, so changing fps never drifts. */
+@Serializable
+data class Project(
+    val id: String = newId(),
+    val name: String,
+    val width: Int = 1080,
+    val height: Int = 1920,
+    val fps: Double = 30.0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = createdAt,
+    val clips: List<Clip> = emptyList(),
+    val audio: List<AudioClip> = emptyList(),
+    val captions: CaptionTrack = CaptionTrack(),
+    val snap: SnapTo = SnapTo(),
+) {
+    val clipsUs: Long get() = clips.sumOf { it.durationUs }
+
+    /** Video decides the length. Music only does when there is no video. */
+    val durationUs: Long get() = if (clips.isNotEmpty()) clipsUs else audio.maxOfOrNull { it.endUs } ?: 0
+
+    fun frameToUs(frame: Long): Long = (frame * 1_000_000.0 / fps).roundToLong()
+
+    /** Frame on screen at [us]. The 1 µs tolerance absorbs rounding in [frameToUs]. */
+    fun frameAt(us: Long): Long = ((us + 1) * fps / 1_000_000.0).toLong()
+
+    /** Middle of the frame on screen at [us]. Elements are judged there, so each starts on the frame nearest to its time. */
+    fun sample(us: Long): Long = frameToUs(frameAt(us)) + frameUs / 2
+
+    fun toFrame(us: Long): Long = frameToUs((us * fps / 1_000_000.0).roundToLong())
+    val frameUs: Long get() = frameToUs(1)
+    val frameCount: Long get() = (durationUs * fps / 1_000_000.0).roundToLong().coerceAtLeast(1)
+
+    fun mediaIds(): Set<String> = clips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
+}
+
+@Serializable
+data class SnapTo(val on: Boolean = true, val cuts: Boolean = true, val scenes: Boolean = true, val beats: Boolean = true)
+
+@Serializable
+data class Crop(val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+}
+
+@Serializable
+data class Adjust(
+    val brightness: Float = 0f,
+    val contrast: Float = 0f,
+    val saturation: Float = 0f,
+    /** Unsharp mask: amount 1 = 100 %, radius in pixels of a 1080 px wide frame, threshold in 0..255 levels. */
+    val sharpness: Float = 0f,
+    val radius: Float = 1.5f,
+    val threshold: Float = 0f,
+    val detail: Float = 0f,
+)
+
+/** What the audio of a clip plays: the full recording or the isolated voice. */
+interface Sound {
+    val id: String
+    val mediaId: String
+    val inUs: Long
+    val outUs: Long
+    val gainDb: Float
+    val muted: Boolean
+    val voiceOnly: Boolean
+    val durationUs: Long get() = outUs - inUs
+}
+
+@Serializable
+data class Clip(
+    override val id: String = newId(),
+    override val mediaId: String,
+    override val inUs: Long,
+    override val outUs: Long,
+    override val gainDb: Float = 0f,
+    override val muted: Boolean = false,
+    override val voiceOnly: Boolean = false,
+    val crop: Crop = Crop(),
+    val fill: Boolean = false,
+    val scale: Float = 1f,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val rotation: Float = 0f,
+    val adjust: Adjust = Adjust(),
+) : Sound
+
+enum class MarkerMode { OFF, PEAKS, BEATS }
+
+@Serializable
+data class AudioClip(
+    override val id: String = newId(),
+    override val mediaId: String,
+    val startUs: Long,
+    override val inUs: Long,
+    override val outUs: Long,
+    override val gainDb: Float = 0f,
+    override val muted: Boolean = false,
+    override val voiceOnly: Boolean = false,
+    val markers: MarkerMode = MarkerMode.PEAKS,
+    /** 0 keeps only the strongest transients, 1 keeps all of them. */
+    val sensitivity: Float = 0.5f,
+) : Sound {
+    val endUs: Long get() = startUs + durationUs
+}
+
+enum class Reveal { ALL, WORD, FADE, CUT, ACCUMULATE }
+
+@Serializable
+data class Shadow(
+    val on: Boolean = false,
+    val color: Int = 0xFF000000.toInt(),
+    val opacity: Float = 0.7f,
+    val blur: Float = 14f,
+    val spread: Float = 0f,
+    val dx: Float = 0f,
+    val dy: Float = 6f,
+)
+
+@Serializable
+data class Outline(val on: Boolean = false, val color: Int = 0xFF000000.toInt(), val width: Float = 8f)
+
+/** Lengths are pixels of a canvas whose short side is 1080. Positions are fractions of the canvas. */
+@Serializable
+data class CaptionStyle(
+    val font: String = "TikTokSans",
+    val weight: Int = 700,
+    val size: Float = 72f,
+    val color: Int = 0xFFFFFFFF.toInt(),
+    val uppercase: Boolean = false,
+    val wordSpacing: Float = 0f,
+    val letterSpacing: Float = 0f,
+    val lineHeight: Float = 1.1f,
+    val maxLines: Int = 2,
+    val width: Float = 0.84f,
+    val x: Float = 0.5f,
+    val y: Float = 0.72f,
+    val rotation: Float = 0f,
+    val shadow: Shadow = Shadow(),
+    val outline: Outline = Outline(),
+    val reveal: Reveal = Reveal.CUT,
+    val fadeMs: Int = 180,
+)
+
+/** A null style follows the parent: word -> caption -> track. */
+@Serializable
+data class Word(
+    val id: String = newId(),
+    val text: String,
+    val startUs: Long,
+    val endUs: Long,
+    val style: CaptionStyle? = null,
+)
+
+@Serializable
+data class Caption(
+    val id: String = newId(),
+    val startUs: Long,
+    val endUs: Long,
+    val words: List<Word>,
+    val style: CaptionStyle? = null,
+) {
+    val text: String get() = words.joinToString(" ") { it.text }
+}
+
+@Serializable
+data class CaptionTrack(
+    val style: CaptionStyle = CaptionStyle(),
+    val syncAll: Boolean = true,
+    val items: List<Caption> = emptyList(),
+) {
+    fun styleOf(c: Caption): CaptionStyle = c.style ?: style
+    fun styleOf(c: Caption, w: Word): CaptionStyle = w.style ?: styleOf(c)
+}
+
+@Serializable
+data class Template(val id: String = newId(), val name: String, val style: CaptionStyle)
+
+@Serializable
+data class Peak(val us: Long, val strength: Float)
+
+/** Per-file facts, shared by every project that uses the file. */
+@Serializable
+data class Media(
+    val id: String,
+    val uri: String,
+    val name: String,
+    val isVideo: Boolean,
+    val durationUs: Long,
+    val width: Int = 0,
+    val height: Int = 0,
+    val rotation: Int = 0,
+    val hasAudio: Boolean = true,
+    val scenes: List<Long>? = null,
+    val peaks: List<Peak>? = null,
+    val beats: List<Long> = emptyList(),
+    val hasVoice: Boolean = false,
+    val song: Song? = null,
+) {
+    /** Size as displayed, after container rotation. */
+    val displayWidth: Int get() = if (rotation % 180 == 0) width else height
+    val displayHeight: Int get() = if (rotation % 180 == 0) height else width
+}
+
+@Serializable
+data class Song(
+    val trackId: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val artwork: String = "",
+    val durationMs: Long = 0,
+    val previewUrl: String = "",
+    val addedAt: Long = 0,
+)

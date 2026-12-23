@@ -1,0 +1,148 @@
+package com.redits
+
+import com.redits.model.*
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val S = 1_000_000L
+
+class TimelineTest {
+    private fun words(vararg t: String, step: Long = S / 2) =
+        t.mapIndexed { i, s -> Word(id = "w$i", text = s, startUs = i * step, endUs = (i + 1) * step) }
+
+    private fun caption(id: String, from: Long, to: Long, text: String = id) =
+        Caption(id = id, startUs = from, endUs = to, words = listOf(Word(text = text, startUs = from, endUs = to)))
+
+    private val two = Project(name = "p", clips = listOf(Clip("a", "m", 0, 4 * S), Clip("b", "m", 10 * S, 12 * S)))
+
+    @Test fun framesRoundTripAtEveryRate() {
+        for (fps in listOf(24000 / 1001.0, 24.0, 25.0, 30000 / 1001.0, 30.0, 60000 / 1001.0, 60.0)) {
+            val p = Project(name = "p", fps = fps)
+            for (f in 0L..5000L) assertEquals(f, p.frameAt(p.frameToUs(f)))
+        }
+    }
+
+    @Test fun elementsStartOnTheNearestFrame() {
+        val p = Project(name = "p", fps = 30.0)
+        for (us in listOf(122_000L, 100_000L, 110_000L, 133_333L)) {
+            assertTrue(p.sample(p.toFrame(us)) >= us)
+            assertTrue(p.sample(p.toFrame(us) - p.frameUs) < us)
+        }
+    }
+
+    @Test fun splitKeepsDuration() {
+        val p = two.splitClip(S)
+        assertEquals(listOf(S, 3 * S, 2 * S), p.clips.map { it.durationUs })
+        assertEquals(two.durationUs, p.durationUs)
+        assertEquals(3, p.clips.map { it.id }.toSet().size)
+        assertSame(two, two.splitClip(0))
+    }
+
+    @Test fun captionsFollowFootage() {
+        val p = two.copy(captions = CaptionTrack(items = listOf(caption("x", S, 2 * S), caption("y", 4 * S, 5 * S))))
+        val trimmed = p.withClips(listOf(p.clips[0].copy(inUs = S / 2), p.clips[1]), true)
+        assertEquals(listOf(S / 2, 7 * S / 2), trimmed.captions.items.map { it.startUs })
+        val swapped = p.withClips(p.clips.reversed(), true)
+        assertEquals(listOf("y" to 0L, "x" to 3 * S), swapped.captions.items.map { it.id to it.startUs })
+        assertEquals(listOf("y"), p.withClips(p.clips.drop(1), true).captions.items.map { it.id })
+        assertEquals(2, p.withClips(p.clips.drop(1), false).captions.items.size)
+    }
+
+    @Test fun trimmingCutsCaptionsAtTheEdge() {
+        val c = Caption(id = "c", startUs = 0, endUs = 2 * S, words = words("a", "b", "c", "d"))
+        val p = two.copy(captions = CaptionTrack(items = listOf(c)))
+        val left = p.withClips(listOf(p.clips[0].copy(inUs = 3 * S / 4), p.clips[1]), true).captions.items.single()
+        assertEquals(listOf(0L, 5 * S / 4), listOf(left.startUs, left.endUs))
+        assertEquals("b c d", left.text)
+        val right = p.withClips(listOf(p.clips[0].copy(outUs = S), p.clips[1]), true).captions.items.single()
+        assertEquals(S, right.endUs); assertEquals("a b", right.text)
+    }
+
+    @Test fun slideKeepsCutPoints() {
+        val a = AudioClip(mediaId = "s", startUs = S, inUs = 2 * S, outUs = 5 * S)
+        val b = a.slide(100 * S, 8 * S)
+        assertEquals(listOf(S, 4 * S, 5 * S, 8 * S), listOf(b.startUs, b.endUs, b.inUs, b.outUs))
+        assertEquals(0L, a.slide(-100 * S, 8 * S).inUs)
+    }
+
+    @Test fun revealStyles() {
+        val c = Caption(startUs = 0, endUs = 2 * S, words = words("hello", "this", "is"))
+        fun at(r: Reveal, us: Long) = c.reveal(us, CaptionStyle(reveal = r, fadeMs = 200)).toList()
+        assertEquals(listOf(0f, 1f, 0f), at(Reveal.WORD, S / 2))
+        assertEquals(listOf(1f, 1f, 0f), at(Reveal.CUT, S / 2))
+        assertEquals(listOf(1f, .5f, 0f), at(Reveal.FADE, S / 2 + 100_000))
+        assertEquals(listOf(0f, 0f, 0f), at(Reveal.ALL, 2 * S))
+        // A caption pulled earlier shows its first word at once
+        assertEquals(1f, c.copy(words = c.words.map { it.copy(startUs = it.startUs + S / 4) }).reveal(0, CaptionStyle())[0])
+    }
+
+    @Test fun splitAndMergeAreInverse() {
+        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = 2 * S, words = words("a", "b", "c"))))
+        val s = t.split("c", 2)
+        assertEquals(listOf("a b", "c"), s.items.map { it.text })
+        assertEquals(S, s.items[0].endUs)
+        assertEquals(t, s.mergeWithNext("c"))
+        assertEquals(t, t.split("c", 0))
+    }
+
+    @Test fun autoSplitBreaksOnSentencePauseAndSize() {
+        val w = words("One", "two.", "Three", "four", "five", "six").mapIndexed { i, x -> if (i == 5) x.copy(startUs = 9 * S, endUs = 10 * S) else x }
+        val t = CaptionTrack(items = listOf(Caption(startUs = 0, endUs = 10 * S, words = w)))
+        assertEquals(listOf("One two.", "Three four", "five", "six"), t.autoSplit(2) { _, _ -> true }.items.map { it.text })
+        assertEquals(t.items[0].words, t.autoSplit(2) { _, _ -> true }.items.flatMap { it.words })
+    }
+
+    @Test fun retextKeepsTimings() {
+        val c = Caption(startUs = 0, endUs = 2 * S, words = words("hello", "wrld", "again"))
+        val fixed = c.retext("hello world again")
+        assertEquals(c.words.map { it.startUs }, fixed.words.map { it.startUs })
+        assertEquals(c.words.map { it.id }, fixed.words.map { it.id })
+        val added = c.retext("hello my dear wrld again")
+        assertEquals(listOf("hello", "my", "dear", "wrld", "again"), added.words.map { it.text })
+        assertEquals(added.words.map { it.startUs }, added.words.map { it.startUs }.sorted())
+        assertEquals(c.words[1], added.words[3])
+        assertTrue(c.retext("").words.isEmpty())
+    }
+
+    @Test fun autoSnapPrefersNearestAndKeepsOrder() {
+        val t = CaptionTrack(items = listOf(caption("a", S, 2 * S), caption("b", 2 * S, 3 * S)))
+        val m = listOf(S + 50_000, 2 * S - 90_000, 3 * S + 400_000).map { Marker(it, MarkerKind.BEAT) }
+        val r = t.snapTo(m, 200_000).items
+        assertEquals(listOf(S + 50_000, 2 * S - 90_000), listOf(r[0].startUs, r[0].endUs))
+        assertEquals(listOf(2 * S - 90_000, 3 * S), listOf(r[1].startUs, r[1].endUs))
+        assertEquals(t.items[0], t.snapTo(m, 200_000, "b").items[0].copy(endUs = 2 * S))
+    }
+
+    @Test fun placeStopsAtNeighbours() {
+        val t = CaptionTrack(items = listOf(caption("a", 0, S), caption("b", 2 * S, 3 * S), caption("c", 4 * S, 5 * S)))
+        val b = t.items[1]
+        assertEquals(S to 4 * S, t.place(b.copy(startUs = 0, endUs = 9 * S)).items[1].let { it.startUs to it.endUs })
+        assertEquals(3 * S, t.move(b, 9 * S).items[1].startUs)
+        assertEquals(3 * S, t.move(b, 9 * S).items[1].words[0].startUs)
+    }
+
+    @Test fun styleScopes() {
+        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")), caption("d", S, 2 * S)))
+        val big: (CaptionStyle) -> CaptionStyle = { it.copy(size = 100f) }
+        assertEquals(100f, t.restyle("c", "w0", big).style.size)
+        val solo = t.copy(syncAll = false)
+        val word = solo.restyle("c", "w0", big)
+        assertEquals(listOf(100f, 72f), word.items[0].let { c -> c.words.map { word.styleOf(c, it).size } })
+        val cap = solo.restyle("c", null, big)
+        assertEquals(listOf(100f, 72f), cap.items.map { cap.styleOf(it).size })
+        assertEquals(t.items, word.unify(CaptionStyle()).items)
+    }
+
+    @Test fun markersFollowTrimAndSensitivity() {
+        val media = mapOf(
+            "m" to Media("m", "", "", true, 20 * S, scenes = listOf(S, 11 * S, 15 * S)),
+            "s" to Media("s", "", "", false, 20 * S, peaks = listOf(Peak(3 * S, 1f), Peak(4 * S, .2f))),
+        )
+        val p = two.copy(audio = listOf(AudioClip(mediaId = "s", startUs = 0, inUs = 2 * S, outUs = 6 * S)))
+        val m = p.markers(media)
+        assertEquals(listOf(S, 5 * S), m.filter { it.kind == MarkerKind.SCENE }.map { it.us })
+        assertEquals(listOf(S), m.filter { it.kind == MarkerKind.BEAT }.map { it.us })
+        assertEquals(listOf(0L, 4 * S, 6 * S), m.filter { it.kind == MarkerKind.CUT }.map { it.us })
+        assertNull(m.nearest(3 * S, S / 2))
+    }
+}

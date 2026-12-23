@@ -1,0 +1,390 @@
+package com.redits.ui.editor
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.redits.caption.Fonts
+import com.redits.data.Store
+import com.redits.ml.Models
+import com.redits.model.*
+import com.redits.ui.*
+import com.redits.work.Jobs
+import kotlin.math.roundToInt
+
+private fun db(v: Float) = if (v <= -60f) "Off" else "%+.1f dB".format(v)
+private fun pct(v: Float) = "${(v * 100).roundToInt()}%"
+
+@Composable
+fun PanelBody(e: Editor) = when (e.panel) {
+    Panel.CROP -> CropPanel(e)
+    Panel.ADJUST -> AdjustPanel(e)
+    Panel.VOLUME -> VolumePanel(e)
+    Panel.VOICE -> VoicePanel(e)
+    Panel.BEATS -> BeatsPanel(e)
+    Panel.SLIDE -> SlidePanel(e)
+    Panel.LEVELS -> LevelsPanel(e)
+    Panel.SNAP -> SnapPanel(e)
+    Panel.CAPTIONS -> CaptionsPanel(e)
+    Panel.STYLE -> StylePanel(e)
+    Panel.TEXT -> TextPanel(e)
+    null -> Unit
+}
+
+@Composable
+private fun CropPanel(e: Editor) {
+    val c = e.clip ?: return
+    val m = Store.media.value[c.mediaId] ?: return
+    LaunchedEffect(c.id) { e.cropRatio = null }
+    fun set(r: Float?, crop: Crop) { e.cropRatio = r; e.updateClip { it.copy(crop = crop) }; e.end() }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Scroller {
+            Chip("Original", c.crop == Crop() && e.cropRatio == null) { set(null, Crop()) }
+            Chip("Custom", c.crop != Crop() && e.cropRatio == null) { e.cropRatio = null }
+            Ratios.forEach { (n, r) -> Chip(n, e.cropRatio == r) { set(r, cropTo(m, r, c.crop)) } }
+        }
+        Scroller {
+            Chip("Fit", !c.fill) { e.updateClip { it.copy(fill = false) }; e.end() }
+            Chip("Fill", c.fill) { e.updateClip { it.copy(fill = true) }; e.end() }
+            Chip("Reset", false) { e.cropRatio = null; e.updateClip { it.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f) }; e.end() }
+        }
+    }
+}
+
+@Composable
+private fun AdjustPanel(e: Editor) {
+    val a = e.clip?.adjust ?: return
+    fun set(f: (Adjust) -> Adjust) = e.updateClip { it.copy(adjust = f(it.adjust)) }
+    Column(Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState())) {
+        SlideRow("Brightness", a.brightness, -1f..1f, pct(a.brightness), done = e::end) { v -> set { it.copy(brightness = v) } }
+        SlideRow("Contrast", a.contrast, -1f..1f, pct(a.contrast), done = e::end) { v -> set { it.copy(contrast = v) } }
+        SlideRow("Saturation", a.saturation, -1f..1f, pct(a.saturation), done = e::end) { v -> set { it.copy(saturation = v) } }
+        SlideRow("Sharpness", a.sharpness, 0f..5f, pct(a.sharpness), done = e::end) { v -> set { it.copy(sharpness = v) } }
+        SlideRow("Radius", a.radius, .1f..20f, "%.1f px".format(a.radius), done = e::end) { v -> set { it.copy(radius = v) } }
+        SlideRow("Threshold", a.threshold, 0f..60f, "${a.threshold.roundToInt()}", done = e::end) { v -> set { it.copy(threshold = v) } }
+        SlideRow("Detail", a.detail, 0f..2f, pct(a.detail), done = e::end) { v -> set { it.copy(detail = v) } }
+        Scroller(Modifier.padding(vertical = 6.dp)) {
+            Chip("Reset", false) { set { Adjust() }; e.end() }
+            if (e.project.clips.size > 1) Chip("Apply to all", false) { e.edit { p -> p.copy(clips = p.clips.map { it.copy(adjust = a) }) } }
+        }
+    }
+}
+
+@Composable
+private fun VolumePanel(e: Editor) {
+    val s = e.sound ?: return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconBtn(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (s.muted) "Unmute" else "Mute", Modifier.padding(start = 8.dp)) { e.setSound(muted = !s.muted); e.end() }
+        SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v) }
+    }
+}
+
+@Composable
+private fun VoicePanel(e: Editor) {
+    val s = e.sound ?: return
+    val media by Store.media.collectAsState()
+    val jobs by Jobs.running.collectAsState()
+    val set by Store.settings.collectAsState()
+    val job = jobs["voice:${s.mediaId}"]
+    val ready = media[s.mediaId]?.hasVoice == true
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Scroller {
+            Chip("Original", !s.voiceOnly) { e.setSound(voice = false); e.end() }
+            Chip("Voice only", s.voiceOnly) { if (ready) { e.setSound(voice = true); e.end() } else if (job == null) e.isolate(set.voiceModel) }
+            job?.let { Progress(it.progress, 26.dp); IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(it.key) } }
+        }
+        Scroller {
+            Models.voice.forEach { m -> Chip(m.label, set.voiceModel == m.id) { Store.setSettings { it.copy(voiceModel = m.id) } } }
+            if (ready && job == null) Chip("Redo", false) { e.isolate(set.voiceModel) }
+        }
+    }
+}
+
+@Composable
+private fun BeatsPanel(e: Editor) {
+    val a = e.audio ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chips(listOf(MarkerMode.PEAKS to "Peaks", MarkerMode.BEATS to "Beats", MarkerMode.OFF to "Off"), a.markers) { v -> e.updateAudio { it.copy(markers = v) }; e.end() }
+        if (a.markers == MarkerMode.PEAKS) SlideRow("Sensitivity", a.sensitivity, 0.02f..1f, pct(a.sensitivity), done = e::end) { v -> e.updateAudio { it.copy(sensitivity = v) } }
+    }
+}
+
+@Composable
+private fun SlidePanel(e: Editor) {
+    val a = e.audio ?: return
+    val length = Store.media.value[a.mediaId]?.durationUs ?: return
+    val room = (length - a.durationUs).coerceAtLeast(1)
+    SlideRow("Song start", a.inUs / 1e6f, 0f..room / 1e6f, clock(a.inUs), done = e::end) { v -> e.updateAudio { it.slide((v * 1e6).toLong() - it.inUs, length) } }
+}
+
+@Composable
+private fun LevelsPanel(e: Editor) {
+    val media by Store.media.collectAsState()
+    val target = Store.settings.collectAsState().value.targetLufs
+    Column {
+        Scroller(Modifier.padding(bottom = 6.dp)) { Pill("Auto level", icon = Icons.Rounded.AutoFixHigh) { e.autoLevel() }; Text("${target.roundToInt()} LUFS", color = Tone.Dim, style = MaterialTheme.typography.labelMedium) }
+        LazyColumn(Modifier.heightIn(max = 230.dp)) {
+            items(e.project.clips + e.project.audio, { it.id }) { s ->
+                Column(Modifier.padding(top = 8.dp)) {
+                    val l = e.loudness[s.id]
+                    Row(Modifier.padding(horizontal = 16.dp)) {
+                        // The photo picker hides file names, so video clips go by their place
+                        Text(e.project.clips.indexOf(s).let { if (it >= 0) "Clip ${it + 1}" else media[s.mediaId]?.name.orEmpty() }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        if (l != null && l.lufs > -70) {
+                            val peak = l.peakDb + s.gainDb
+                            Text("%.1f LUFS".format(l.lufs + s.gainDb), Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
+                            Text("%.1f dB".format(peak), color = if (peak > 0) Tone.Cut else Tone.Dim, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v, id = s.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnapPanel(e: Editor) {
+    val s = e.project.snap
+    val set by Store.settings.collectAsState()
+    fun set(f: (SnapTo) -> SnapTo) = e.edit { it.copy(snap = f(it.snap)) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Scroller {
+            Chip("Clip cuts", s.cuts, dot = Tone.Cut) { set { it.copy(cuts = !it.cuts) } }
+            Chip("Video cuts", s.scenes, dot = Tone.Scene) { set { it.copy(scenes = !it.scenes) } }
+            Chip("Music", s.beats, dot = Tone.Beat) { set { it.copy(beats = !it.beats) } }
+        }
+        if (e.project.captions.items.isNotEmpty()) {
+            SlideRow("Reach", set.snapWindowMs.toFloat(), 40f..1500f, "${set.snapWindowMs} ms") { v -> Store.setSettings { it.copy(snapWindowMs = v.roundToInt()) } }
+            Scroller {
+                Pill("Snap all captions", icon = Icons.Rounded.AutoFixHigh) { e.snapCaptions(s, true) }
+                if (e.caption != null) Pill("Snap this", filled = false) { e.snapCaptions(s, false) }
+            }
+        }
+    }
+}
+
+val Languages = listOf("" to "Auto", "it" to "Italiano", "en" to "English", "es" to "Español", "fr" to "Français", "de" to "Deutsch", "pt" to "Português", "nl" to "Nederlands", "pl" to "Polski", "ro" to "Română", "sv" to "Svenska", "el" to "Ελληνικά", "tr" to "Türkçe", "ru" to "Русский", "uk" to "Українська", "ar" to "العربية", "hi" to "हिन्दी", "zh" to "中文", "ja" to "日本語", "ko" to "한국어")
+
+@Composable
+private fun CaptionsPanel(e: Editor) {
+    val set by Store.settings.collectAsState()
+    val jobs by Jobs.running.collectAsState()
+    val job = jobs["captions:${e.project.id}"]
+    val some = e.project.captions.items.isNotEmpty()
+    var from by rememberSaveable { mutableStateOf(if (e.project.clips.isEmpty()) Listen.MUSIC else Listen.VIDEO) }
+    var replace by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Scroller {
+            if (job != null) {
+                Progress(job.progress, 30.dp); Text(pct(job.progress), style = MaterialTheme.typography.labelMedium)
+                IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(job.key) }
+            } else Pill("Generate", icon = Icons.Rounded.AutoAwesome, enabled = e.project.durationUs > 0) { if (some) replace = true else e.transcribe(from) }
+            Pill("Add text", icon = Icons.Rounded.Add, filled = false) { e.addCaption() }
+        }
+        Chips(Listen.entries.map { it to it.label }, from) { from = it }
+        Chips(Models.speech.map { it.id to it.label }, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
+        if (set.speechModel != "parakeet-v3") Chips(Languages, set.language) { v -> Store.setSettings { it.copy(language = v) } }
+        SlideRow("Words", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
+        if (some) Scroller { Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) } }
+    }
+    if (replace) Confirm("Replace captions?", "Replace", { replace = false }) { e.transcribe(from) }
+}
+
+/** Every caption as an editable line. Enter splits at the cursor. */
+@Composable
+private fun TextPanel(e: Editor) {
+    val items = e.project.captions.items
+    val list = rememberLazyListState()
+    LaunchedEffect(e.caption?.id) { items.indexOfFirst { it.id == e.caption?.id }.takeIf { it >= 0 }?.let { list.animateScrollToItem(it) } }
+    LazyColumn(Modifier.heightIn(max = 260.dp), list) {
+        items(items, { it.id }) { c ->
+            val on = c.id == e.caption?.id
+            Row(Modifier.fillMaxWidth().background(if (on) Tone.Raised else Color.Transparent).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(clock(c.startUs), Modifier.width(44.dp), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
+                var field by remember(c.id) { mutableStateOf(TextFieldValue(c.text)) }
+                // Edits made elsewhere (undo, merge) win over what was typed
+                LaunchedEffect(c.text) { if (field.text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") != c.text) field = TextFieldValue(c.text, TextRange(c.text.length)) }
+                BasicTextField(
+                    field, { v ->
+                        val cut = v.text.indexOf('\n')
+                        if (cut >= 0) {
+                            val n = v.text.take(cut).split(Regex("\\s+")).count { it.isNotEmpty() }
+                            e.end(); e.track { it.split(c.id, n) }
+                        } else {
+                            field = v
+                            if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text) } }
+                        }
+                    },
+                    Modifier.weight(1f).padding(vertical = 14.dp).onFocusChanged { f ->
+                        if (f.isFocused) { if (e.caption?.id != c.id) { e.select(Sel.OfCaption(c.id)); e.player.seek(e.project.toFrame(c.startUs)) } } else e.end()
+                    },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
+                )
+                IconBtn(Icons.Rounded.MergeType, "Merge with next", enabled = c.id != items.last().id, tint = Tone.Dim, size = 20.dp) { e.end(); e.track { it.mergeWithNext(c.id) } }
+                IconBtn(Icons.Rounded.DeleteOutline, "Delete", tint = Tone.Dim, size = 20.dp) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c.id }) } }
+            }
+        }
+    }
+}
+
+private enum class Tab(val label: String) { TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), REVEAL("Reveal"), PLACE("Position") }
+
+@Composable
+private fun StylePanel(e: Editor) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val s = e.style
+    val set = e::restyle
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text("Sync all", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Toggle(e.project.captions.syncAll, e::setSync)
+        }
+        Chips(Tab.entries.map { it.ordinal to it.label }, tab) { tab = it }
+        Column(Modifier.heightIn(min = 130.dp, max = 230.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+            when (Tab.entries[tab]) {
+                Tab.TEMPLATES -> Templates(e, s)
+                Tab.FONT -> FontPicker(s) { f -> set { it.copy(font = f) }; e.end() }
+                Tab.TEXT -> {
+                    SlideRow("Size", s.size, 16f..300f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
+                    SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> set { it.copy(weight = (v / 100).roundToInt() * 100) } }
+                    SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
+                    SlideRow("Letter gap", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(letterSpacing = v) } }
+                    SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
+                    SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> set { it.copy(maxLines = v.roundToInt()) } }
+                    SlideRow("Width", s.width, .2f..1f, pct(s.width), done = e::end) { v -> set { it.copy(width = v) } }
+                    SwitchRow("Uppercase", s.uppercase) { v -> set { it.copy(uppercase = v) }; e.end() }
+                }
+                Tab.COLOR -> ColorRow(s.color, e::end) { c -> set { it.copy(color = c) } }
+                Tab.OUTLINE -> {
+                    SwitchRow("Outline", s.outline.on) { v -> set { it.copy(outline = it.outline.copy(on = v)) }; e.end() }
+                    if (s.outline.on) {
+                        ColorRow(s.outline.color, e::end) { c -> set { it.copy(outline = it.outline.copy(color = c)) } }
+                        SlideRow("Thickness", s.outline.width, 0f..40f, "${s.outline.width.roundToInt()}", done = e::end) { v -> set { it.copy(outline = it.outline.copy(width = v)) } }
+                    }
+                }
+                Tab.SHADOW -> {
+                    val w = s.shadow
+                    fun shadow(f: (Shadow) -> Shadow) = set { it.copy(shadow = f(it.shadow)) }
+                    SwitchRow("Shadow", w.on) { v -> shadow { it.copy(on = v) }; e.end() }
+                    if (w.on) {
+                        ColorRow(w.color, e::end) { c -> shadow { it.copy(color = c) } }
+                        SlideRow("Opacity", w.opacity, 0f..1f, pct(w.opacity), done = e::end) { v -> shadow { it.copy(opacity = v) } }
+                        SlideRow("Blur", w.blur, 0f..80f, "${w.blur.roundToInt()}", done = e::end) { v -> shadow { it.copy(blur = v) } }
+                        SlideRow("Spread", w.spread, 0f..40f, "${w.spread.roundToInt()}", done = e::end) { v -> shadow { it.copy(spread = v) } }
+                        SlideRow("Horizontal", w.dx, -60f..60f, "${w.dx.roundToInt()}", done = e::end) { v -> shadow { it.copy(dx = v) } }
+                        SlideRow("Vertical", w.dy, -60f..60f, "${w.dy.roundToInt()}", done = e::end) { v -> shadow { it.copy(dy = v) } }
+                    }
+                }
+                Tab.REVEAL -> {
+                    Chips(listOf(Reveal.ALL to "All", Reveal.WORD to "One word", Reveal.FADE to "Fade in", Reveal.CUT to "Hard cut", Reveal.ACCUMULATE to "Accumulate"), s.reveal) { v -> set { it.copy(reveal = v) }; e.end() }
+                    if (s.reveal == Reveal.FADE) SlideRow("Fade", s.fadeMs.toFloat(), 20f..1000f, "${s.fadeMs} ms", done = e::end) { v -> set { it.copy(fadeMs = v.roundToInt()) } }
+                }
+                Tab.PLACE -> {
+                    SlideRow("X", s.x, 0f..1f, pct(s.x), done = e::end) { v -> e.place(v, s.y, s.rotation) }
+                    SlideRow("Y", s.y, 0f..1f, pct(s.y), done = e::end) { v -> e.place(s.x, v, s.rotation) }
+                    SlideRow("Rotation", s.rotation, -180f..180f, "${s.rotation.roundToInt()}°", done = e::end) { v -> e.place(s.x, s.y, if (v in -2f..2f) 0f else v) }
+                    Scroller { Chip("Center", false) { e.place(.5f, .5f, 0f); e.end() }; Chip("Bottom", false) { e.place(.5f, .8f, 0f); e.end() }; Chip("Top", false) { e.place(.5f, .18f, 0f); e.end() } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Templates(e: Editor, s: CaptionStyle) {
+    val all by Store.templates.collectAsState()
+    var naming by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf<Template?>(null) }
+    Scroller {
+        Box(Modifier.size(104.dp, 76.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, Tone.Line, RoundedCornerShape(12.dp)).clickable { naming = true }, Alignment.Center) { Text("Save", style = MaterialTheme.typography.labelLarge) }
+        all.forEach { t ->
+            val on = t.style.copy(x = s.x, y = s.y, rotation = s.rotation) == s
+            Box(
+                Modifier.size(104.dp, 76.dp).clip(RoundedCornerShape(12.dp)).background(Tone.Raised).border(2.dp, if (on) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
+                    .combinedClickable(onLongClickLabel = "Delete", onLongClick = { remove = t }) { e.apply(t) }.padding(6.dp),
+                Alignment.Center,
+            ) {
+                Text(if (t.style.uppercase) t.name.uppercase() else t.name, fontFamily = remember(t.style.font, t.style.weight) { FontFamily(Fonts.typeface(t.style.font, t.style.weight)) }, color = Color(t.style.color), fontSize = 19.sp, textAlign = TextAlign.Center, maxLines = 2)
+            }
+        }
+    }
+    if (naming) NameDialog("Template", "", { naming = false }) { n -> Store.setTemplates { it + Template(name = n, style = s) } }
+    remove?.let { t -> Confirm("Delete ${t.name}?", "Delete", { remove = null }) { Store.setTemplates { l -> l.filter { it.id != t.id } } } }
+}
+
+@Composable
+private fun FontPicker(s: CaptionStyle, pick: (String) -> Unit) {
+    var fonts by remember { mutableStateOf(Fonts.all()) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) { val f = runCatching { Fonts.import(u) }.getOrNull(); if (f == null) Jobs.fail("Unsupported font") else { fonts = Fonts.all(); pick(f.id) } }
+    }
+    fonts.chunked((fonts.size + 1) / 2).forEachIndexed { i, row ->
+        Scroller(Modifier.padding(vertical = 2.dp)) {
+            if (i == 0) Chip("Import", false) { open.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) }
+            row.forEach { f ->
+                val on = f.id == s.font
+                Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Tone.Raised).clickable { pick(f.id) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(f.label, fontFamily = remember(f.id) { FontFamily(Fonts.typeface(f.id, 700)) }, color = if (on) Color.Black else Color.White, fontSize = 18.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NameDialog(title: String, start: String, close: () -> Unit, done: (String) -> Unit) {
+    var text by remember { mutableStateOf(start) }
+    AlertDialog(
+        onDismissRequest = close, containerColor = Tone.Panel, title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+        text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
+        confirmButton = { TextButton({ close(); done(text.trim()) }, enabled = text.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+    )
+}

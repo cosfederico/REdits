@@ -1,0 +1,143 @@
+package com.redits
+
+import android.app.UiAutomation
+import android.net.Uri
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.redits.data.Store
+import com.redits.data.probe
+import com.redits.model.*
+import com.redits.ui.REditsTheme
+import com.redits.ui.editor.Editor
+import com.redits.ui.editor.Sel
+import com.redits.ui.editor.Timeline
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.math.abs
+
+private const val S = 1_000_000L
+
+/** Real touches on the real timeline, 1 s = 60 dp, playhead in the middle. */
+@RunWith(AndroidJUnit4::class)
+class TimelineUiTest {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val ui: UiAutomation = inst.uiAutomation
+    private lateinit var scene: ActivityScenario<MainActivity>
+    private lateinit var e: Editor
+    private var mid = 0f
+    private var d = 1f
+
+    private fun word(id: String, a: Long, b: Long) = Word(id, id, a, b)
+
+    @Before fun open() {
+        val app = inst.targetContext
+        val f = Store.mediaFile("test-sync", "sync.mp4")
+        inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) }
+        Store.save(probe(app, "test-sync", Uri.fromFile(f), "sync").copy(scenes = listOf(2 * S, 4 * S)))
+        val p = Project(id = "test-ui", name = "t", clips = listOf(Clip("a", "test-sync", 0, 3 * S), Clip("b", "test-sync", 3 * S, 6 * S)),
+            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2))))))
+        scene = ActivityScenario.launch(MainActivity::class.java)
+        scene.onActivity { a ->
+            e = Editor(app, p)
+            mid = a.resources.displayMetrics.widthPixels / 2f; d = a.resources.displayMetrics.density
+            a.setContent { REditsTheme { Timeline(e, Modifier.fillMaxWidth().height(260.dp)) {} } }
+        }
+        inst.waitForIdleSync(); SystemClock.sleep(400)
+    }
+
+    @After fun close() { scene.onActivity { e.close(); Store.deleteProject("test-ui") }; scene.close(); SystemClock.sleep(500) }
+
+    // Row centres with captions, before and after a caption is selected
+    private val captionY get() = 40 * d
+    private val wordY get() = 73 * d
+    private val clipY get() = if (e.caption == null) 88 * d else 121 * d
+    private fun x(us: Long) = mid + (us - e.player.position.value) / 1e6f * 60 * d
+
+    private fun send(t0: Long, action: Int, vararg at: Pair<Float, Float>) {
+        val props = Array(at.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val pos = Array(at.size) { i -> MotionEvent.PointerCoords().apply { x = at[i].first; y = at[i].second; pressure = 1f; size = 1f } }
+        val ev = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), action, at.size, props, pos, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        ui.injectInputEvent(ev, true); ev.recycle()
+    }
+
+    private fun drag(x0: Float, y: Float, x1: Float, hold: Long = 0) {
+        val t = SystemClock.uptimeMillis()
+        send(t, MotionEvent.ACTION_DOWN, x0 to y); SystemClock.sleep(hold)
+        for (i in 1..12) { send(t, MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 12 to y); SystemClock.sleep(16) }
+        SystemClock.sleep(120)
+        send(t, MotionEvent.ACTION_UP, x1 to y); SystemClock.sleep(700); inst.waitForIdleSync()
+    }
+
+    private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); inst.waitForIdleSync() }
+
+    @Test fun pinchZooms() {
+        val t = SystemClock.uptimeMillis(); val y = clipY; val s = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        send(t, MotionEvent.ACTION_DOWN, mid - 60 to y); send(t, MotionEvent.ACTION_POINTER_DOWN or s, mid - 60 to y, mid + 60 to y)
+        for (i in 1..12) { send(t, MotionEvent.ACTION_MOVE, mid - 60 - i * 15 to y, mid + 60 + i * 15 to y); SystemClock.sleep(16) }
+        send(t, MotionEvent.ACTION_POINTER_UP or s, mid - 240 to y, mid + 240 to y); send(t, MotionEvent.ACTION_UP, mid - 240 to y)
+        inst.waitForIdleSync()
+        assertEquals(240f, e.zoom, 30f)
+    }
+
+    @Test fun scrollMovesPlayhead() {
+        drag(mid + 100, clipY, mid + 100 - 120 * d)
+        assertEquals(2.0, e.player.position.value / 1e6, .25)
+    }
+
+    @Test fun trimSnapsToVideoCut() {
+        tap(x(2 * S), clipY)
+        assertEquals(Sel.OfClip("a"), e.sel)
+        // Released 4 dp away from the cut at 2 s
+        drag(x(3 * S) + 6 * d, clipY, x(2 * S) + 10 * d)
+        assertEquals(2 * S, e.project.clips[0].outUs)
+        assertEquals(5 * S, e.project.durationUs)
+        scene.onActivity { e.undo() }
+        assertEquals(3 * S, e.project.clips[0].outUs)
+    }
+
+    @Test fun leftTrimCutsCaptionAndRestores() {
+        tap(x(2 * S), clipY)
+        val t = SystemClock.uptimeMillis(); val x0 = x(0) - 6 * d; val y = clipY
+        send(t, MotionEvent.ACTION_DOWN, x0 to y)
+        for (i in 1..10) { send(t, MotionEvent.ACTION_MOVE, x0 + 9 * d * i to y); SystemClock.sleep(16) }
+        inst.waitForIdleSync()
+        assertEquals(1.5, e.project.clips[0].inUs / 1e6, .05)
+        assertEquals("w2 w3", e.project.captions.items[0].text)
+        for (i in 9 downTo 0) { send(t, MotionEvent.ACTION_MOVE, x0 + 9 * d * i to y); SystemClock.sleep(16) }
+        send(t, MotionEvent.ACTION_UP, x0 to y); SystemClock.sleep(500)
+        assertEquals("w1 w2 w3", e.project.captions.items[0].text)
+    }
+
+    @Test fun holdReorders() {
+        scene.onActivity { e.zoom = 25f }
+        inst.waitForIdleSync()
+        drag(mid + 25 * d, clipY, mid + 5 * 25 * d, hold = 600)
+        assertEquals(listOf("b", "a"), e.project.clips.map { it.id })
+        // The caption went along with its clip
+        assertEquals(3.5, e.project.captions.items[0].startUs / 1e6, .01)
+    }
+
+    @Test fun wordEdgeMovesAlone() {
+        tap(x(S), captionY)
+        assertEquals("c", e.caption?.id)
+        tap(x(3 * S / 2), wordY)
+        assertEquals("w2", e.word?.id)
+        drag(x(2 * S) + 6 * d, wordY, x(2 * S) + 6 * d - 24 * d)
+        val w = e.project.captions.items[0].words
+        assertTrue("${w[1]}", abs(w[1].endUs - 1_600_000) < 60_000)
+        assertEquals(S, w[1].startUs); assertEquals(2 * S, w[2].startUs)
+        assertEquals(S / 2, e.project.captions.items[0].startUs)
+    }
+}

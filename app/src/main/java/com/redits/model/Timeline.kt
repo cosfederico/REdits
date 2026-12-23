@@ -1,0 +1,296 @@
+package com.redits.model
+
+import kotlin.math.abs
+
+enum class MarkerKind { CUT, SCENE, BEAT }
+data class Marker(val us: Long, val kind: MarkerKind)
+
+const val MIN_CAPTION_US = 80_000L
+
+// ---- Clips
+
+fun Project.clipStart(index: Int): Long = clips.take(index).sumOf { it.durationUs }
+
+fun Project.clipIndexAt(us: Long): Int {
+    var start = 0L
+    clips.forEachIndexed { i, c ->
+        start += c.durationUs
+        if (us < start) return i
+    }
+    return clips.lastIndex
+}
+
+fun Project.splitClip(us: Long): Project {
+    val i = clipIndexAt(us)
+    val c = clips.getOrNull(i) ?: return this
+    val at = c.inUs + us - clipStart(i)
+    if (at - c.inUs < frameUs / 2 || c.outUs - at < frameUs / 2) return this
+    return copy(clips = clips.toMutableList().apply {
+        this[i] = c.copy(outUs = at)
+        add(i + 1, c.copy(id = newId(), inUs = at))
+    })
+}
+
+fun Project.splitAudio(id: String, us: Long): Project {
+    val a = audio.find { it.id == id } ?: return this
+    if (us - a.startUs < frameUs / 2 || a.endUs - us < frameUs / 2) return this
+    val at = a.inUs + us - a.startUs
+    return copy(audio = audio.flatMap {
+        if (it.id == id) listOf(a.copy(outUs = at), a.copy(id = newId(), startUs = us, inUs = at)) else listOf(it)
+    })
+}
+
+/** Replaces the clips and, when [follow] is set, keeps every caption on the footage it was spoken over. */
+fun Project.withClips(new: List<Clip>, follow: Boolean): Project {
+    if (!follow || captions.items.isEmpty()) return copy(clips = new)
+    val moved = captions.items.mapNotNull { c ->
+        if (c.startUs >= clipsUs) return@mapNotNull c
+        // Anchor on whatever part of the caption survives the edit
+        listOf(c.startUs, (c.startUs + c.endUs) / 2, c.endUs - 1).firstNotNullOfOrNull { land(it, clips, new) }?.let { l ->
+            val s = c.shift(l.shift)
+            val from = if (c.startUs >= l.old.first) maxOf(s.startUs, l.new.first) else maxOf(s.startUs, 0)
+            val to = if (c.endUs <= l.old.last + 1) minOf(s.endUs, l.new.last + 1) else s.endUs
+            val words = s.words.filter { it.endUs > from && it.startUs < to }
+            if (words.isEmpty() || to <= from) null else s.copy(startUs = from, endUs = to, words = words)
+        }
+    }
+    return copy(clips = new, captions = captions.copy(items = moved.sortedBy { it.startUs }.withoutOverlap()))
+}
+
+/** Where a moment of footage went: how far it moved and the clip's range before and after. */
+private class Landing(val shift: Long, val old: LongRange, val new: LongRange)
+
+private fun land(us: Long, old: List<Clip>, new: List<Clip>): Landing? {
+    var start = 0L
+    val clip = old.firstOrNull { c -> (us < start + c.durationUs).also { if (!it) start += c.durationUs } } ?: return null
+    val source = clip.inUs + us - start
+    var s = 0L
+    new.forEach { c ->
+        if (c.id == clip.id) return if (source !in c.inUs until c.outUs) null
+        else Landing(s + source - c.inUs - us, start until start + clip.durationUs, s until s + c.durationUs)
+        s += c.durationUs
+    }
+    return null
+}
+
+// ---- Audio
+
+/** Moves the song under a fixed cut: the in/out points stay on the timeline, the audible part changes. */
+fun AudioClip.slide(deltaUs: Long, mediaUs: Long): AudioClip {
+    val d = deltaUs.coerceIn(-inUs, (mediaUs - outUs).coerceAtLeast(-inUs))
+    return copy(inUs = inUs + d, outUs = outUs + d)
+}
+
+/** Lane of each audio clip so overlapping ones stack. */
+fun lanes(audio: List<AudioClip>): Map<String, Int> {
+    val ends = mutableListOf<Long>()
+    return audio.sortedBy { it.startUs }.associate { a ->
+        val lane = ends.indexOfFirst { it <= a.startUs }.takeIf { it >= 0 } ?: ends.size.also { ends += 0L }
+        ends[lane] = a.endUs
+        a.id to lane
+    }
+}
+
+// ---- Markers
+
+fun AudioClip.beatTimes(media: Media): List<Long> = when (markers) {
+    MarkerMode.OFF -> emptyList()
+    MarkerMode.BEATS -> media.beats
+    MarkerMode.PEAKS -> media.peaks.orEmpty().filter { it.strength >= 1f - sensitivity }.map { it.us }
+}.filter { it in inUs until outUs }.map { it - inUs + startUs }
+
+fun Project.markers(media: Map<String, Media>, to: SnapTo = snap): List<Marker> = buildList {
+    var start = 0L
+    clips.forEach { c ->
+        if (to.cuts) add(Marker(start, MarkerKind.CUT))
+        if (to.scenes) media[c.mediaId]?.scenes?.forEach {
+            if (it > c.inUs && it < c.outUs) add(Marker(start + it - c.inUs, MarkerKind.SCENE))
+        }
+        start += c.durationUs
+    }
+    if (to.cuts && clips.isNotEmpty()) add(Marker(start, MarkerKind.CUT))
+    if (to.beats) audio.forEach { a -> media[a.mediaId]?.let { m -> a.beatTimes(m).forEach { add(Marker(it, MarkerKind.BEAT)) } } }
+}.sortedBy { it.us }
+
+/** Closest marker within [range], or null. */
+fun List<Marker>.nearest(us: Long, range: Long): Marker? {
+    var i = binarySearchBy(us) { it.us }
+    if (i >= 0) return this[i]
+    i = -i - 1
+    return listOfNotNull(getOrNull(i - 1), getOrNull(i)).filter { abs(it.us - us) <= range }.minByOrNull { abs(it.us - us) }
+}
+
+// ---- Captions
+
+fun Caption.shift(d: Long): Caption =
+    copy(startUs = startUs + d, endUs = endUs + d, words = words.map { it.copy(startUs = it.startUs + d, endUs = it.endUs + d) })
+
+fun List<Caption>.withoutOverlap(): List<Caption> = mapIndexed { i, c ->
+    val next = getOrNull(i + 1)
+    if (next != null && c.endUs > next.startUs) c.copy(endUs = maxOf(next.startUs, c.startUs + 1)) else c
+}
+
+/** When each word appears. The first one always comes with the caption itself. */
+fun Caption.wordStart(i: Int): Long = if (i == 0) startUs else maxOf(words[i].startUs, startUs)
+
+/** Opacity of every word at [us] (0 = hidden). */
+fun Caption.reveal(us: Long, style: CaptionStyle): FloatArray {
+    val a = FloatArray(words.size)
+    if (us < startUs || us >= endUs) return a
+    val last = words.indices.lastOrNull { wordStart(it) <= us } ?: return a
+    for (i in words.indices) a[i] = when (style.reveal) {
+        Reveal.ALL -> 1f
+        Reveal.WORD -> if (i == last) 1f else 0f
+        Reveal.CUT, Reveal.ACCUMULATE -> if (i <= last) 1f else 0f
+        Reveal.FADE ->
+            if (i > last) 0f
+            else if (style.fadeMs <= 0) 1f
+            else ((us - wordStart(i)) / (style.fadeMs * 1000f)).coerceIn(0f, 1f)
+    }
+    return a
+}
+
+fun CaptionTrack.edit(id: String, f: (Caption) -> Caption): CaptionTrack = copy(items = items.map { if (it.id == id) f(it) else it })
+
+/** Keeps [c] between its neighbours and at least [min] long. */
+fun CaptionTrack.place(c: Caption, min: Long = MIN_CAPTION_US): CaptionTrack {
+    val i = items.indexOfFirst { it.id == c.id }
+    val lo = items.getOrNull(i - 1)?.endUs ?: 0L
+    val hi = items.getOrNull(i + 1)?.startUs ?: Long.MAX_VALUE
+    val s = c.startUs.coerceIn(lo, maxOf(lo, hi - min))
+    return edit(c.id) { c.copy(startUs = s, endUs = c.endUs.coerceIn(minOf(s + min, hi), hi)) }
+}
+
+/** Moves a whole caption with its words, stopping at the neighbours. */
+fun CaptionTrack.move(c: Caption, startUs: Long): CaptionTrack {
+    val i = items.indexOfFirst { it.id == c.id }
+    val lo = items.getOrNull(i - 1)?.endUs ?: 0L
+    val hi = (items.getOrNull(i + 1)?.startUs ?: Long.MAX_VALUE) - (c.endUs - c.startUs)
+    val s = startUs.coerceIn(lo, maxOf(lo, hi))
+    return edit(c.id) { c.shift(s - c.startUs) }
+}
+
+fun CaptionTrack.split(id: String, word: Int): CaptionTrack = copy(items = items.flatMap { c ->
+    if (c.id != id || word !in 1..c.words.lastIndex) listOf(c)
+    else {
+        val at = c.wordStart(word).coerceIn(c.startUs + 1, c.endUs - 1)
+        listOf(c.copy(endUs = at, words = c.words.take(word)), c.copy(id = newId(), startUs = at, words = c.words.drop(word)))
+    }
+})
+
+fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {
+    val i = items.indexOfFirst { it.id == id }
+    val a = items.getOrNull(i) ?: return this
+    val b = items.getOrNull(i + 1) ?: return this
+    // Words of b that followed its own look keep it
+    val words = if (b.style == a.style) b.words else b.words.map { it.copy(style = it.style ?: b.style) }
+    return copy(items = items.take(i) + a.copy(endUs = b.endUs, words = a.words + words) + items.drop(i + 2))
+}
+
+/**
+ * Re-cuts captions into phrases of at most [maxWords] that satisfy [fits], also breaking at sentence ends and pauses.
+ * Captions with their own style never merge into others.
+ */
+fun CaptionTrack.autoSplit(maxWords: Int, fits: (List<Word>, CaptionStyle?) -> Boolean): CaptionTrack {
+    val out = mutableListOf<Caption>()
+    var i = 0
+    while (i < items.size) {
+        var j = i
+        while (j + 1 < items.size && items[j + 1].style == items[i].style) j++
+        val group = items.subList(i, j + 1)
+        val ends = group.flatMap { c -> c.words.map { it.id to c.endUs } }.toMap()
+        phrases(group.flatMap { it.words }, maxWords) { fits(it, group[0].style) }.forEach { p ->
+            out += Caption(startUs = p.first().startUs, endUs = maxOf(p.last().endUs, p.first().startUs + MIN_CAPTION_US), words = p, style = group[0].style)
+        }
+        // An end the user dragged past the last word stays
+        group.last().let { g -> out.lastOrNull()?.let { if (g.words.isNotEmpty() && it.words.last().id == g.words.last().id) out[out.lastIndex] = it.copy(endUs = maxOf(it.endUs, ends.getValue(it.words.last().id))) } }
+        i = j + 1
+    }
+    return copy(items = out.withoutOverlap())
+}
+
+fun phrases(words: List<Word>, maxWords: Int, fits: (List<Word>) -> Boolean = { true }): List<List<Word>> {
+    val out = mutableListOf<List<Word>>()
+    var cur = listOf<Word>()
+    words.forEach { w ->
+        val prev = cur.lastOrNull()
+        val stop = prev != null &&
+            (cur.size >= maxWords || prev.text.last() in ".!?…" || w.startUs - prev.endUs > 600_000 || !fits(cur + w))
+        if (stop) { out += cur; cur = listOf(w) } else cur = cur + w
+    }
+    if (cur.isNotEmpty()) out += cur
+    return out
+}
+
+/** Applies typed text while keeping id, timing and style of every word that is still there. */
+fun Caption.retext(text: String): Caption {
+    val new = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val old = words
+    val lcs = Array(old.size + 1) { IntArray(new.size + 1) }
+    for (i in old.indices.reversed()) for (j in new.indices.reversed())
+        lcs[i][j] = if (old[i].text == new[j]) lcs[i + 1][j + 1] + 1 else maxOf(lcs[i + 1][j], lcs[i][j + 1])
+    val out = arrayOfNulls<Word>(new.size)
+    var i = 0
+    var j = 0
+    val freeOld = mutableListOf<Word>()
+    val freeNew = mutableListOf<Int>()
+    fun flush(untilUs: Long) {
+        if (freeNew.size == freeOld.size) freeNew.forEachIndexed { k, n -> out[n] = freeOld[k].copy(text = new[n]) }
+        else if (freeNew.isNotEmpty()) {
+            // Spread the changed words over the time they replace, or squeeze them in before the next kept word
+            val prev = freeNew.first().let { if (it > 0) out[it - 1] else null }
+            val from = freeOld.firstOrNull()?.startUs ?: prev?.let { (it.startUs + it.endUs) / 2 } ?: startUs
+            if (freeOld.isEmpty() && prev != null) out[freeNew.first() - 1] = prev.copy(endUs = from)
+            val to = maxOf(freeOld.lastOrNull()?.endUs ?: untilUs, from + freeNew.size)
+            val step = (to - from) / freeNew.size
+            freeNew.forEachIndexed { k, n -> out[n] = Word(text = new[n], startUs = from + step * k, endUs = from + step * (k + 1), style = freeOld.getOrNull(k)?.style) }
+        }
+        freeOld.clear(); freeNew.clear()
+    }
+    while (i < old.size || j < new.size) {
+        if (i < old.size && j < new.size && old[i].text == new[j]) {
+            flush(old[i].startUs); out[j++] = old[i++]
+        } else if (j >= new.size || (i < old.size && lcs[i + 1][j] >= lcs[i][j + 1])) freeOld += old[i++]
+        else freeNew += j++
+    }
+    flush(endUs)
+    return copy(words = out.filterNotNull())
+}
+
+/** Pulls caption edges onto the nearest marker. Edges shared by two captions stay shared. */
+fun CaptionTrack.snapTo(markers: List<Marker>, range: Long, only: String? = null, min: Long = MIN_CAPTION_US): CaptionTrack {
+    val out = items.toMutableList()
+    fun mine(i: Int) = i in out.indices && (only == null || out[i].id == only)
+    for (i in out.indices) {
+        val prev = out.getOrNull(i - 1)
+        val joined = prev != null && prev.endUs == out[i].startUs
+        if (mine(i)) markers.nearest(out[i].startUs, range)?.us?.let { m ->
+            val lo = if (joined) prev!!.startUs + min else prev?.endUs ?: 0L
+            if (m >= lo && m <= out[i].endUs - min) {
+                out[i] = out[i].copy(startUs = m)
+                if (joined) out[i - 1] = prev!!.copy(endUs = m)
+            }
+        }
+        val next = out.getOrNull(i + 1)
+        if (mine(i) && (next == null || next.startUs != out[i].endUs || !mine(i + 1))) markers.nearest(out[i].endUs, range)?.us?.let { m ->
+            if (m >= out[i].startUs + min && m <= (next?.startUs ?: Long.MAX_VALUE)) out[i] = out[i].copy(endUs = m)
+        }
+    }
+    return copy(items = out)
+}
+
+// ---- Styling
+
+/** Applies a style change to everything when sync is on, otherwise to the selected word or caption only. */
+fun CaptionTrack.restyle(captionId: String?, wordId: String?, f: (CaptionStyle) -> CaptionStyle): CaptionTrack = when {
+    syncAll || captionId == null -> copy(
+        style = f(style),
+        items = items.map { c -> c.copy(style = c.style?.let(f), words = c.words.map { w -> w.copy(style = w.style?.let(f)) }) },
+    )
+    wordId == null -> edit(captionId) { c -> c.copy(style = f(styleOf(c)), words = c.words.map { w -> w.copy(style = w.style?.let(f)) }) }
+    else -> edit(captionId) { c -> c.copy(words = c.words.map { w -> if (w.id == wordId) w.copy(style = f(styleOf(c, w))) else w }) }
+}
+
+/** Every caption takes one style and individual changes are dropped. */
+fun CaptionTrack.unify(s: CaptionStyle): CaptionTrack =
+    copy(style = s, items = items.map { c -> c.copy(style = null, words = c.words.map { it.copy(style = null) }) })
