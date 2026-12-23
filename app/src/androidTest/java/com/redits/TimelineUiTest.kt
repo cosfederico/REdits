@@ -262,6 +262,34 @@ class TimelineUiTest {
         tap(mid - w * .45f, top + h * .05f); assertEquals(Sel.None, e.sel)
     }
 
+    @Test fun areaIsPulledAtItsSides() {
+        val style = CaptionStyle(y = .5f, width = .6f, height = .3f, fit = TextFit.DYNAMIC, reveal = Reveal.ALL)
+        scene.onActivity { e.edit { it.copy(captions = CaptionTrack(style, items = it.captions.items.map { c -> c.copy(startUs = 0) } + Caption("z", 5 * S / 2, 3 * S, listOf(word("w9", 5 * S / 2, 3 * S))))) }; e.select(Sel.OfCaption("c")) }
+        inst.waitForIdleSync()
+        val h = 300 * d; val w = h * 1080 / 1920; val top = 260 * d; val cy = top + h / 2
+        fun area() = e.project.captions.let { t -> t.styleOf(t.items[0]) }
+        // Right side outwards by a tenth: the left one stays
+        drag(mid + .3f * w, cy, mid + .4f * w)
+        assertEquals(.7f, area().width, .02f); assertEquals(.55f, area().x, .01f); assertEquals(.3f, area().height, .001f)
+        // Top left corner inwards
+        val l = mid + (area().x - .5f - area().width / 2) * w
+        drag(l, cy - .15f * h, l + .1f * w, y1 = cy - .05f * h)
+        assertEquals(.6f, area().width, .02f); assertEquals(.2f, area().height, .02f); assertEquals(.55f, area().y, .01f)
+        assertTrue("synced", e.project.captions.items.all { it.style == null })
+        scene.onActivity { e.setSyncArea(false) }
+        val before = e.project.captions.style
+        drag(mid + (area().x - .5f) * w, top + (area().y + area().height / 2) * h, mid + (area().x - .5f) * w, y1 = top + (area().y + area().height / 2 + .1f) * h)
+        assertEquals(.3f, area().height, .02f)
+        assertEquals(before, e.project.captions.style); assertNull(e.project.captions.items[1].style)
+        // From the middle it moves as a whole
+        val size = area().let { it.width to it.height }
+        drag(mid + (area().x - .5f) * w, top + area().y * h, mid + (area().x - .75f) * w, y1 = top + (area().y - .1f) * h)
+        assertEquals(.35f, area().x, .06f); assertEquals(size, area().let { it.width to it.height })
+        // It cannot be pulled inside out
+        drag(mid + (area().x - .5f + area().width / 2) * w, top + area().y * h, mid - w)
+        assertEquals(.06f, area().width, .001f)
+    }
+
     @Test fun repeatedSplitsStayUsable() {
         scene.onActivity { e.select(Sel.OfCaption("c")); repeat(6) { _ -> e.project.captions.items.forEach { e.select(Sel.OfCaption(it.id)); e.splitCaption() } } }
         val l = e.project.captions.items

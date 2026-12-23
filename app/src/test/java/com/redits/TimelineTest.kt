@@ -264,6 +264,23 @@ class TimelineTest {
         assertEquals(t.items, word.unify(CaptionStyle()).items)
     }
 
+    @Test fun areasAreSharedOrTheirOwn() {
+        val t = CaptionTrack(items = listOf(caption("a", 0, S), caption("b", S, 2 * S)))
+        val narrow: (CaptionStyle) -> CaptionStyle = { it.copy(width = .3f, y = .2f) }
+        assertEquals(listOf(.3f, .3f), t.area("a", narrow).let { q -> q.items.map { q.styleOf(it).width } })
+        val own = t.syncArea(false, t.style).area("a", narrow)
+        assertEquals(listOf(.3f, .84f), own.items.map { own.styleOf(it).width })
+        // The look stays common, and so does the area of each through it
+        val red = own.restyle("b", null) { it.copy(color = 1) }
+        assertEquals(listOf(.3f to 1, .84f to 1), red.items.map { red.styleOf(it).let { s -> s.width to s.color } })
+        assertEquals(listOf(.3f, .84f), red.unify(red.style).let { q -> q.items.map { q.styleOf(it).width } })
+        // Back together: the area of the selected one counts, nothing else changes
+        val same = red.syncArea(true, red.styleOf(red.items[0]))
+        assertEquals(listOf(null, null), same.items.map { it.style }); assertEquals(.3f to 1, same.style.width to same.style.color)
+        // With separate styles everything is separate
+        assertEquals(listOf(.3f, .84f), t.copy(syncAll = false).area("a", narrow).let { q -> q.items.map { q.styleOf(it).width } })
+    }
+
     @Test fun crowdedMarkersLeaveRoom() {
         val m = listOf(0L, 400_000L, 3_000_000L).map { Marker(it, MarkerKind.BEAT) }
         assertEquals(400_000L, m.pull(320_000, S)?.us)

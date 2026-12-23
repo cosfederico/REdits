@@ -40,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -209,7 +210,8 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
             Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).width(28.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(Tone.Raised).clickable(role = Role.Button) { e.select(Sel.None) },
             Alignment.Center,
         ) { Icon(Icons.Rounded.ChevronLeft, "Deselect", Modifier.size(22.dp)) }
-        Scroller(Modifier.weight(1f), gap = 2.dp) {
+        // Other tools start from the left again
+        key(e.sel::class) { Scroller(Modifier.weight(1f), gap = 2.dp) {
         when {
             s != null -> {
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
@@ -257,6 +259,6 @@ private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
                 Tool(Icons.Rounded.TextFields, "Add text") { e.addText() }
             }
         }
-        }
+        } }
     }
 }

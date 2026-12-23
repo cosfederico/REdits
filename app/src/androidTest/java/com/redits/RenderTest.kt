@@ -126,6 +126,72 @@ class RenderTest {
         assertEquals(height("a\nb\nc"), height("a\n\nc"), .5f)
     }
 
+    private fun area(s: String, f: (CaptionStyle) -> CaptionStyle) =
+        text(s, f(CaptionStyle(size = 60f, y = .5f, reveal = Reveal.ALL, width = .6f, height = .3f))).let { CaptionPainter.layout(it.track, it.caption, 1080, 1920) }
+
+    private val edge = .6f * 1080 / 2
+    private val tall = .3f * 1920
+
+    @Test fun justifiedLinesReachBothEdges() {
+        val s = "The quick brown fox jumps over the lazy dog and then runs away into the deep dark forest"
+        val l = area(s) { it.copy(fit = TextFit.JUSTIFY, align = Align.LEFT) }
+        val lines = l.boxes.groupBy { it.line }.values.toList()
+        assertTrue(lines.size > 2)
+        fun left(b: List<com.redits.caption.WordBox>) = b.first().let { it.cx - it.width / 2 }
+        fun right(b: List<com.redits.caption.WordBox>) = b.last().let { it.cx + it.width / 2 }
+        lines.dropLast(1).filter { it.size > 1 }.forEach { assertEquals(-edge, left(it), .5f); assertEquals(edge, right(it), .5f) }
+        assertEquals(-edge, left(lines.last()), .5f); assertTrue(right(lines.last()) < edge - 5)
+        val full = area(s) { it.copy(fit = TextFit.JUSTIFY, align = Align.FULL) }.boxes.groupBy { it.line }.values.last()
+        if (full.size > 1) { assertEquals(-edge, left(full), .5f); assertEquals(edge, right(full), .5f) }
+        // The last line before a typed break is not stretched either
+        val broken = area("one two\nthree four five six seven eight nine ten eleven") { it.copy(fit = TextFit.JUSTIFY, align = Align.RIGHT) }.boxes.groupBy { it.line }.values.first()
+        assertEquals(2, broken.size); assertEquals(edge, right(broken), .5f); assertTrue(left(broken) > -edge + 50)
+        // Too much text gets smaller until it fits the height
+        val small = area(List(80) { "word" }.joinToString(" ")) { it.copy(fit = TextFit.JUSTIFY) }
+        assertTrue(small.height <= tall + 1 && small.shrink < 1f); assertEquals(80, small.boxes.size)
+    }
+
+    @Test fun dynamicTextFillsItsArea() {
+        for (s in listOf("GO", "Hello world", "This is what a dynamic text looks like when it fills", "a b c d e f g h i j", "Supercalifragilistic is\nlong", List(90) { "many" }.joinToString(" "))) {
+            for ((w, h) in listOf(.6f to .3f, .9f to .08f, .2f to .6f)) {
+                val l = area(s) { it.copy(fit = TextFit.DYNAMIC, width = w, height = h) }
+                val wide = w * 1080; val high = h * 1920
+                assertEquals(tokens(s).size, l.boxes.size)
+                assertTrue("$s in $w $h: ${l.width} ${l.height}", l.width <= wide + 1 && l.height <= high + 1)
+                assertTrue("$s in $w $h touches no side: ${l.width}/$wide ${l.height}/$high", l.width > wide - 1 || l.height > high - 1)
+                // Every line is as wide as the others
+                val widths = l.boxes.groupBy { it.line }.values.map { b -> b.last().let { it.cx + it.width / 2 } - b.first().let { it.cx - it.width / 2 } }
+                assertTrue("$widths", widths.max() - widths.min() < 1.5f)
+            }
+        }
+        val typed = area("one two three\nfour") { it.copy(fit = TextFit.DYNAMIC) }.boxes
+        assertTrue(typed[3].line > typed[2].line)
+        // A larger gap takes room from the letters
+        fun size(gap: Float) = area("wide open") { it.copy(fit = TextFit.DYNAMIC, height = .08f, wordSpacing = gap) }.boxes[0].height
+        assertTrue(size(80f) < size(0f))
+        // One size for the letters and another one for a word still counts
+        val t = text("small BIG", CaptionStyle(size = 60f, y = .5f, fit = TextFit.DYNAMIC, height = .1f, reveal = Reveal.ALL)); val big = t.restyle(t.words[1].id) { it.copy(size = 120f) }
+        CaptionPainter.layout(big.track, big.caption, 1080, 1920).boxes.let { assertEquals(2f, it[1].height / it[0].height, .01f) }
+    }
+
+    @Test fun pictureStaysInsideTheArea() {
+        for (fit in listOf(TextFit.JUSTIFY, TextFit.DYNAMIC)) {
+            val ink = shot(project(text("Fill this box with some words please", CaptionStyle(size = 60f, y = .5f, reveal = Reveal.ALL, width = .6f, height = .3f, fit = fit, align = Align.FULL)))).ink()
+            Log.i("RenderTest", "$fit ink $ink")
+            assertTrue("$fit $ink", ink[0] >= 53 && ink[2] <= 217 && ink[1] >= 167 && ink[3] <= 313)
+            assertTrue("$fit $ink", ink[0] <= 58 && ink[2] >= 211 || fit == TextFit.DYNAMIC && ink[1] <= 180 && ink[3] >= 300)
+        }
+    }
+
+    @Test fun fittingIsFastEnoughToDrag() {
+        val t = text(List(120) { "word$it" }.joinToString(" "), CaptionStyle(size = 60f, y = .5f, height = .5f, fit = TextFit.DYNAMIC, reveal = Reveal.ALL))
+        val start = SystemClock.elapsedRealtime()
+        repeat(20) { CaptionPainter.layout(t.track.copy(style = t.style.copy(maxLines = 1000, width = .5f + it * .01f)), t.caption, 1080, 1920) }
+        val ms = (SystemClock.elapsedRealtime() - start) / 20
+        Log.i("RenderTest", "120 words fitted in $ms ms")
+        assertTrue("$ms", ms < 40)
+    }
+
     @Test fun missingFontShowsAsTheDefault() {
         fun ink(font: String) = shot(project(text("Hamburg", CaptionStyle(font = font, size = 140f, y = .5f, reveal = Reveal.ALL)))).ink()
         assertEquals(ink("TikTokSans"), ink("Gone.ttf")); assertNotEquals(ink("TikTokSans"), ink("Pacifico"))

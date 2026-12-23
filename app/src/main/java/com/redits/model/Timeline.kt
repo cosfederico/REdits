@@ -430,6 +430,24 @@ fun CaptionTrack.restyle(captionId: String?, wordId: String?, f: (CaptionStyle) 
     else -> edit(captionId) { c -> c.copy(words = c.words.map { w -> if (w.id == wordId) w.copy(style = f(styleOf(c, w))) else w }) }
 }
 
-/** Every caption takes one style and individual changes are dropped. */
+/** Every caption takes one style and individual changes are dropped, except for areas while they are not synced. */
 fun CaptionTrack.unify(s: CaptionStyle): CaptionTrack =
-    copy(style = s, items = items.map { c -> c.copy(style = null, words = c.words.map { it.copy(style = null) }) })
+    copy(style = s, items = items.map { c -> c.copy(style = if (syncArea) null else s.over(styleOf(c)).takeIf { it != s }, words = c.words.map { it.copy(style = null) }) })
+
+/** This look at the place and in the area of [o]. */
+fun CaptionStyle.over(o: CaptionStyle) = copy(x = o.x, y = o.y, rotation = o.rotation, width = o.width, height = o.height)
+
+/** True when moving one caption moves all of them. */
+val CaptionTrack.oneArea: Boolean get() = syncAll && syncArea
+
+/** Gives all captions the area of [s], or lets them have their own from now on. */
+fun CaptionTrack.syncArea(on: Boolean, s: CaptionStyle): CaptionTrack {
+    if (!on) return copy(syncArea = false)
+    val look = style.over(s)
+    return copy(syncArea = true, style = look, items = items.map { c -> c.copy(style = c.style?.over(s)?.takeIf { it != look }) })
+}
+
+/** Changes the area of one caption, or of all when those are synced. */
+fun CaptionTrack.area(captionId: String?, f: (CaptionStyle) -> CaptionStyle): CaptionTrack =
+    if (oneArea || captionId == null) copy(style = f(style), items = items.map { c -> c.copy(style = c.style?.let(f)) })
+    else edit(captionId) { it.copy(style = f(styleOf(it))) }

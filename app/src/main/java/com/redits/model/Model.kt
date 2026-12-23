@@ -159,6 +159,12 @@ data class Backdrop(
     val lines: Boolean = false,
 )
 
+/** How a text fills its area: as it comes, lines stretched to both edges, or every line as large as the area allows. */
+enum class TextFit { NONE, JUSTIFY, DYNAMIC }
+
+/** [FULL] stretches the last line of a justified text too. */
+enum class Align { LEFT, CENTER, RIGHT, FULL }
+
 enum class Blend { NORMAL, MULTIPLY, SCREEN, OVERLAY, SOFT_LIGHT, ADD, DARKEN, LIGHTEN, DIFFERENCE }
 
 /** How a text comes in or goes away. Directions say where it moves to. */
@@ -196,6 +202,10 @@ data class CaptionStyle(
     val leave: Motion = Motion.NONE,
     val leaveMs: Int = 400,
     val idle: Idle = Idle.NONE,
+    val fit: TextFit = TextFit.NONE,
+    val align: Align = Align.CENTER,
+    /** Height of the area as a fraction of the canvas, like [width]. Only a [fit] has one. */
+    val height: Float = 0.25f,
 )
 
 /** A null style follows the parent: word -> caption -> track. */
@@ -225,6 +235,8 @@ data class Caption(
 data class CaptionTrack(
     val style: CaptionStyle = CaptionStyle(),
     val syncAll: Boolean = true,
+    /** Off lets every caption have its own place and area while the look stays common. */
+    val syncArea: Boolean = true,
     val items: List<Caption> = emptyList(),
 ) {
     fun styleOf(c: Caption): CaptionStyle = c.style ?: style

@@ -136,6 +136,18 @@ fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modi
     Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier, icon = icon(v)) { pick(v) } } }
 }
 
+/** A few exclusive choices shown as icons. */
+@Composable
+fun <T> Segments(items: List<Pair<T, ImageVector>>, value: T, name: (T) -> String, pick: (T) -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Tone.Raised).padding(3.dp),
+) {
+    items.forEach { (v, icon) ->
+        Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(if (v == value) Color.White else Color.Transparent).clickable(role = Role.RadioButton) { pick(v) }, Alignment.Center) {
+            Icon(icon, name(v), Modifier.size(22.dp), tint = if (v == value) Color.Black else Color.White)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Bar(label: String, value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier, knob: Dp, done: () -> Unit, change: (Float) -> Unit) = Slider(

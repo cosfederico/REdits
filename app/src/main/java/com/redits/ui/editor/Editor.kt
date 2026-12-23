@@ -41,6 +41,9 @@ sealed interface Sel {
 }
 
 enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
+/** Smallest side of an area, as a fraction of the canvas. */
+const val MIN_AREA = 0.06f
+
 enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All") }
 
 /** State and actions of one open project. Main thread only. */
@@ -374,14 +377,27 @@ class Editor(private val context: Context, saved: Project) {
     /** Makes the selected text larger or smaller. A layer grows as a whole, so its lines stay as they are. */
     fun scale(by: Float) = restyle { s ->
         val k = (s.size * by).coerceIn(12f, 1500f) / s.size
-        s.copy(size = s.size * k, width = if (text != null && word == null) s.width * k else s.width)
+        if (word != null) s.copy(size = s.size * k)
+        else s.copy(size = s.size * k, width = if (text != null || s.fit != TextFit.NONE) (s.width * k).coerceIn(MIN_AREA, areaLimit) else s.width, height = if (s.fit != TextFit.NONE) (s.height * k).coerceIn(MIN_AREA, areaLimit) else s.height)
     }
+
+    /** Captions stay on the canvas, layers may hang over. */
+    val areaLimit: Float get() = if (text != null) 3f else 1f
+
+    /** Resizes the area around a new centre. */
+    fun area(x: Float, y: Float, width: Float, height: Float) {
+        place(x, y, style.rotation)
+        val f = { s: CaptionStyle -> s.copy(width = width.coerceIn(MIN_AREA, areaLimit), height = height.coerceIn(MIN_AREA, areaLimit)) }
+        if (text != null) updateText { it.copy(style = f(it.style)) } else liveTrack { it.area(caption?.id, f) }
+    }
+
+    fun setSyncArea(on: Boolean) = track { t -> t.syncArea(on, caption?.let(t::styleOf) ?: t.style) }
 
     /** Drags the selected text. Words with their own place keep their distance to the caption. */
     fun place(x: Float, y: Float, rotation: Float) {
         val s = style
         val dx = x - s.x; val dy = y - s.y; val dr = rotation - s.rotation
-        val all = project.captions.syncAll
+        val all = project.captions.oneArea
         val c = caption
         fun moved(q: CaptionStyle) = q.copy(x = q.x + dx, y = q.y + dy, rotation = q.rotation + dr)
         if (text != null) return restyle(::moved)
@@ -397,8 +413,8 @@ class Editor(private val context: Context, saved: Project) {
 
     fun setSync(on: Boolean) = track { t -> if (on) t.copy(syncAll = true).unify(caption?.let(t::styleOf) ?: t.style) else t.copy(syncAll = false) }
 
-    /** Position belongs to the project, not to a template. */
-    fun apply(t: Template) { restyle { s -> t.style.copy(x = s.x, y = s.y, rotation = s.rotation) }; end() }
+    /** Position belongs to the project, not to a template, and so does an area that is in use. */
+    fun apply(t: Template) { restyle { s -> if (s.fit != TextFit.NONE) t.style.over(s) else t.style.copy(x = s.x, y = s.y, rotation = s.rotation) }; end() }
 
     private fun fits(t: CaptionTrack, w: List<Word>, s: CaptionStyle?) = CaptionPainter.fits(t, w, s, project.width, project.height)
 

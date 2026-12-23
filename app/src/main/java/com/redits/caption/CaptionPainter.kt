@@ -8,9 +8,11 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import com.redits.model.Align
 import com.redits.model.Caption
 import com.redits.model.CaptionStyle
 import com.redits.model.CaptionTrack
+import com.redits.model.TextFit
 import com.redits.model.Reveal
 import com.redits.model.Word
 import com.redits.model.moves
@@ -23,7 +25,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** One laid out word. Coordinates are pixels relative to the caption centre. */
-class WordBox(val index: Int, val text: String, val style: CaptionStyle, val width: Float) {
+class WordBox(val index: Int, val text: String, val style: CaptionStyle, val width: Float, val unit: Float) {
     var cx = 0f
     var cy = 0f
     var baseline = 0f
@@ -37,6 +39,9 @@ class WordBox(val index: Int, val text: String, val style: CaptionStyle, val wid
 private fun List<WordBox>.bounds() = RectF(minOf { it.area.left }, minOf { it.area.top }, maxOf { it.area.right }, maxOf { it.area.bottom })
 
 class CaptionLayout(val boxes: List<WordBox>, val lines: Int, val width: Float, val height: Float, val shrink: Float)
+
+/** Lines from edge to edge look better than a little more height filled. */
+private const val FULL_WIDTH = 0.75f
 
 object CaptionPainter {
     fun unit(w: Int, h: Int) = min(w, h) / 1080f
@@ -53,52 +58,110 @@ object CaptionPainter {
 
     fun layout(track: CaptionTrack, c: Caption, w: Int, h: Int, visible: (Int) -> Boolean = { true }): CaptionLayout {
         val base = track.styleOf(c)
+        if (base.fit == TextFit.DYNAMIC) return fitted(track, c, base, w, h, visible)
         var shrink = 1f
         while (true) {
-            val l = layoutAt(track, c, base, w, h, shrink, visible)
-            // Too long for the allowed lines or the canvas: scale down instead of dropping words
-            if (l.lines <= base.maxLines && l.width <= base.width * w + 1 && (l.lines == 1 || l.height <= h) || shrink < 0.05f) return l
-            shrink *= 0.93f
+            val l = wrapped(track, c, base, w, h, shrink, visible)
+            // Too long for the allowed lines, the area or the canvas: scale down instead of dropping words
+            if (l.width <= base.width * w + 1 && holds(l, base, h) || shrink < 0.05f) return l
+            shrink *= if (base.fit == TextFit.NONE) 0.93f else 0.98f
         }
     }
 
+    private fun holds(l: CaptionLayout, s: CaptionStyle, h: Int) =
+        if (s.fit == TextFit.NONE) l.lines <= s.maxLines && (l.lines == 1 || l.height <= h) else l.height <= s.height * h + 1
+
+    /** Whether the words fit into one caption at their full size. */
     fun fits(track: CaptionTrack, words: List<Word>, style: CaptionStyle?, w: Int, h: Int): Boolean {
         val c = Caption(startUs = 0, endUs = 1, words = words, style = style)
-        return layoutAt(track, c, track.styleOf(c), w, h, 1f) { true }.lines <= track.styleOf(c).maxLines
+        val s = track.styleOf(c)
+        return s.fit == TextFit.DYNAMIC || wrapped(track, c, s, w, h, 1f) { true }.let { if (s.fit == TextFit.NONE) it.lines <= s.maxLines else holds(it, s, h) }
     }
 
-    private fun layoutAt(
-        track: CaptionTrack, c: Caption, base: CaptionStyle, w: Int, h: Int, shrink: Float, visible: (Int) -> Boolean,
-    ): CaptionLayout {
+    private fun measure(track: CaptionTrack, c: Caption, unit: Float, visible: (Int) -> Boolean): List<WordBox> = c.words.mapIndexedNotNull { i, word ->
+        if (!visible(i)) null else track.styleOf(c, word).let { s -> shown(s, word.text).let { t -> WordBox(i, t, s, paint(s, unit).measureText(t), unit) } }
+    }
+
+    private fun gap(s: CaptionStyle, unit: Float) = paint(s, unit).measureText(" ") + s.wordSpacing * unit
+
+    /** Breaks lines at the width of the area; [TextFit.JUSTIFY] then widens the gaps. */
+    private fun wrapped(track: CaptionTrack, c: Caption, base: CaptionStyle, w: Int, h: Int, shrink: Float, visible: (Int) -> Boolean): CaptionLayout {
         val unit = unit(w, h) * shrink
         val max = base.width * w
-        val gap = paint(base, unit).measureText(" ") + base.wordSpacing * unit
+        val gap = gap(base, unit)
         val lines = mutableListOf<MutableList<WordBox>>()
         var x = 0f
-        c.words.forEachIndexed { i, word ->
-            if (!visible(i)) return@forEachIndexed
-            val s = track.styleOf(c, word)
-            val text = shown(s, word.text)
-            val b = WordBox(i, text, s, paint(s, unit).measureText(text))
-            if (lines.isNotEmpty()) repeat(word.breaks - 1) { lines += mutableListOf<WordBox>() }
-            if (lines.isEmpty() || word.breaks > 0 || x + gap + b.width > max) { lines += mutableListOf(b); x = b.width }
+        measure(track, c, unit, visible).forEach { b ->
+            val breaks = c.words[b.index].breaks
+            if (lines.isNotEmpty()) repeat(breaks - 1) { lines += mutableListOf<WordBox>() }
+            if (lines.isEmpty() || breaks > 0 || x + gap + b.width > max) { lines += mutableListOf(b); x = b.width }
             else { lines.last() += b; x += gap + b.width }
         }
-        val heights = lines.map { l -> (l.maxOfOrNull { it.style.size * it.style.lineHeight } ?: (base.size * base.lineHeight)) * unit }
-        val widths = lines.map { l -> l.sumOf { it.width.toDouble() }.toFloat() + gap * (l.size - 1) }
+        val gaps = lines.mapIndexed { n, l ->
+            val ends = n == lines.lastIndex || (lines[n + 1].firstOrNull()?.let { c.words[it.index].breaks > 0 } ?: true)
+            if (base.fit != TextFit.JUSTIFY || l.size < 2 || ends && base.align != Align.FULL) gap
+            else maxOf(gap, (max - l.sumOf { it.width.toDouble() }.toFloat()) / (l.size - 1))
+        }
+        val blank = base.size * base.lineHeight * unit
+        return place(lines, gaps, lines.map { l -> l.maxOfOrNull { it.style.size * it.style.lineHeight * unit } ?: blank }, base, w, h, shrink)
+    }
+
+    /** Finds the line breaks that cover most of the area when every line is scaled to its full width. */
+    private fun fitted(track: CaptionTrack, c: Caption, base: CaptionStyle, w: Int, h: Int, visible: (Int) -> Boolean): CaptionLayout {
+        val unit = unit(w, h)
+        val gap = gap(base, unit)
+        val all = measure(track, c, unit, visible)
+        val n = all.size
+        if (n == 0) return CaptionLayout(emptyList(), 0, 0f, 0f, 1f)
+        val ends = FloatArray(n + 1); for (i in 0 until n) ends[i + 1] = ends[i] + all[i].width + gap
+        fun width(a: Int, b: Int) = maxOf(1f, ends[b] - ends[a] - gap)
+        val forced = BooleanArray(n) { it > 0 && c.words[all[it].index].breaks > 0 }
+        // cost[k][j]: words before j on k lines of widths as even as possible; from: where the last of them starts
+        val most = min(n, 40)
+        val cost = Array(most + 1) { DoubleArray(n + 1) { Double.MAX_VALUE } }
+        val from = Array(most + 1) { IntArray(n + 1) }
+        cost[0][0] = 0.0
+        for (k in 1..most) for (j in k..n) for (i in j - 1 downTo k - 1) {
+            if (cost[k - 1][i] < Double.MAX_VALUE) {
+                val v = width(i, j).toDouble()
+                if (cost[k - 1][i] + v * v < cost[k][j]) { cost[k][j] = cost[k - 1][i] + v * v; from[k][j] = i }
+            }
+            // A typed break starts a line, so none can reach across it
+            if (forced[i]) break
+        }
+        val wide = base.width * w; val high = base.height * h
+        fun height(a: Int, b: Int) = (a until b).maxOf { all[it].style.size * all[it].style.lineHeight } * unit
+        val options = (1..most).filter { cost[it][n] < Double.MAX_VALUE }.map { k ->
+            val cuts = IntArray(k + 1); cuts[k] = n
+            for (i in k downTo 1) cuts[i - 1] = from[i][cuts[i]]
+            val total = (0 until k).sumOf { (height(cuts[it], cuts[it + 1]) * wide / width(cuts[it], cuts[it + 1])).toDouble() }.toFloat()
+            cuts to total
+        }
+        // More typed breaks than lines to try, which takes over 40 of them: fall back to wrapping
+        val (cuts, total) = options.maxByOrNull { (_, t) -> if (t <= high) t else high * high / t * FULL_WIDTH } ?: return wrapped(track, c, base.copy(fit = TextFit.NONE, maxLines = Int.MAX_VALUE), w, h, .3f, visible)
+        val down = min(1f, high / total)
+        val scales = (0 until cuts.size - 1).map { wide / width(cuts[it], cuts[it + 1]) * down }
+        val lines = scales.mapIndexed { l, k -> all.subList(cuts[l], cuts[l + 1]).map { WordBox(it.index, it.text, it.style, it.width * k, unit * k) } }
+        // Outlines and shadows keep their size, unless the letters get smaller than usual
+        return place(lines, scales.map { gap * it }, scales.mapIndexed { l, k -> height(cuts[l], cuts[l + 1]) * k }, base, w, h, min(1f, scales.min()))
+    }
+
+    private fun place(lines: List<List<WordBox>>, gaps: List<Float>, heights: List<Float>, base: CaptionStyle, w: Int, h: Int, shrink: Float): CaptionLayout {
+        val widths = lines.mapIndexed { n, l -> l.sumOf { it.width.toDouble() }.toFloat() + gaps[n] * maxOf(0, l.size - 1) }
+        val block = if (base.fit == TextFit.NONE) widths.maxOrNull() ?: 0f else base.width * w
         var y = -heights.sum() / 2
         lines.forEachIndexed { n, line ->
-            var left = -widths[n] / 2
+            var left = when (base.align) { Align.LEFT -> -block / 2; Align.RIGHT -> block / 2 - widths[n]; else -> -widths[n] / 2 }
             line.forEach { b ->
-                val m = paint(b.style, unit).fontMetrics
+                val m = paint(b.style, b.unit).fontMetrics
                 b.cx = left + b.width / 2 + (b.style.x - base.x) * w
                 b.cy = y + heights[n] / 2 + (b.style.y - base.y) * h
                 b.baseline = -(m.ascent + m.descent) / 2
-                b.height = b.style.size * unit
+                b.height = b.style.size * b.unit
                 b.turn = b.style.rotation - base.rotation
                 b.line = n
                 b.lineHeight = heights[n]
-                left += b.width + gap
+                left += b.width + gaps[n]
             }
             y += heights[n]
         }
@@ -178,7 +241,7 @@ object CaptionPainter {
     private fun word(canvas: Canvas, b: WordBox, alpha: Float, unit: Float, pass: Int, area: RectF) {
         if (alpha <= 0f) return
         val s = b.style
-        val p = paint(s, unit)
+        val p = paint(s, b.unit)
         fun opacity(o: Float) = (o * alpha * 255).toInt().coerceIn(0, 255)
         var dx = 0f; var dy = 0f
         when (pass) {

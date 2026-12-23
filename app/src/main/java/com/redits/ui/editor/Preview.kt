@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,6 +50,7 @@ import com.redits.caption.CaptionPainter
 import com.redits.data.Store
 import com.redits.model.Caption
 import com.redits.model.CaptionTrack
+import com.redits.model.TextFit
 import com.redits.model.TextLayer
 import com.redits.model.Clip
 import com.redits.model.Crop
@@ -86,6 +88,7 @@ fun Preview(e: Editor, modifier: Modifier = Modifier) = BoxWithConstraints(modif
 }
 
 private const val PAD = 8
+private val SIDES = listOf(-1, 0, 1).flatMap { x -> listOf(-1, 0, 1).map { y -> IntOffset(x, y) } } - IntOffset.Zero
 
 /** A caption or a text layer; a layer comes as a track with one caption. */
 private class Shown(val track: CaptionTrack, val caption: Caption, val select: (String?) -> Sel = { Sel.OfCaption(caption.id, it) })
@@ -118,12 +121,18 @@ private fun Touch(e: Editor) {
         val s = c.track.styleOf(c.caption)
         val l = CaptionPainter.layout(c.track, c.caption, size.width, size.height)
         val at = Offset(s.x * size.width, s.y * size.height)
+        if (word == null && s.fit != TextFit.NONE) return Triple(at, Size(s.width * size.width, s.height * size.height), s.rotation)
         val b = word?.let { id -> l.boxes.find { c.caption.words[it.index].id == id } } ?: return Triple(at, Size(l.width, l.height), s.rotation)
         return Triple(at + Offset(b.cx, b.cy).turned(s.rotation), Size(b.width, b.height), s.rotation + b.turn)
     }
 
-    /** Where the corner to resize and turn with sits. */
-    fun corner(c: Shown, size: IntSize): Offset = frame(c, null, size).let { (at, b, turn) -> at + Offset(b.width / 2 + PAD * d, b.height / 2 + PAD * d).turned(turn) }
+    /** Handles by direction from the centre. A free text has one corner to resize and turn with, an area can be pulled at all sides. */
+    fun handles(c: Shown, size: IntSize): Map<IntOffset, Offset> {
+        val area = c.track.styleOf(c.caption).fit != TextFit.NONE
+        val (at, b, turn) = frame(c, null, size)
+        val pad = if (area) 0f else PAD * d
+        return (if (area) SIDES else listOf(IntOffset(1, 1))).associateWith { at + Offset(it.x * (b.width / 2 + pad), it.y * (b.height / 2 + pad)).turned(turn) }
+    }
 
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Preview" }.pointerInput(e) {
         awaitEachGesture {
@@ -131,7 +140,16 @@ private fun Touch(e: Editor) {
             val start = first.position
             var moved = false
             val own = selected()
-            val handle = own != null && (corner(own, size) - start).getDistance() < 24 * d
+            val pulled = own?.let { o ->
+                val (at, box, turn) = frame(o, null, size)
+                val p = (start - at).turned(-turn)
+                // Handles reach less far into a small box, or it could not be moved any more
+                val inside = abs(p.x) < box.width / 2 && abs(p.y) < box.height / 2
+                val reach = if (inside) min(24 * d, min(box.width, box.height) * .3f) else 24 * d
+                handles(o, size).minByOrNull { (it.value - start).getDistance() }?.takeIf { (it.value - start).getDistance() < reach }?.key
+            }
+            val resize = pulled != null && own.track.styleOf(own.caption).fit != TextFit.NONE
+            val handle = pulled != null && !resize
             val cap = (listOfNotNull(own) + visible()).firstOrNull {
                 val (at, box, turn) = frame(it, null, size)
                 val o = (start - at).turned(-turn)
@@ -149,6 +167,19 @@ private fun Touch(e: Editor) {
                     moved = true
                     e.player.pause()
                     if (cap != null && own == null) e.select(cap.select(null))
+                }
+                if (resize) {
+                    // The opposite side stays where it is
+                    val s = e.style
+                    val by = (ev.changes.first().position - last).turned(-s.rotation)
+                    last = ev.changes.first().position
+                    val least = MIN_AREA * size.width; val low = MIN_AREA * size.height
+                    val dx = if (pulled!!.x == 0) 0f else (by.x * pulled.x).coerceIn(least - s.width * size.width, (e.areaLimit - s.width) * size.width)
+                    val dy = if (pulled.y == 0) 0f else (by.y * pulled.y).coerceIn(low - s.height * size.height, (e.areaLimit - s.height) * size.height)
+                    val move = Offset(dx * pulled.x / 2, dy * pulled.y / 2).turned(s.rotation)
+                    e.area(s.x + move.x / size.width, s.y + move.y / size.height, s.width + dx / size.width, s.height + dy / size.height)
+                    ev.changes.forEach { it.consume() }
+                    continue
                 }
                 if (handle) {
                     val s = own.let { it!!.track.styleOf(it.caption) }
@@ -215,12 +246,13 @@ private fun Touch(e: Editor) {
         if (c != null && s.width > 0 && e.project.sample(position) in c.caption.startUs until c.caption.endUs) {
             fun box(word: String?, color: Color) {
                 val (at, b, turn) = frame(c, word, s)
-                val pad = if (word == null) PAD * d else 2 * d
+                val pad = if (word != null) 2 * d else if (c.track.styleOf(c.caption).fit != TextFit.NONE) 0f else PAD * d
                 rotate(turn, at) { drawRoundRect(color, Offset(at.x - b.width / 2 - pad, at.y - b.height / 2 - pad), Size(b.width + pad * 2, b.height + pad * 2), CornerRadius(6 * d), style = Stroke(1.5f * d)) }
             }
             box(null, Color.White.copy(alpha = if (e.word == null) 1f else .4f))
             e.word?.let { box(it.id, Color.White) }
-            corner(c, s).let { drawCircle(Color.Black, 9 * d, it); drawCircle(Color.White, 7.5f * d, it) }
+            val small = c.track.styleOf(c.caption).fit != TextFit.NONE
+            handles(c, s).values.forEach { drawCircle(Color.Black, (if (small) 5f else 9f) * d, it); drawCircle(Color.White, (if (small) 4f else 7.5f) * d, it) }
         }
     }
 }

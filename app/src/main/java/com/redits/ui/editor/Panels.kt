@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -388,7 +390,7 @@ private fun LayerTextPanel(e: Editor) {
     )
 }
 
-private enum class Tab(val label: String) { TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), BACKGROUND("Background"), BLEND("Blend"), REVEAL("Reveal"), ANIMATE("Animate"), PLACE("Position") }
+private enum class Tab(val label: String) { TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), AREA("Area"), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), BACKGROUND("Background"), BLEND("Blend"), REVEAL("Reveal"), ANIMATE("Animate"), PLACE("Position") }
 
 @Composable
 private fun Label(text: String) = Text(text, Modifier.padding(start = 16.dp, top = 6.dp), color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
@@ -413,14 +415,24 @@ private fun StylePanel(e: Editor) {
                 Tab.TEMPLATES -> Templates(e, s)
                 Tab.FONT -> FontPicker(s) { f -> set { it.copy(font = f) }; e.end() }
                 Tab.TEXT -> {
-                    SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
+                    // A dynamic text finds its own size; single words can still stand out
+                    if (s.fit != TextFit.DYNAMIC || e.word != null) SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
                     SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> set { it.copy(weight = (v / 100).roundToInt() * 100) } }
                     SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
                     SlideRow("Letter gap", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(letterSpacing = v) } }
                     SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
-                    if (e.text == null) SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> set { it.copy(maxLines = v.roundToInt()) } }
-                    SlideRow("Width", s.width, .2f..if (e.text == null) 1f else 2f, pct(s.width), done = e::end) { v -> set { it.copy(width = v) } }
                     SwitchRow("Uppercase", s.uppercase) { v -> set { it.copy(uppercase = v) }; e.end() }
+                }
+                Tab.AREA -> {
+                    Chips(listOf(TextFit.NONE to "Free", TextFit.JUSTIFY to "Justify", TextFit.DYNAMIC to "Fit"), s.fit) { v -> set { it.copy(fit = v) }; e.end() }
+                    Segments(listOf(Align.LEFT to Icons.AutoMirrored.Rounded.FormatAlignLeft, Align.CENTER to Icons.Rounded.FormatAlignCenter, Align.RIGHT to Icons.AutoMirrored.Rounded.FormatAlignRight, Align.FULL to Icons.Rounded.FormatAlignJustify).dropLast(if (s.fit == TextFit.JUSTIFY) 0 else 1), s.align,
+                        { "Align " + it.name.lowercase() }) { v -> set { it.copy(align = v) }; e.end() }
+                    SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
+                    SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
+                    SlideRow("Width", s.width, MIN_AREA..if (e.text == null) 1f else 2f, pct(s.width), done = e::end) { v -> e.area(s.x, s.y, v, s.height) }
+                    if (s.fit != TextFit.NONE) SlideRow("Height", s.height, MIN_AREA..if (e.text == null) 1f else 2f, pct(s.height), done = e::end) { v -> e.area(s.x, s.y, s.width, v) }
+                    else if (e.text == null) SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> set { it.copy(maxLines = v.roundToInt()) } }
+                    if (e.text == null && e.project.captions.syncAll) SwitchRow("Sync area", e.project.captions.syncArea, change = e::setSyncArea)
                 }
                 Tab.COLOR -> {
                     val g = s.gradient
