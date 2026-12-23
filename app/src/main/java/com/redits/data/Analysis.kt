@@ -210,7 +210,7 @@ class Strip private constructor(val width: Int, val height: Int, val stepUs: Lon
 }
 
 /** One pass over the video that builds the filmstrip and finds cuts inside the footage. */
-suspend fun scanVideo(context: Context, m: Media, sensitivity: Float, progress: (Float) -> Unit) {
+suspend fun scanVideo(context: Context, m: Media, progress: (Float) -> Unit) {
     val h = 96
     val w = (h * m.displayWidth / m.displayHeight.coerceAtLeast(1)).coerceIn(24, 256)
     val step = maxOf(500_000L, m.durationUs / 400)
@@ -260,7 +260,7 @@ suspend fun scanVideo(context: Context, m: Media, sensitivity: Float, progress: 
         Store.mediaFile(m.id, "scores.bin").writeBytes(
             ByteBuffer.allocate(times.size * 12).order(ByteOrder.LITTLE_ENDIAN).apply { times.indices.forEach { putLong(times[it]).putFloat(scores[it]) } }.array(),
         )
-        Store.updateMedia(m.id) { it.copy(scenes = findCuts(times, scores, sensitivity)) }
+        rescanCuts(m.id)
     } finally {
         source?.release()
         egl.destroy(surface)
@@ -269,12 +269,13 @@ suspend fun scanVideo(context: Context, m: Media, sensitivity: Float, progress: 
     }
 }
 
-/** Applies a new sensitivity without decoding again. */
-fun rescanCuts(id: String, sensitivity: Float) {
+/** Applies the current settings to a scanned video without decoding again. */
+fun rescanCuts(id: String) {
+    val set = Store.settings.value
     val f = Store.mediaFile(id, "scores.bin").takeIf { it.isFile } ?: return
     val b = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
     val rows = List(b.capacity() / 12) { b.getLong() to b.getFloat() }
-    Store.updateMedia(id) { m -> m.copy(scenes = findCuts(rows.map { it.first }, rows.map { it.second }, sensitivity)) }
+    Store.updateMedia(id) { m -> m.copy(scenes = if (set.detectCuts) findCuts(rows.map { it.first }, rows.map { it.second }, set.sceneSensitivity) else emptyList()) }
 }
 
 /** Mean change of luma and chroma between two RGBA pictures, 0..255. */

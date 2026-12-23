@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.redits.BuildConfig
@@ -69,10 +70,9 @@ fun SettingsScreen(modifier: Modifier) {
         SwitchRow("Captions follow clips", s.captionsFollow) { v -> set { it.copy(captionsFollow = v) } }
         SwitchRow("Loop playback", s.loop) { v -> set { it.copy(loop = v) } }
         SwitchRow("Haptics", s.haptics) { v -> set { it.copy(haptics = v) } }
-        SwitchRow("Detect cuts on import", s.scanOnImport) { v -> set { it.copy(scanOnImport = v) } }
-        SlideRow("Cut detection", s.sceneSensitivity, 0f..1f, "${(s.sceneSensitivity * 100).roundToInt()}%", done = {
-            scope.launch(Dispatchers.IO) { Store.media.value.values.filter { it.isVideo }.forEach { rescanCuts(it.id, Store.settings.value.sceneSensitivity) } }
-        }) { v -> set { it.copy(sceneSensitivity = v) } }
+        fun rescan() = scope.launch(Dispatchers.IO) { Store.media.value.values.filter { it.isVideo }.forEach { rescanCuts(it.id) } }
+        SwitchRow("Detect cuts", s.detectCuts) { v -> set { it.copy(detectCuts = v) }; rescan() }
+        if (s.detectCuts) SlideRow("Sensitivity", s.sceneSensitivity, 0f..1f, "${(s.sceneSensitivity * 100).roundToInt()}%", done = { rescan() }) { v -> set { it.copy(sceneSensitivity = v) } }
         SlideRow("Music peaks", s.beatSensitivity, 0f..1f, "${(s.beatSensitivity * 100).roundToInt()}%") { v -> set { it.copy(beatSensitivity = v) } }
         SlideRow("Loudness", s.targetLufs, -30f..-6f, "${s.targetLufs.roundToInt()} LUFS") { v -> set { it.copy(targetLufs = v.roundToInt().toFloat()) } }
 
@@ -84,7 +84,7 @@ fun SettingsScreen(modifier: Modifier) {
 
         Heading("Music")
         Choice("Source", MusicSource.entries.map { it to it.label }, s.musicSource) { v -> set { it.copy(musicSource = v) } }
-        val here = Locale.getDefault()
+        val here = LocalConfiguration.current.locales[0]
         Choice("Catalog", listOf("" to "Auto") + listOf("IT", "US", "GB", "FR", "DE", "ES", "BR", "JP", "KR").map { it to Locale.Builder().setRegion(it).build().getDisplayCountry(here) }, s.country) { v -> set { it.copy(country = v) } }
         SwitchRow("Keep yt-dlp updated", s.updateDownloader) { v -> set { it.copy(updateDownloader = v) } }
         val version by produceState("", s.downloaderUpdatedAt) { value = withContext(Dispatchers.IO) { Music.downloaderVersion(context) }.orEmpty() }

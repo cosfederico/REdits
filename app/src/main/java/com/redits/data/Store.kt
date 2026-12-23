@@ -10,6 +10,7 @@ import com.redits.model.Project
 import com.redits.model.Reveal
 import com.redits.model.Shadow
 import com.redits.model.Template
+import com.redits.work.Jobs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -37,7 +38,7 @@ data class Settings(
     val captionsFollow: Boolean = true,
     val haptics: Boolean = true,
     val loop: Boolean = false,
-    val scanOnImport: Boolean = true,
+    val detectCuts: Boolean = true,
     val sceneSensitivity: Float = 0.5f,
     val beatSensitivity: Float = 0.5f,
     val snapWindowMs: Int = 250,
@@ -118,6 +119,7 @@ object Store {
     fun updateMedia(id: String, f: (Media) -> Media) { media.value[id]?.let { save(f(it)) } }
 
     fun deleteMedia(id: String) {
+        listOf("audio", "scan", "beats", "voice").forEach { Jobs.cancel("$it:$id") }
         _media.update { it - id }
         pcms.keys.removeAll { it.startsWith("$id/") }
         mediaDir(id).deleteRecursively()

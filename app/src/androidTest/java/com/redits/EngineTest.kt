@@ -81,7 +81,7 @@ class EngineTest {
     }
 
     @Test fun scanFindsCuts() = runBlocking {
-        scanVideo(app, media, .5f) {}
+        scanVideo(app, media) {}
         val cuts = Store.media.value.getValue(media.id).scenes!!
         Log.i("EngineTest", "cuts $cuts")
         assertTrue(cuts.any { abs(it - 2_000_000) < 1000 }); assertTrue(cuts.any { abs(it - 4_000_000) < 1000 })

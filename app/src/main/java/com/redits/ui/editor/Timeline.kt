@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -185,6 +186,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
 
     suspend fun AwaitPointerEventScope.drag(startX: Float, scroll: Boolean = true, move: (x: Float) -> Unit) {
         var x = startX
+        var armed = false
         if (held == null) held = position.toDouble()
         while (true) {
             // Keeps running while the finger rests at the border, to scroll there
@@ -196,7 +198,9 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 if (c.changedToUp() || !c.pressed) break
             }
             val zone = 40 * d
-            val push = if (!scroll) 0f else if (x < zone) x - zone else if (x > width - zone) x - (width - zone) else 0f
+            // Something grabbed near the border only scrolls once the finger heads further out
+            if (x in zone..width - zone || x < min(startX, zone) - 12 * d || x > max(startX, width - zone) + 12 * d) armed = true
+            val push = if (!scroll || !armed) 0f else if (x < zone) x - zone else if (x > width - zone) x - (width - zone) else 0f
             if (push != 0f) held = (held!! + push / d / e.zoom * 1e6 * 0.15).coerceIn(0.0, e.project.durationUs * 1.0 + 1e6)
             if (ev != null || push != 0f) move(x)
         }
@@ -215,7 +219,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     LaunchedEffect(e) { e.player.playing.collect { if (it) { fling?.cancel(); held = null } } }
 
     Canvas(
-        modifier.fillMaxSize().clipToBounds().semantics { contentDescription = "Timeline" }.pointerInput(e) {
+        modifier.fillMaxSize().clipToBounds().systemGestureExclusion().semantics { contentDescription = "Timeline" }.pointerInput(e) {
             awaitEachGesture {
                 val first = awaitFirstDown()
                 fling?.cancel()
@@ -378,9 +382,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 held = position.toDouble()
                 var multi = false
                 var vertical: Boolean? = null
+                var lastMove = 0L
+                var lifted = 0L
                 while (true) {
                     val ev = awaitPointerEvent()
                     val on = ev.changes.filter { it.pressed }
+                    lifted = ev.changes.first().uptimeMillis
                     if (on.isEmpty()) break
                     if (on.size >= 2) {
                         multi = true
@@ -393,13 +400,14 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         if (vertical == true) down = (down - delta.y).coerceIn(0f, max(0f, rows().bottom - height))
                         else if (!multi) {
                             speed.addPosition(c.uptimeMillis, c.position)
+                            if (delta.x != 0f) lastMove = c.uptimeMillis
                             held = (held!! - delta.x / d / e.zoom * 1e6).coerceIn(0.0, e.project.durationUs.toDouble())
                             e.player.seek(held!!.toLong())
                         }
                     }
                     ev.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
-                val v = if (multi || vertical == true) 0f else -speed.calculateVelocity().x / d / e.zoom
+                val v = if (multi || vertical == true || lifted - lastMove > 60) 0f else -speed.calculateVelocity().x / d / e.zoom
                 if (abs(v) < 0.5f) { held = null; return@awaitEachGesture }
                 fling = scope.launch {
                     val base = position

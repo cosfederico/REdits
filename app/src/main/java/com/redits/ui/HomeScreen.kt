@@ -66,7 +66,7 @@ fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
         }
     }
     if (create) {
-        val s = Store.settings.value
+        val s by Store.settings.collectAsState()
         ProjectSheet(Project(name = "Project ${projects.size + 1}", width = s.width, height = s.height, fps = s.fps), "Create", { create = false }) { create = false; Store.save(it); open(it.id) }
     }
     rename?.let { p -> NameDialog("Rename", p.name, { rename = null }) { n -> Store.save(p.copy(name = n)) } }
