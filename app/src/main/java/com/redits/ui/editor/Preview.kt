@@ -167,8 +167,9 @@ private fun Touch(e: Editor) {
         // Only what shows of the clip gets the outline, or it would vanish past the edges
         e.clip?.let { k ->
             val m = Store.media.value[k.mediaId] ?: return@let
-            val at = min(position, e.project.clipsUs - 1)
-            if (position < e.project.clipsUs + e.project.frameUs && e.project.clips.getOrNull(e.project.clipIndexAt(at))?.id == k.id) {
+            // At the end the last frame stays on screen
+            val at = min(position, e.project.durationUs - 1)
+            if (at < e.project.clipsUs && e.project.clips.getOrNull(e.project.clipIndexAt(at))?.id == k.id) {
                 val (w, h) = k.sizeOn(m, size.width, size.height)
                 val turned = Path().apply {
                     addRect(Rect(Offset(-w / 2, -h / 2), Size(w, h)))

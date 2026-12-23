@@ -124,7 +124,10 @@ class DspTest {
         val out = FloatArray(200); val mixer = Mixer { _, _ -> pcm }
         mixer.mix(p, 11_950, 100, out, music = false)
         for (i in 0 until 100) assertEquals(((if (i < 50) 11_950 + i else 24_000 + i - 50) % 1000) / 32768f, out[i * 2], 1e-6f)
+        // Past the video the music goes on alone, up to its own end
         mixer.mix(p, 24_000, 100, out)
+        for (i in 0 until 100) assertEquals(((19_200 + i) % 1000) / 32768f, out[i * 2], 1e-6f)
+        mixer.mix(p, 52_800, 100, out)
         assertTrue(out.all { it == 0f })
     }
 }

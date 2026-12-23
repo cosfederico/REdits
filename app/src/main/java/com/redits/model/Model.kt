@@ -23,8 +23,11 @@ data class Project(
 ) {
     val clipsUs: Long get() = clips.sumOf { it.durationUs }
 
-    /** Video decides the length. Music only does when there is no video. */
-    val durationUs: Long get() = if (clips.isNotEmpty()) clipsUs else audio.maxOfOrNull { it.endUs } ?: 0
+    /** End of everything that can be heard. */
+    val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0)
+
+    /** Whatever ends last decides the length: past the video, music and captions go on over black. */
+    val durationUs: Long get() = maxOf(soundUs, captions.items.maxOfOrNull { it.endUs } ?: 0)
 
     fun frameToUs(frame: Long): Long = (frame * 1_000_000.0 / fps).roundToLong()
 
@@ -112,6 +115,7 @@ data class AudioClip(
     override val fadeOutUs: Long = 0,
     val markers: MarkerMode = MarkerMode.PEAKS,
     /** 0 keeps only the strongest transients, 1 keeps all of them. */
+    // Saved projects leave this out when it is 0.5, so new songs get their value from the settings instead
     val sensitivity: Float = 0.5f,
 ) : Sound {
     val endUs: Long get() = startUs + durationUs
