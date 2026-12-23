@@ -1,9 +1,11 @@
 package com.redits.ui
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -60,6 +62,5 @@ fun REditsTheme(content: @Composable () -> Unit) {
             labelLarge = base.labelLarge.ui().copy(fontWeight = FontWeight.SemiBold),
             labelMedium = base.labelMedium.ui(), labelSmall = base.labelSmall.ui(),
         ),
-        content = content,
-    )
+    ) { CompositionLocalProvider(LocalContentColor provides Tone.Text, content = content) }
 }

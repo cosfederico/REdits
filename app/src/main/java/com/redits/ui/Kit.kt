@@ -1,0 +1,250 @@
+package com.redits.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.redits.work.JobState
+import com.redits.work.Jobs
+
+@Composable
+fun Tool(icon: ImageVector, label: String, on: Boolean = false, enabled: Boolean = true, badge: JobState? = null, click: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled, role = Role.Button, onClick = click)
+            .alpha(if (enabled) 1f else 0.35f).defaultMinSize(minWidth = 66.dp).padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (badge != null) Progress(badge.progress, 24.dp) else Icon(icon, null, Modifier.size(24.dp), tint = if (on) Color.Black else Color.White)
+            if (on && badge == null) Box(Modifier.size(34.dp, 28.dp).background(Color.White, RoundedCornerShape(8.dp)), Alignment.Center) { Icon(icon, null, Modifier.size(22.dp), tint = Color.Black) }
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = if (on) Color.White else Tone.Dim, maxLines = 1)
+    }
+}
+
+@Composable
+fun Progress(value: Float, size: Dp) {
+    if (value <= 0f) CircularProgressIndicator(Modifier.size(size), strokeWidth = 2.5.dp)
+    else CircularProgressIndicator({ value }, Modifier.size(size), strokeWidth = 2.5.dp, trackColor = Tone.Line)
+}
+
+@Composable
+fun IconBtn(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = Color.White, size: Dp = 24.dp, click: () -> Unit) {
+    Box(
+        modifier.size(44.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = click).alpha(if (enabled) 1f else 0.3f),
+        Alignment.Center,
+    ) { Icon(icon, label, Modifier.size(size), tint) }
+}
+
+@Composable
+fun Pill(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, filled: Boolean = true, enabled: Boolean = true, click: () -> Unit) {
+    Row(
+        modifier.clip(CircleShape).background(if (!filled) Tone.Raised else if (enabled) Color.White else Tone.Dim).clickable(enabled, role = Role.Button, onClick = click)
+            .defaultMinSize(minHeight = 40.dp).padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val c = if (filled) Color.Black else if (enabled) Color.White else Tone.Dim
+        if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = c)
+        Text(text, color = c, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+}
+
+@Composable
+fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, dot: Color? = null, click: () -> Unit) {
+    Row(
+        modifier.clip(CircleShape).background(if (on) Color.White else Tone.Raised)
+            .clickable(role = Role.Button, onClick = click).defaultMinSize(minHeight = 36.dp).padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) Box(Modifier.size(8.dp).background(dot, CircleShape))
+        Text(text, color = if (on) Color.Black else Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+fun Scroller(modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Composable RowScope.() -> Unit) = Row(
+    modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, content = content,
+)
+
+@Composable
+fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, pick: (T) -> Unit) =
+    Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value) { pick(v) } } }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SlideRow(
+    label: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, modifier: Modifier = Modifier,
+    done: () -> Unit = {}, change: (Float) -> Unit,
+) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp).height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, color = Tone.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Slider(
+            value.coerceIn(range), change, Modifier.weight(1f).semantics { contentDescription = label }, valueRange = range, onValueChangeFinished = done,
+            thumb = { Box(Modifier.size(18.dp).background(Color.White, CircleShape)) },
+            track = { SliderDefaults.Track(it, Modifier.height(3.dp), thumbTrackGapSize = 0.dp, drawStopIndicator = null, colors = SliderDefaults.colors(activeTrackColor = Color.White, inactiveTrackColor = Tone.Line)) },
+        )
+        Text(shown, Modifier.width(62.dp).padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+@Composable
+fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, change: (Boolean) -> Unit) = Row(
+    modifier.fillMaxWidth().clickable(role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+    Toggle(on, change)
+}
+
+@Composable
+fun Toggle(on: Boolean, change: (Boolean) -> Unit) = Switch(
+    on, change,
+    colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Tone.Raised, uncheckedThumbColor = Tone.Dim, uncheckedBorderColor = Tone.Line),
+)
+
+val Swatches = listOf(
+    0xFFFFFFFF, 0xFF000000, 0xFFFFE14A, 0xFFFFA21F, 0xFFFF4646, 0xFFFF3D9A, 0xFFB45CFF, 0xFF5A6BFF, 0xFF27B4FF, 0xFF23E0C2, 0xFF3BE05A, 0xFFB9F73E, 0xFF9A9A9A, 0xFF5B3A29,
+).map { it.toInt() }
+
+@Composable
+fun ColorRow(color: Int, done: () -> Unit, change: (Int) -> Unit) {
+    var custom by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Scroller(gap = 10.dp) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(Brush.sweepGradient(Rainbow)).clickable { custom = !custom }.semantics { contentDescription = "Custom color" },
+                Alignment.Center,
+            ) { Box(Modifier.size(20.dp).background(Color(color), CircleShape).border(1.5.dp, Color.Black, CircleShape)) }
+            Swatches.forEach { c ->
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color(c)).border(if (c == color) 3.dp else 1.dp, if (c == color) Color.White else Tone.Line, CircleShape)
+                        .clickable { change(c); done() }.semantics { contentDescription = "Color %06X".format(c and 0xFFFFFF) },
+                )
+            }
+        }
+        if (custom) HsvPicker(color, done, change)
+    }
+}
+
+private val Rainbow = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+
+@Composable
+private fun HsvPicker(color: Int, done: () -> Unit, change: (Int) -> Unit) {
+    val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) } }
+    var h by remember { mutableFloatStateOf(start[0]) }
+    var s by remember { mutableFloatStateOf(start[1]) }
+    var v by remember { mutableFloatStateOf(start[2]) }
+    fun send() = change(Color.hsv(h.coerceIn(0f, 360f), s, v).toArgb())
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Area(Modifier.fillMaxWidth().height(110.dp), Offset(s, 1 - v), done, listOf(Brush.horizontalGradient(listOf(Color.White, Color.hsv(h.coerceIn(0f, 360f), 1f, 1f))), Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))) { s = it.x; v = 1 - it.y; send() }
+        Area(Modifier.fillMaxWidth().height(24.dp), Offset(h / 360f, .5f), done, listOf(Brush.horizontalGradient(Rainbow))) { h = it.x * 360f; send() }
+    }
+}
+
+@Composable
+private fun Area(modifier: Modifier, at: Offset, done: () -> Unit, paint: List<Brush>, pick: (Offset) -> Unit) {
+    val go by androidx.compose.runtime.rememberUpdatedState(pick)
+    val end by androidx.compose.runtime.rememberUpdatedState(done)
+    Box(
+        modifier.clip(RoundedCornerShape(10.dp)).drawBehind {
+            paint.forEach { drawRect(it) }
+            drawCircle(Color.White, 9.dp.toPx(), Offset(at.x * size.width, at.y * size.height), style = Stroke(3.dp.toPx()))
+        }.pointerInput(Unit) {
+            detectTapGestures { go(Offset((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))); end() }
+        }.pointerInput(Unit) {
+            detectDragGestures(onDragEnd = { end() }) { c, _ -> c.consume(); go(Offset((c.position.x / size.width).coerceIn(0f, 1f), (c.position.y / size.height).coerceIn(0f, 1f))) }
+        },
+    )
+}
+
+@Composable
+fun Confirm(title: String, action: String, close: () -> Unit, run: () -> Unit) = AlertDialog(
+    onDismissRequest = close, containerColor = Tone.Panel,
+    title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+    confirmButton = { TextButton({ close(); run() }) { Text(action, color = Tone.Cut) } },
+    dismissButton = { TextButton(close) { Text("Cancel") } },
+)
+
+/** Download, progress, or done state of a file the app can fetch. */
+@Composable
+fun FetchButton(job: JobState?, ready: Boolean, download: ImageVector, delete: ImageVector, get: () -> Unit, remove: () -> Unit) = when {
+    job != null -> Box(Modifier.size(44.dp).clip(CircleShape).clickable { Jobs.cancel(job.key) }, Alignment.Center) {
+        Progress(job.progress, 30.dp)
+        Icon(Icons.Rounded.Close, "Cancel", Modifier.size(16.dp))
+    }
+    ready -> IconBtn(delete, "Delete", tint = Tone.Dim, click = remove)
+    else -> IconBtn(download, "Download", click = get)
+}
+
+@Composable
+fun Heading(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier.padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 6.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)
+
+val Magnet: ImageVector by lazy {
+    ImageVector.Builder("Magnet", 24.dp, 24.dp, 24f, 24f).addPath(
+        PathParser().parsePathString("M4,3h5v9a3,3 0 0 0 6,0V3h5v9a8,8 0 0 1 -16,0z M4,8.2h5v1.6H4z M15,8.2h5v1.6h-5z").toNodes(),
+        fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd,
+    ).build()
+}
+
+fun clock(us: Long): String { val s = us / 1_000_000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
+
+fun megabytes(b: Long): String = if (b >= 1_000_000_000) "%.1f GB".format(b / 1e9) else "${(b + 500_000) / 1_000_000} MB"

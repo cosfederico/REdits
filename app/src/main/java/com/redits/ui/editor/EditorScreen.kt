@@ -1,0 +1,188 @@
+package com.redits.ui.editor
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import com.redits.data.Store
+import com.redits.model.Project
+import com.redits.model.lanes
+import com.redits.ui.*
+import com.redits.work.Jobs
+
+private enum class Sheet { MUSIC, EXPORT, PROJECT }
+
+@Composable
+fun EditorScreen(project: Project, close: () -> Unit) {
+    val context = LocalContext.current
+    val e = remember(project.id) { Editor(context.applicationContext, project) }
+    val view = LocalView.current
+    val focus = LocalFocusManager.current
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) e.addVideos(it) }
+    fun addVideo() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+
+    DisposableEffect(e) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false; e.close() }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { e.player.pause(); e.end(); e.save() }
+    BackHandler { if (e.panel != null) { focus.clearFocus(); e.open(null) } else if (e.sel != Sel.None) e.select(Sel.None) else close() }
+
+    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBtn(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = 20.dp, click = close)
+            Text(e.project.name, Modifier.weight(1f).clickable { sheet = Sheet.PROJECT }.padding(8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Text(
+                "${e.project.width}×${e.project.height}  ${fpsName(e.project.fps)}", Modifier.clip(CircleShape).background(Tone.Raised).clickable { sheet = Sheet.PROJECT }.padding(horizontal = 12.dp, vertical = 9.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Pill("Export", Modifier.padding(horizontal = 8.dp), enabled = e.project.durationUs > 0) { e.player.pause(); sheet = Sheet.EXPORT }
+        }
+        Row(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0C0C0C))) {
+            Box(Modifier.width(20.dp))
+            Preview(e, Modifier.weight(1f).fillMaxHeight())
+            Meter(e, Modifier.padding(vertical = 14.dp, horizontal = 5.dp).width(10.dp).fillMaxHeight())
+        }
+        Transport(e)
+        val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
+        val rows = 22 + 72 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10
+        Timeline(e, Modifier.height(rows.dp).animateContentSize(), ::addVideo)
+        e.panel?.let { p ->
+            Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
+                Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    IconBtn(Icons.Rounded.Check, "Done") { focus.clearFocus(); e.open(null) }
+                }
+                PanelBody(e)
+            }
+        } ?: Tools(e, ::addVideo) { sheet = Sheet.MUSIC }
+    }
+    when (sheet) {
+        Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> sheet = null; e.addWhenReady(m) }
+        Sheet.EXPORT -> { e.end(); ExportSheet(e.project) { sheet = null } }
+        Sheet.PROJECT -> ProjectSheet(e.project, "Done", { sheet = null }) { p -> sheet = null; e.edit { it.copy(name = p.name, width = p.width, height = p.height, fps = p.fps) } }
+        null -> Unit
+    }
+}
+
+private val Panel.title get() = when (this) {
+    Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
+    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"
+}
+
+private fun timecode(p: Project, us: Long): String {
+    val f = p.frameAt(us)
+    val s = us / 1_000_000
+    // Frames counted from the start of the running second
+    val inSecond = f - Math.ceil(s * p.fps - 1e-3).toLong()
+    return "%02d:%02d:%02d".format(s / 60, s % 60, inSecond.coerceAtLeast(0))
+}
+
+@Composable
+private fun Transport(e: Editor) {
+    val at by e.player.position.collectAsState()
+    val playing by e.player.playing.collectAsState()
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Text(timecode(e.project, e.project.durationUs), style = MaterialTheme.typography.labelSmall, color = Tone.Dim)
+        }
+        IconBtn(Icons.Rounded.ChevronLeft, "Previous frame") { e.step(-1) }
+        IconBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", size = 34.dp) { e.toggle() }
+        IconBtn(Icons.Rounded.ChevronRight, "Next frame") { e.step(1) }
+        Row(Modifier.weight(1f), Arrangement.End) {
+            IconBtn(Icons.AutoMirrored.Rounded.Undo, "Undo", Modifier.width(38.dp), e.canUndo, size = 22.dp) { e.undo() }
+            IconBtn(Icons.AutoMirrored.Rounded.Redo, "Redo", Modifier.width(38.dp), e.canRedo, size = 22.dp) { e.redo() }
+            val snap = e.project.snap.on
+            IconBtn(Magnet, if (snap) "Snapping on" else "Snapping off", Modifier.width(38.dp), tint = if (snap) Tone.Scene else Tone.Dim, size = 22.dp) { e.edit { it.copy(snap = it.snap.copy(on = !snap)) } }
+        }
+    }
+}
+
+@Composable
+private fun Tools(e: Editor, addVideo: () -> Unit, music: () -> Unit) {
+    val jobs by Jobs.running.collectAsState()
+    val media by Store.media.collectAsState()
+    val s = e.sound
+    Scroller(Modifier.padding(vertical = 4.dp), gap = 2.dp) {
+        when {
+            s != null -> {
+                Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
+                if (e.clip != null) {
+                    Tool(Icons.Rounded.Crop, "Crop") { e.open(Panel.CROP) }
+                    Tool(Icons.Rounded.Tune, "Adjust") { e.open(Panel.ADJUST) }
+                } else {
+                    Tool(Icons.Rounded.SwapHoriz, "Slide") { e.open(Panel.SLIDE) }
+                    Tool(Icons.Rounded.GraphicEq, "Beats") { e.open(Panel.BEATS) }
+                }
+                val sound = media[s.mediaId]?.hasAudio == true
+                Tool(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = sound) { e.open(Panel.VOLUME) }
+                Tool(Icons.Rounded.RecordVoiceOver, "Voice", on = s.voiceOnly, enabled = sound, badge = jobs["voice:${s.mediaId}"]) { e.open(Panel.VOICE) }
+                Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
+                Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+            }
+            e.caption != null -> {
+                Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
+                Tool(Icons.Rounded.Edit, "Text") { e.open(Panel.TEXT) }
+                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.caption!!.words.size > 1) { e.splitCaption() }
+                Tool(Icons.Rounded.MergeType, "Merge", enabled = e.project.captions.items.lastOrNull()?.id != e.caption!!.id) { e.mergeCaption() }
+                Tool(Icons.Rounded.PlaylistAdd, "Add word") { e.addWord() }
+                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
+                Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+            }
+            else -> {
+                Tool(Icons.Rounded.VideoLibrary, "Video", click = addVideo)
+                Tool(Icons.Rounded.MusicNote, "Music", badge = jobs.values.firstOrNull { it.key.startsWith("song:") }, click = music)
+                Tool(Icons.Rounded.ClosedCaption, "Captions", badge = jobs["captions:${e.project.id}"]) { e.open(Panel.CAPTIONS) }
+                Tool(Icons.Rounded.TextFields, "Add text") { e.addCaption() }
+                if (e.project.captions.items.isNotEmpty()) {
+                    Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
+                    Tool(Icons.Rounded.Edit, "Text") { e.open(Panel.TEXT) }
+                }
+                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
+                Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
+                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.clips.isNotEmpty()) { e.split() }
+            }
+        }
+    }
+}
