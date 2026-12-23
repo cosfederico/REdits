@@ -67,6 +67,16 @@ class BackgroundTest {
         until("again") { SongPlayer.position in 300..5000 }
     }
 
+    @Test fun cancelledToolIsNotAFailure() {
+        Jobs.clearEnded()
+        Jobs.start("t:tool", "tool", Lane.EXPORT) { try { awaitCancellation() } catch (e: Throwable) { error("Process killed") } }
+        until("started") { Jobs.running.value["t:tool"]?.waiting == false }
+        Jobs.cancel("t:tool")
+        until("gone") { "t:tool" !in Jobs.running.value }
+        SystemClock.sleep(100)
+        assertTrue(Jobs.ended.value.isEmpty())
+    }
+
     @Test fun endedJobsKeepTheirResult() {
         Jobs.clearEnded()
         val go = CompletableDeferred<Unit>()
