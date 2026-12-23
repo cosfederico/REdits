@@ -28,8 +28,8 @@ object Importer {
 
     /** Starts whatever analysis is still missing. */
     fun analyse(context: Context, m: Media) {
-        if (m.hasAudio && !Store.mediaFile(m.id, "wave.bin").isFile) Jobs.start("audio:${m.id}", "Audio", Lane.MEDIA) { decodeAudio(context, m, it) }
-        if (m.isVideo && !Store.mediaFile(m.id, Strip.FILE).isFile) Jobs.start("scan:${m.id}", "Cuts", Lane.MEDIA) { scanVideo(context, m, it) }
-        if (m.song != null && m.peaks == null && Store.mediaFile(m.id, "wave.bin").isFile) Jobs.start("beats:${m.id}", "Beats", Lane.MEDIA) { findBeats(m.id) }
+        if (m.hasAudio && !Store.mediaFile(m.id, "wave.bin").isFile) Jobs.start("audio:${m.id}", "Audio", Lane.MEDIA, m.name) { decodeAudio(context, m, it) }
+        if (m.isVideo && !Store.mediaFile(m.id, Strip.FILE).isFile) Jobs.start("scan:${m.id}", "Cuts", Lane.MEDIA, m.name) { scanVideo(context, m, it) }
+        if (m.song != null && m.peaks == null && Store.mediaFile(m.id, "wave.bin").isFile) Jobs.start("beats:${m.id}", "Beats", Lane.MEDIA, m.name) { findBeats(m.id) }
     }
 }

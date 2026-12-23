@@ -19,8 +19,8 @@ Needs JDK 17+ and Android SDK 37. `minSdk` is 29, ABIs are `arm64-v8a` and `x86_
 | `engine` | One OpenGL renderer draws both preview and export. Audio is the playback clock. |
 | `caption` | Fonts, layout and painting of captions. |
 | `ml` | Voice isolation (Spleeter and UVR's MDX-NET models, up to Kim Vocal 2) on ONNX Runtime; speech to text (FastConformer, Whisper, Parakeet) on sherpa-onnx with word times. |
-| `music` | Apple Music metadata, audio through yt-dlp. |
-| `work` | Background jobs and their foreground service. |
+| `music` | Apple Music metadata, audio through yt-dlp, song player. |
+| `work` | Background jobs, their results and the foreground service. |
 
 Models are downloaded on first use. Word starts are corrected per model by its median offset from the MFA forced aligner (`lagMs` in `Models.kt`).
 

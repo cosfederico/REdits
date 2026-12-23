@@ -56,9 +56,10 @@ fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
     var rename by remember { mutableStateOf<Project?>(null) }
     var delete by remember { mutableStateOf<Project?>(null) }
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("REdits", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
             Pill("New project", icon = Icons.Rounded.Add) { create = true }
+            ActivityButton(Modifier.padding(start = 8.dp))
         }
         if (projects.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(Icons.Rounded.Movie, null, Modifier.fillMaxWidth(.2f).aspectRatio(1f), tint = Tone.Line) }
         LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {

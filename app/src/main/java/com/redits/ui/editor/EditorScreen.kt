@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
@@ -71,12 +72,13 @@ fun EditorScreen(project: Project, close: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = 20.dp, click = close)
-            Text(e.project.name, Modifier.weight(1f).clickable { sheet = Sheet.PROJECT }.padding(8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(
-                "${e.project.width}×${e.project.height}  ${fpsName(e.project.fps)}", Modifier.clip(CircleShape).background(Tone.Raised).clickable { sheet = Sheet.PROJECT }.padding(horizontal = 12.dp, vertical = 9.dp),
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Pill("Export", Modifier.padding(horizontal = 8.dp), enabled = e.project.durationUs > 0) { e.player.pause(); sheet = Sheet.EXPORT }
+            Text(e.project.name, Modifier.weight(1f).clickable { sheet = Sheet.PROJECT }.padding(8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.clip(CircleShape).background(Tone.Raised).clickable { sheet = Sheet.PROJECT }.padding(horizontal = 14.dp, vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${e.project.width}×${e.project.height}", style = MaterialTheme.typography.labelSmall)
+                Text(fpsName(e.project.fps), color = Tone.Dim, style = MaterialTheme.typography.labelSmall)
+            }
+            Pill("Export", Modifier.padding(start = 8.dp), enabled = e.project.durationUs > 0) { e.player.pause(); sheet = Sheet.EXPORT }
+            ActivityButton()
         }
         Row(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF0C0C0C))) {
             Box(Modifier.width(20.dp))

@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -36,8 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.redits.data.Store
+import com.redits.music.SongPlayer
 import com.redits.ui.HomeScreen
+import com.redits.ui.MiniPlayer
 import com.redits.ui.MusicBrowser
 import com.redits.ui.REditsTheme
 import com.redits.ui.SettingsScreen
@@ -67,13 +72,19 @@ class MainActivity : ComponentActivity() {
                 val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 LaunchedEffect(jobs.isNotEmpty()) { if (jobs.isNotEmpty() && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
 
+                LaunchedEffect(project) { if (project != null) SongPlayer.stop() }
+                LifecycleEventEffect(Lifecycle.Event.ON_STOP) { SongPlayer.pause() }
+
                 Box(Modifier.fillMaxSize()) {
                     val open = remember(project) { project?.let(Store::project) }
                     if (open != null) EditorScreen(open) { project = null }
                     else Scaffold(containerColor = Tone.Bg, bottomBar = {
-                        NavigationBar(containerColor = Tone.Bg) {
-                            tabs.forEachIndexed { i, (name, icon) ->
-                                NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(name) })
+                        Column {
+                            MiniPlayer()
+                            NavigationBar(containerColor = Tone.Bg) {
+                                tabs.forEachIndexed { i, (name, icon) ->
+                                    NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(name) })
+                                }
                             }
                         }
                     }) { pad ->

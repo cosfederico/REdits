@@ -284,7 +284,7 @@ class Editor(private val context: Context, start: Project) {
     private fun isolate(mediaId: String, parts: List<Span>) {
         tried += parts.map { mediaId to it }
         val m = Models.voice.find { it.id == Store.settings.value.voiceModel } ?: Models.voice.last()
-        Jobs.start("voice:$mediaId", "Voice", Lane.MODEL) { progress ->
+        Jobs.start("voice:$mediaId", "Voice", Lane.MODEL, Store.media.value[mediaId]?.name.orEmpty()) { progress ->
             val get = m.id !in Models.ready.value
             if (get) Models.fetch(context, m) { progress(it * 0.3f) }
             VoiceIsolator.run(mediaId, parts, m, Store.settings.value.threads) { progress(if (get) 0.3f + it * 0.7f else it) }
@@ -417,7 +417,7 @@ class Editor(private val context: Context, start: Project) {
             Listen.MUSIC -> p.copy(clips = p.clips.map { it.copy(muted = true) })
             Listen.ALL -> p
         }
-        Jobs.start("captions:${p.id}", "Captions", Lane.MODEL) { progress ->
+        Jobs.start("captions:${p.id}", "Captions", Lane.MODEL, p.name) { progress ->
             val get = m.id !in Models.ready.value
             if (get) Models.fetch(context, m) { progress(it * 0.5f) }
             val words = Transcriber.run(context, heard, m, set.language, set.threads) { progress(if (get) 0.5f + it * 0.5f else it) }

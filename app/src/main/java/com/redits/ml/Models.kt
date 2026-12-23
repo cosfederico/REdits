@@ -98,6 +98,12 @@ object Models {
         _ready.update { it - m.id }
     }
 
+    /** Also takes unfinished downloads. */
+    fun deleteAll() {
+        Store.dir("models").deleteRecursively()
+        _ready.value = emptySet()
+    }
+
     suspend fun fetch(context: Context, m: Model, progress: (Float) -> Unit) {
         if (complete(m)) { _ready.update { it + m.id }; return }
         requireNetwork(context)

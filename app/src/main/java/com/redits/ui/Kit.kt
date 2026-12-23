@@ -137,17 +137,20 @@ fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun Bar(label: String, value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier, knob: Dp, done: () -> Unit, change: (Float) -> Unit) = Slider(
+    value.coerceIn(range), change, modifier.semantics { contentDescription = label }, valueRange = range, onValueChangeFinished = done,
+    thumb = { Box(Modifier.size(knob).background(Color.White, CircleShape)) },
+    track = { SliderDefaults.Track(it, Modifier.height(3.dp), thumbTrackGapSize = 0.dp, drawStopIndicator = null, colors = SliderDefaults.colors(activeTrackColor = Color.White, inactiveTrackColor = Tone.Line)) },
+)
+
+@Composable
 fun SlideRow(
     label: String, value: Float, range: ClosedFloatingPointRange<Float>, shown: String, modifier: Modifier = Modifier,
     done: () -> Unit = {}, change: (Float) -> Unit,
 ) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp).height(42.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(92.dp), style = MaterialTheme.typography.labelMedium, color = Tone.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Slider(
-            value.coerceIn(range), change, Modifier.weight(1f).semantics { contentDescription = label }, valueRange = range, onValueChangeFinished = done,
-            thumb = { Box(Modifier.size(18.dp).background(Color.White, CircleShape)) },
-            track = { SliderDefaults.Track(it, Modifier.height(3.dp), thumbTrackGapSize = 0.dp, drawStopIndicator = null, colors = SliderDefaults.colors(activeTrackColor = Color.White, inactiveTrackColor = Tone.Line)) },
-        )
+        Bar(label, value, range, Modifier.weight(1f), 18.dp, done, change)
         Text(shown, Modifier.width(62.dp).padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }

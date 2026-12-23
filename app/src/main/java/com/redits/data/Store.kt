@@ -126,6 +126,24 @@ object Store {
         mediaDir(id).deleteRecursively()
     }
 
+    /** Removes songs from the library and from the projects that use them. */
+    fun deleteSongs(ids: Set<String>) {
+        projects.value.filter { p -> p.audio.any { it.mediaId in ids } }.forEach { p -> save(p.copy(audio = p.audio.filter { it.mediaId !in ids })) }
+        ids.forEach(::deleteMedia)
+    }
+
+    /** Drops everything made from videos. Those still in a project are analysed again when it opens. */
+    fun clearVideoCache() {
+        val used = projects.value.flatMap { it.mediaIds() }.toSet()
+        media.value.values.filter { it.song == null }.forEach { m ->
+            if (m.id !in used) deleteMedia(m.id) else {
+                forgetPcm(m.id)
+                mediaDir(m.id).listFiles().orEmpty().filter { it.name != "media.json" }.forEach { it.delete() }
+                save(m.copy(hasVoice = false, voiced = emptyList()))
+            }
+        }
+    }
+
     fun pcm(id: String, voice: Boolean): Pcm? {
         val key = "$id/${if (voice) "voice" else "audio"}"
         pcms[key]?.let { return it }
