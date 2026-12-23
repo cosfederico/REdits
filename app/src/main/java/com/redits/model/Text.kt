@@ -129,3 +129,33 @@ fun CaptionStyle.pose(us: Long, length: Long): Pose {
 }
 
 private const val SLIDE = 180f
+
+// ---- What is shown of a text; the text itself stays as it was typed
+
+private const val MARKS = ".,;:!?…\"“”„‟«»‹›()[]{}¿¡‘‚—–-。，、！？；：「」『』（）【】·،؛؟।"
+
+/** Leaves out punctuation, but not what holds a word or a number together, as in it's, well-known, 3.5 or 10:30. */
+fun String.withoutPunctuation(): String {
+    val quoted = length > 2 && first() == '\'' && last() == '\''
+    val t = if (quoted) substring(1, length - 1) else this
+    return t.filterIndexed { i, c ->
+        val before = t.getOrNull(i - 1)?.isLetterOrDigit() == true
+        c !in MARKS || before && t.getOrNull(i + 1)?.isLetterOrDigit() == true || c in "-." && !before && t.getOrNull(i + 1)?.isDigit() == true
+    }
+}
+
+private fun String.capitalized(): String = indexOfFirst(Char::isLetter).let { if (it < 0) this else substring(0, it) + substring(it, it + 1).uppercase() + substring(it + 1) }
+
+private val String.endsSentence get() = trimEnd('"', '”', '»', '\'', '’', ')').lastOrNull()?.let { it in ".!?…。！？" } == true
+
+/** Every word as [style] wants it. Words of nothing but hidden punctuation come out empty. */
+fun Caption.shown(style: (Word) -> CaptionStyle): List<String> = words.mapIndexed { i, w ->
+    val s = style(w)
+    val t = when (s.capitals) {
+        Letters.AS_TYPED -> w.text
+        Letters.UPPER -> w.text.uppercase()
+        Letters.LOWER -> w.text.lowercase()
+        Letters.SENTENCE -> if (i == 0 || words[i - 1].text.endsSentence) w.text.capitalized() else w.text
+    }
+    if (s.hidePunctuation) t.withoutPunctuation() else t
+}

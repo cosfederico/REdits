@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -137,14 +138,14 @@ fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modi
     Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier, icon = icon(v)) { pick(v) } } }
 }
 
-/** A few exclusive choices shown as icons. */
+/** A few exclusive choices, each drawn by [show]. */
 @Composable
-fun <T> Segments(items: List<Pair<T, ImageVector>>, value: T, name: (T) -> String, pick: (T) -> Unit) = Row(
+fun <T> Segments(items: List<T>, value: T, name: (T) -> String, pick: (T) -> Unit, show: @Composable (T, Color) -> Unit) = Row(
     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Tone.Raised).padding(3.dp),
 ) {
-    items.forEach { (v, icon) ->
-        Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(if (v == value) Color.White else Color.Transparent).clickable(role = Role.RadioButton) { pick(v) }, Alignment.Center) {
-            Icon(icon, name(v), Modifier.size(22.dp), tint = if (v == value) Color.Black else Color.White)
+    items.forEach { v ->
+        Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(if (v == value) Color.White else Color.Transparent).selectable(v == value, role = Role.RadioButton) { pick(v) }.semantics { contentDescription = name(v) }, Alignment.Center) {
+            show(v, if (v == value) Color.Black else Color.White)
         }
     }
 }
@@ -180,9 +181,10 @@ fun SlideRow(
 }
 
 @Composable
-fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, change: (Boolean) -> Unit) = Row(
+fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, mark: String? = null, change: (Boolean) -> Unit) = Row(
     modifier.fillMaxWidth().clickable(role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
+    if (mark != null) Text(mark, Modifier.width(36.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     Toggle(on, change)
 }

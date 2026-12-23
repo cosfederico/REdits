@@ -19,6 +19,7 @@ import com.redits.model.Reveal
 import com.redits.model.Word
 import com.redits.model.moves
 import com.redits.model.reveal
+import com.redits.model.shown
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -59,8 +60,6 @@ object CaptionPainter {
         strokeCap = Paint.Cap.ROUND
     }
 
-    private fun shown(s: CaptionStyle, t: String) = if (s.uppercase) t.uppercase() else t
-
     fun layout(track: CaptionTrack, c: Caption, w: Int, h: Int, visible: (Int) -> Boolean = { true }): CaptionLayout {
         val base = track.styleOf(c)
         if (base.fit == TextFit.DYNAMIC) return fitted(track, c, base, w, h, visible)
@@ -83,9 +82,12 @@ object CaptionPainter {
         return s.fit == TextFit.DYNAMIC || wrapped(track, c, s, w, h, 1f) { true }.let { if (s.fit == TextFit.NONE) it.lines <= s.maxLines else holds(it, s, h) }
     }
 
-    private fun measure(track: CaptionTrack, c: Caption, unit: Float, visible: (Int) -> Boolean): List<WordBox> = c.words.mapIndexedNotNull { i, word ->
-        if (!visible(i)) null else track.styleOf(c, word).let { s -> shown(s, word.text).let { t -> WordBox(i, t, s, paint(s, unit).measureText(t), unit) } }
+    private fun measure(track: CaptionTrack, c: Caption, unit: Float, visible: (Int) -> Boolean): List<WordBox> = c.shown { track.styleOf(c, it) }.mapIndexedNotNull { i, t ->
+        if (!visible(i) || t.isEmpty()) null else track.styleOf(c, c.words[i]).let { s -> WordBox(i, t, s, paint(s, unit).measureText(t), unit) }
     }
+
+    /** Line breaks before each box, those of words that do not show included. */
+    private fun breaks(c: Caption, boxes: List<WordBox>) = boxes.mapIndexed { n, b -> ((boxes.getOrNull(n - 1)?.index ?: -1) + 1..b.index).maxOf { c.words[it].breaks } }
 
     private fun gap(s: CaptionStyle, unit: Float) = paint(s, unit).measureText(" ") + s.wordSpacing * unit
 
@@ -96,14 +98,17 @@ object CaptionPainter {
         val gap = gap(base, unit)
         val lines = mutableListOf<MutableList<WordBox>>()
         var x = 0f
-        measure(track, c, unit, visible).forEach { b ->
-            val breaks = c.words[b.index].breaks
+        val all = measure(track, c, unit, visible)
+        val typed = breaks(c, all)
+        val starts = all.filterIndexed { n, _ -> typed[n] > 0 }.toSet()
+        all.forEachIndexed { n, b ->
+            val breaks = typed[n]
             if (lines.isNotEmpty()) repeat(breaks - 1) { lines += mutableListOf<WordBox>() }
             if (lines.isEmpty() || breaks > 0 || x + gap + b.width > max) { lines += mutableListOf(b); x = b.width }
             else { lines.last() += b; x += gap + b.width }
         }
         val gaps = lines.mapIndexed { n, l ->
-            val ends = n == lines.lastIndex || (lines[n + 1].firstOrNull()?.let { c.words[it.index].breaks > 0 } ?: true)
+            val ends = n == lines.lastIndex || (lines[n + 1].firstOrNull()?.let { it in starts } ?: true)
             if (base.fit != TextFit.JUSTIFY || l.size < 2 || ends && base.align != Align.FULL) gap
             else maxOf(gap, (max - l.sumOf { it.width.toDouble() }.toFloat()) / (l.size - 1))
         }
@@ -120,7 +125,8 @@ object CaptionPainter {
         if (n == 0) return CaptionLayout(emptyList(), 0, 0f, 0f, 1f)
         val ends = FloatArray(n + 1); for (i in 0 until n) ends[i + 1] = ends[i] + all[i].width + gap
         fun width(a: Int, b: Int) = maxOf(1f, ends[b] - ends[a] - gap)
-        val forced = BooleanArray(n) { it > 0 && c.words[all[it].index].breaks > 0 }
+        val typed = breaks(c, all)
+        val forced = BooleanArray(n) { it > 0 && typed[it] > 0 }
         // cost[k][j]: words before j on k lines of widths as even as possible; from: where the last of them starts
         val most = min(n, 40)
         val cost = Array(most + 1) { DoubleArray(n + 1) { Double.MAX_VALUE } }
@@ -190,6 +196,7 @@ object CaptionPainter {
     fun paint(track: CaptionTrack, f: Frame, w: Int, h: Int, reuse: Bitmap?): Painted? {
         val compact = f.style.reveal == Reveal.WORD || f.style.reveal == Reveal.ACCUMULATE
         val l = layout(track, f.caption, w, h) { !compact || f.alpha[it] > 0f }
+        if (l.boxes.isEmpty()) return null
         val unit = unit(w, h) * l.shrink
         val place = Matrix().apply {
             postRotate(f.style.rotation)

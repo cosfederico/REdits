@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -425,10 +426,6 @@ private fun StylePanel(e: Editor) {
     val some = e.words.isNotEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         WordPicker(e)
-        if (e.text == null && !some) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-            Text("Sync all", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            Toggle(e.project.captions.syncAll, e::setSync)
-        }
         // Some things only make sense for a text as a whole
         val tabs = Tab.entries.filter { !some || it.word }
         if (Tab.entries[tab] !in tabs) tab = tabs[1].ordinal
@@ -441,18 +438,22 @@ private fun StylePanel(e: Editor) {
                     Marks(listOf(Triple(Icons.Rounded.FormatBold, "Bold", s.bold), Triple(Icons.Rounded.FormatItalic, "Italic", s.italic), Triple(Icons.Rounded.FormatUnderlined, "Underline", s.underline), Triple(Icons.Rounded.StrikethroughS, "Strikethrough", s.strike))) { i ->
                         set { when (i) { 0 -> it.copy(bold = !s.bold); 1 -> it.copy(italic = !s.italic); 2 -> it.copy(underline = !s.underline); else -> it.copy(strike = !s.strike) } }; e.end()
                     }
+                    Segments(Letters.entries, s.capitals, { listOf("Capitals as typed", "All capitals", "No capitals", "Capital at the start")[it.ordinal] }, { v -> set { it.copy(letters = v, uppercase = false) }; e.end() }) { v, tint ->
+                        if (v == Letters.AS_TYPED) Icon(Icons.Rounded.Block, null, Modifier.size(20.dp), tint) else Text(listOf("", "AA", "aa", "Aa")[v.ordinal], color = tint, fontWeight = FontWeight.Bold)
+                    }
+                    SwitchRow("Hide punctuation", s.hidePunctuation, mark = "?!") { v -> set { it.copy(hidePunctuation = v) }; e.end() }
                     // A dynamic text finds its own size; single words can still stand out
                     if (s.fit != TextFit.DYNAMIC || some) SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
                     SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> set { it.copy(weight = (v / 100).roundToInt() * 100) } }
                     if (!some) SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
                     SlideRow("Letter gap", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(letterSpacing = v) } }
                     if (!some) SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
-                    SwitchRow("Uppercase", s.uppercase) { v -> set { it.copy(uppercase = v) }; e.end() }
                 }
                 Tab.AREA -> {
                     Chips(listOf(TextFit.NONE to "Free", TextFit.JUSTIFY to "Justify", TextFit.DYNAMIC to "Fit"), s.fit) { v -> set { it.copy(fit = v) }; e.end() }
-                    Segments(listOf(Align.LEFT to Icons.AutoMirrored.Rounded.FormatAlignLeft, Align.CENTER to Icons.Rounded.FormatAlignCenter, Align.RIGHT to Icons.AutoMirrored.Rounded.FormatAlignRight, Align.FULL to Icons.Rounded.FormatAlignJustify).dropLast(if (s.fit == TextFit.JUSTIFY) 0 else 1), s.align,
-                        { "Align " + it.name.lowercase() }) { v -> set { it.copy(align = v) }; e.end() }
+                    Segments(Align.entries.filter { it != Align.FULL || s.fit == TextFit.JUSTIFY }, s.align, { "Align " + it.name.lowercase() }, { v -> set { it.copy(align = v) }; e.end() }) { v, tint ->
+                        Icon(when (v) { Align.LEFT -> Icons.AutoMirrored.Rounded.FormatAlignLeft; Align.CENTER -> Icons.Rounded.FormatAlignCenter; Align.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight; Align.FULL -> Icons.Rounded.FormatAlignJustify }, null, Modifier.size(22.dp), tint)
+                    }
                     SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
                     SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
                     SlideRow("Width", s.width, MIN_AREA..if (e.text == null) 1f else 2f, pct(s.width), done = e::end) { v -> e.area(s.x, s.y, v, s.height) }
@@ -543,7 +544,7 @@ private fun Templates(e: Editor, s: CaptionStyle) {
                     .combinedClickable(onLongClickLabel = "Delete", onLongClick = { remove = t }) { e.apply(t) }.padding(6.dp),
                 Alignment.Center,
             ) {
-                Text(if (t.style.uppercase) t.name.uppercase() else t.name, fontFamily = remember(t.style.font, t.style.weight) { FontFamily(Fonts.typeface(t.style.font, t.style.weight)) }, color = Color(t.style.color), fontSize = 19.sp, textAlign = TextAlign.Center, maxLines = 2)
+                Text(when (t.style.capitals) { Letters.UPPER -> t.name.uppercase(); Letters.LOWER -> t.name.lowercase(); else -> t.name }, fontFamily = remember(t.style.font, t.style.weight) { FontFamily(Fonts.typeface(t.style.font, t.style.weight)) }, color = Color(t.style.color), fontSize = 19.sp, textAlign = TextAlign.Center, maxLines = 2)
             }
         }
     }

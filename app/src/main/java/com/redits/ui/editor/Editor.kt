@@ -94,6 +94,7 @@ class Editor(private val context: Context, saved: Project) {
         // Analysis results arrive while editing
         scope.launch { Store.media.collect { refresh() } }
         scope.launch { Jobs.running.collect { refresh() } }
+        scope.launch { player.playing.collect { push() } }
     }
 
     private suspend fun refresh() {
@@ -127,7 +128,12 @@ class Editor(private val context: Context, saved: Project) {
         saving = scope.launch { delay(400); withContext(Dispatchers.IO) { Store.save(project) } }
     }
 
-    private fun push() = player.update(project, if (panel == Panel.CROP) clip?.id else null)
+    /** What the player shows. Words being styled are there even before their time, until playback starts. */
+    val shown: Project get() = if (panel != Panel.STYLE || words.isEmpty() || player.playing.value) project
+        else text?.let { t -> project.text(t.id) { it.copy(style = it.style.copy(reveal = Reveal.ALL)) } }
+            ?: project.track { t -> t.edit(caption!!.id) { it.copy(style = t.styleOf(it).copy(reveal = Reveal.ALL)) } }
+
+    private fun push() = player.update(shown, if (panel == Panel.CROP) clip?.id else null)
 
     /** One undoable change. */
     fun edit(f: (Project) -> Project) { live(f); end() }

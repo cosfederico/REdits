@@ -122,7 +122,10 @@ private fun Touch(e: Editor) {
         val l = CaptionPainter.layout(c.track, c.caption, size.width, size.height)
         val at = Offset(s.x * size.width, s.y * size.height)
         if (word == null && s.fit != TextFit.NONE) return Triple(at, Size(s.width * size.width, s.height * size.height), s.rotation)
-        val b = word?.let { id -> l.boxes.find { c.caption.words[it.index].id == id } } ?: return Triple(at, Size(l.width, l.height), s.rotation)
+        val b = word?.let { id -> l.boxes.find { c.caption.words[it.index].id == id } }
+        if (word == null) return Triple(at, Size(l.width, l.height), s.rotation)
+        // Words that do not show, like hidden punctuation, are nowhere to be tapped
+        if (b == null) return Triple(Offset(-10_000f, -10_000f), Size.Zero, 0f)
         return Triple(at + Offset(b.cx, b.cy).turned(s.rotation), Size(b.width, b.height), s.rotation + b.turn)
     }
 

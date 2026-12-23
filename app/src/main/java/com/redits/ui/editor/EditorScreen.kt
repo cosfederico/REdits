@@ -125,14 +125,16 @@ fun EditorScreen(project: Project, close: () -> Unit) {
         val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
         val paneled = e.panel != null
-        var extra by remember(paneled) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (paneled) minOf(it, 0f) else it }) }
+        // Styling is about the picture, so there the timeline starts out short
+        val styling = e.panel == Panel.STYLE
+        var extra by remember(paneled, styling) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (styling) minOf(it, 130f - rows) else if (paneled) minOf(it, 0f) else it }) }
         var dragging by remember { mutableStateOf(false) }
         // What is being typed should be seen, so the keyboard takes its room from the timeline
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val tall = if (typing) 96.dp else (rows + extra).dp.coerceIn(110.dp, most)
         val height by animateDpAsState(tall, if (dragging) snap() else spring())
         val size by rememberUpdatedState(Triple(tall, rows, most))
-        Transport(e, Modifier.pointerInput(paneled) {
+        Transport(e, Modifier.pointerInput(paneled, styling) {
             var at = 0f
             fun stop() { dragging = false; if (!paneled) Store.setSettings { it.copy(timelineExtra = extra) } }
             detectVerticalDragGestures({ at = size.first.value; dragging = true }, ::stop, ::stop) { c, by ->
@@ -147,6 +149,10 @@ fun EditorScreen(project: Project, close: () -> Unit) {
             Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (styling && e.text == null && e.words.isEmpty()) {
+                        Text("Sync all", Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)
+                        Toggle(e.project.captions.syncAll, e::setSync)
+                    }
                     IconBtn(Icons.Rounded.Check, "Done") { focus.clearFocus(); e.open(null) }
                 }
                 PanelBody(e)

@@ -440,6 +440,7 @@ fun CaptionStyle.follow(old: CaptionStyle, new: CaptionStyle): CaptionStyle {
         reveal = of { it.reveal }, fadeMs = of { it.fadeMs }, gradient = of { it.gradient }, backdrop = of { it.backdrop }, opacity = of { it.opacity }, blend = of { it.blend },
         enter = of { it.enter }, enterMs = of { it.enterMs }, leave = of { it.leave }, leaveMs = of { it.leaveMs }, idle = of { it.idle }, fit = of { it.fit }, align = of { it.align },
         height = of { it.height }, bold = of { it.bold }, italic = of { it.italic }, underline = of { it.underline }, strike = of { it.strike },
+        letters = of { it.letters }, hidePunctuation = of { it.hidePunctuation },
     )
 }
 

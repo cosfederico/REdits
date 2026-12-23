@@ -237,6 +237,19 @@ class RenderTest {
         assertEquals(0, shot(word, S / 2).let { q -> (0 until 270).count { x -> q.at((x + .5f) / 270, .5f)[2] in 201..255 && q.at((x + .5f) / 270, .5f)[0] < 60 } })
     }
 
+    @Test fun hiddenPunctuationTakesNoRoom() {
+        fun boxes(s: String, hide: Boolean, fit: TextFit = TextFit.NONE) = text(s, CaptionStyle(size = 60f, y = .5f, fit = fit, hidePunctuation = hide, reveal = Reveal.ALL)).let { CaptionPainter.layout(it.track, it.caption, 1080, 1920) }
+        for (fit in TextFit.entries) {
+            val a = boxes("one — two!", true, fit); val b = boxes("one two", false, fit)
+            assertEquals(b.boxes.map { it.text to it.cx }, a.boxes.map { it.text to it.cx }); assertEquals(listOf(0, 2), a.boxes.map { it.index })
+            // The break in front of a hidden word is still there
+            assertEquals(listOf(0, 1), boxes("one\n— two", true, fit).boxes.map { it.line })
+        }
+        // Nothing left to show is not an error
+        assertEquals(-1, shot(project(text("...", CaptionStyle(y = .5f, hidePunctuation = true, reveal = Reveal.ALL, backdrop = Backdrop(true, -1, 1f))))).ink()[2])
+        assertEquals(0, boxes("?!", true, TextFit.DYNAMIC).boxes.size)
+    }
+
     @Test fun missingFontShowsAsTheDefault() {
         fun ink(font: String) = shot(project(text("Hamburg", CaptionStyle(font = font, size = 140f, y = .5f, reveal = Reveal.ALL)))).ink()
         assertEquals(ink("TikTokSans"), ink("Gone.ttf")); assertNotEquals(ink("TikTokSans"), ink("Pacifico"))

@@ -49,6 +49,31 @@ class TextTest {
         assertTrue(p.toggleLane(row).toggleLane(row).audio.none { it.muted })
     }
 
+    private fun shown(text: String, s: CaptionStyle) = layer("a", 0, S, text).caption.shown { it.style ?: s }
+
+    @Test fun capitalsAreOnlyShown() {
+        val t = "hey McFly, it's \"over. now\" ¿qué? ok"
+        assertEquals("HEY MCFLY, IT'S \"OVER. NOW\" ¿QUÉ? OK", shown(t, CaptionStyle(letters = Letters.UPPER)).joinToString(" "))
+        assertEquals("hey mcfly, it's \"over. now\" ¿qué? ok", shown(t, CaptionStyle(letters = Letters.LOWER)).joinToString(" "))
+        assertEquals("Hey McFly, it's \"over. Now\" ¿qué? Ok", shown(t, CaptionStyle(letters = Letters.SENTENCE)).joinToString(" "))
+        assertEquals(t, shown(t, CaptionStyle()).joinToString(" "))
+        // From projects of older versions
+        assertEquals(listOf("HI"), shown("hi", CaptionStyle(uppercase = true)))
+        assertEquals("¿Qué", shown("¿qué", CaptionStyle(letters = Letters.SENTENCE)).single()); assertEquals("🎉", shown("🎉", CaptionStyle(letters = Letters.SENTENCE)).single())
+        // One word can differ
+        val l = layer("a", 0, S, "one two"); assertEquals(listOf("one", "TWO"), l.restyle(setOf(l.words[1].id)) { it.copy(letters = Letters.UPPER) }.caption.shown { it.style ?: l.style })
+    }
+
+    @Test fun punctuationHidesButWordsHoldTogether() {
+        fun hide(s: String) = shown(s, CaptionStyle(hidePunctuation = true))
+        assertEquals(listOf("Wait", "what", "No", "", "really", "yes"), hide("Wait, what?! No — \"really\" (yes)..."))
+        assertEquals(listOf("it's", "don’t", "well-known", "3.5", "10:30", "1,000", "-5", ".5", "U.S", "po'", "quoted"), hide("it's, don’t well-known 3.5 10:30 1,000 -5 .5 U.S. po' 'quoted'"))
+        assertEquals(listOf("50%", "#tag", "@me", "a&b", "$5", "👩‍👩‍👧", "😀"), hide("50% #tag @me a&b $5! 👩‍👩‍👧! 😀..."))
+        assertEquals(listOf("你好", "мир"), hide("你好。 «мир»"))
+        // A new sentence still gets its capital when the full stop is hidden
+        assertEquals(listOf("End", "New"), shown("end. new", CaptionStyle(hidePunctuation = true, letters = Letters.SENTENCE)))
+    }
+
     @Test fun splitHidesTheCut() {
         val s = CaptionStyle(enter = Motion.UP, leave = Motion.FADE, reveal = Reveal.CUT)
         val p = Project(name = "p", texts = listOf(layer("a", 0, 4 * S, "a b", s))).splitText("a", S)

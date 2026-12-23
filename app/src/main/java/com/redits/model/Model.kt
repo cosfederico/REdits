@@ -164,6 +164,9 @@ data class Backdrop(
 /** How a text fills its area: as it comes, lines stretched to both edges, or every line as large as the area allows. */
 enum class TextFit { NONE, JUSTIFY, DYNAMIC }
 
+/** How capitals are shown. [SENTENCE] starts a phrase, and every sentence in it, with one. */
+enum class Letters { AS_TYPED, UPPER, LOWER, SENTENCE }
+
 /** [FULL] stretches the last line of a justified text too. */
 enum class Align { LEFT, CENTER, RIGHT, FULL }
 
@@ -182,6 +185,7 @@ data class CaptionStyle(
     val weight: Int = 700,
     val size: Float = 72f,
     val color: Int = 0xFFFFFFFF.toInt(),
+    /** Only set by versions before 2.0; [letters] took over. */
     val uppercase: Boolean = false,
     val wordSpacing: Float = 0f,
     val letterSpacing: Float = 0f,
@@ -213,7 +217,11 @@ data class CaptionStyle(
     val italic: Boolean = false,
     val underline: Boolean = false,
     val strike: Boolean = false,
-)
+    val letters: Letters = Letters.AS_TYPED,
+    val hidePunctuation: Boolean = false,
+) {
+    val capitals: Letters get() = if (uppercase) Letters.UPPER else letters
+}
 
 /** A null style follows the parent: word -> caption -> track. */
 @Serializable

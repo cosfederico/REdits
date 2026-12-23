@@ -301,6 +301,10 @@ class TimelineUiTest {
         scene.onActivity { e.restyle { it.copy(color = 1) }; e.end() }
         assertEquals(listOf(1, null, 1), e.text!!.words.map { it.style?.color })
         tapWord(0); assertEquals("c", e.word?.id)
+        // Words show while they are styled, whatever the reveal, but not during playback
+        scene.onActivity { e.edit { p -> p.text("t") { it.copy(style = it.style.copy(reveal = Reveal.CUT)) } } }
+        assertEquals(Reveal.ALL, e.shown.texts[0].style.reveal); assertEquals(Reveal.CUT, e.project.texts[0].style.reveal)
+        scene.onActivity { e.toggle(); assertEquals(Reveal.CUT, e.shown.texts[0].style.reveal); e.toggle() }
         scene.onActivity { e.plain() }
         assertEquals(listOf(1, null, null), e.text!!.words.map { it.style?.color })
         scene.onActivity { e.choose(null); e.plain() }
