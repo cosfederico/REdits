@@ -8,7 +8,6 @@ import com.redits.data.decodeAudio
 import com.redits.data.findBeats
 import com.redits.data.probe
 import com.redits.ml.requireNetwork
-import com.redits.model.Media
 import com.redits.model.Song
 import com.redits.work.Jobs
 import com.redits.work.Lane
@@ -60,7 +59,8 @@ object Music {
 
     // ---- Download
 
-    fun id(s: Song) = "song-${s.trackId}"
+    /** Songs from the phone already use their media id. */
+    fun id(s: Song) = if (s.trackId.startsWith("song-")) s.trackId else "song-${s.trackId}"
     fun key(s: Song) = "song:${s.trackId}"
 
     private class Hit(val url: String, val title: String, val seconds: Double)
@@ -105,10 +105,10 @@ object Music {
         }
     }
 
-    /** Adds an audio file from the phone to the library. */
-    fun import(context: Context, uri: Uri, name: String, then: (Media) -> Unit = {}) {
+    /** Adds an audio file from the phone to the library and returns the id it will have there. */
+    fun import(context: Context, uri: Uri, name: String): String {
         val id = "song-" + Integer.toHexString(uri.toString().hashCode())
-        Store.media.value[id]?.let { then(it); return }
+        if (Store.media.value[id] != null) return id
         Jobs.start("song:$id", name, Lane.MEDIA) { progress ->
             val file = Store.mediaFile(id, "source")
             try {
@@ -119,12 +119,12 @@ object Music {
                 decodeAudio(context, m) { progress(it * 0.9f) }
                 Store.save(m)
                 findBeats(id)
-                withContext(Dispatchers.Main) { then(Store.media.value.getValue(id)) }
             } catch (e: Throwable) {
                 if (Store.media.value[id] == null) Store.mediaDir(id).deleteRecursively()
                 throw e
             }
         }
+        return id
     }
 
     private suspend fun execute(r: YoutubeDLRequest, id: String, progress: (Float) -> Unit = {}): String = try {
