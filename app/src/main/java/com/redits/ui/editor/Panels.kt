@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -359,7 +360,7 @@ private fun TextPanel(e: Editor) {
                             e.end(); e.track { it.split(c.id, n) }
                         } else {
                             field = v
-                            if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text) } }
+                            if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text, v.selection.min) } }
                         }
                     },
                     Modifier.weight(1f).padding(start = 10.dp, top = 14.dp, bottom = 14.dp).onFocusChanged { f ->
@@ -384,13 +385,30 @@ private fun LayerTextPanel(e: Editor) {
     LaunchedEffect(t.text) { e.text?.text?.let { now -> if (tokens(field.text) != tokens(now)) field = TextFieldValue(now, TextRange(now.length)) } }
     LaunchedEffect(t.id) { focus.requestFocus() }
     BasicTextField(
-        field, { v -> field = v; if (v.text.isNotBlank()) e.updateText { it.retext(v.text) } },
+        field, { v -> field = v; if (v.text.isNotBlank()) e.updateText { it.retext(v.text, v.selection.min) } },
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 90.dp, max = 180.dp).background(Tone.Raised, RoundedCornerShape(12.dp)).padding(14.dp).focusRequester(focus).onFocusChanged { if (!it.isFocused) e.end() },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
     )
 }
 
-private enum class Tab(val label: String) { TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), AREA("Area"), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), BACKGROUND("Background"), BLEND("Blend"), REVEAL("Reveal"), ANIMATE("Animate"), PLACE("Position") }
+private enum class Tab(val label: String, val word: Boolean = true) {
+    TEMPLATES("Templates"), FONT("Font"), TEXT("Text"), AREA("Area", false), COLOR("Color"), OUTLINE("Outline"), SHADOW("Shadow"), BACKGROUND("Background"),
+    BLEND("Blend", false), REVEAL("Reveal", false), ANIMATE("Animate", false), PLACE("Position")
+}
+
+/** Which words of the selected text the style is for. Words with a look of their own carry a dot. */
+@Composable
+private fun WordPicker(e: Editor) {
+    val all = e.caption?.words ?: e.text?.words ?: return
+    val chosen = e.words.map { it.id }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Scroller(Modifier.weight(1f)) {
+            Chip("All", chosen.isEmpty()) { e.choose(null) }
+            all.forEach { w -> Chip(w.text, w.id in chosen, dot = Tone.Scene.takeIf { w.style != null }) { e.choose(w.id) } }
+        }
+        if (all.any { it.style != null && (chosen.isEmpty() || it.id in chosen) }) IconBtn(Icons.Rounded.FormatClear, "Reset words", Modifier.padding(end = 8.dp), size = 22.dp) { e.plain() }
+    }
+}
 
 @Composable
 private fun Label(text: String) = Text(text, Modifier.padding(start = 16.dp, top = 6.dp), color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
@@ -404,23 +422,31 @@ private fun StylePanel(e: Editor) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val s = e.style
     val set = e::restyle
+    val some = e.words.isNotEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (e.text == null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
+        WordPicker(e)
+        if (e.text == null && !some) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
             Text("Sync all", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             Toggle(e.project.captions.syncAll, e::setSync)
         }
-        Chips(Tab.entries.map { it.ordinal to it.label }, tab) { tab = it }
+        // Some things only make sense for a text as a whole
+        val tabs = Tab.entries.filter { !some || it.word }
+        if (Tab.entries[tab] !in tabs) tab = tabs[1].ordinal
+        key(some) { Chips(tabs.map { it.ordinal to it.label }, tab) { tab = it } }
         Column(Modifier.heightIn(min = 130.dp, max = 230.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
             when (Tab.entries[tab]) {
                 Tab.TEMPLATES -> Templates(e, s)
                 Tab.FONT -> FontPicker(s) { f -> set { it.copy(font = f) }; e.end() }
                 Tab.TEXT -> {
+                    Marks(listOf(Triple(Icons.Rounded.FormatBold, "Bold", s.bold), Triple(Icons.Rounded.FormatItalic, "Italic", s.italic), Triple(Icons.Rounded.FormatUnderlined, "Underline", s.underline), Triple(Icons.Rounded.StrikethroughS, "Strikethrough", s.strike))) { i ->
+                        set { when (i) { 0 -> it.copy(bold = !s.bold); 1 -> it.copy(italic = !s.italic); 2 -> it.copy(underline = !s.underline); else -> it.copy(strike = !s.strike) } }; e.end()
+                    }
                     // A dynamic text finds its own size; single words can still stand out
-                    if (s.fit != TextFit.DYNAMIC || e.word != null) SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
+                    if (s.fit != TextFit.DYNAMIC || some) SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> set { it.copy(size = v) } }
                     SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> set { it.copy(weight = (v / 100).roundToInt() * 100) } }
-                    SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
+                    if (!some) SlideRow("Word gap", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(wordSpacing = v) } }
                     SlideRow("Letter gap", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> set { it.copy(letterSpacing = v) } }
-                    SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
+                    if (!some) SlideRow("Line height", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> set { it.copy(lineHeight = v) } }
                     SwitchRow("Uppercase", s.uppercase) { v -> set { it.copy(uppercase = v) }; e.end() }
                 }
                 Tab.AREA -> {
@@ -469,7 +495,7 @@ private fun StylePanel(e: Editor) {
                     fun backdrop(f: (Backdrop) -> Backdrop) = set { it.copy(backdrop = f(it.backdrop)) }
                     SwitchRow("Background", b.on) { v -> backdrop { it.copy(on = v) }; e.end() }
                     if (b.on) {
-                        Chips(listOf(false to "Box", true to "Lines"), b.lines) { v -> backdrop { it.copy(lines = v) }; e.end() }
+                        if (!some) Chips(listOf(false to "Box", true to "Lines"), b.lines) { v -> backdrop { it.copy(lines = v) }; e.end() }
                         ColorRow(b.color, e::end) { c -> backdrop { it.copy(color = c) } }
                         SlideRow("Opacity", b.opacity, 0f..1f, pct(b.opacity), done = e::end) { v -> backdrop { it.copy(opacity = v) } }
                         SlideRow("Padding", b.pad, 0f..80f, "${b.pad.roundToInt()}", done = e::end) { v -> backdrop { it.copy(pad = v) } }

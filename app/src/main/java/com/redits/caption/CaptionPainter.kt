@@ -6,9 +6,11 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import com.redits.model.Align
+import com.redits.model.Backdrop
 import com.redits.model.Caption
 import com.redits.model.CaptionStyle
 import com.redits.model.CaptionTrack
@@ -47,7 +49,10 @@ object CaptionPainter {
     fun unit(w: Int, h: Int) = min(w, h) / 1080f
 
     private fun paint(s: CaptionStyle, unit: Float) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-        typeface = Fonts.typeface(s.font, s.weight)
+        val real = s.bold && Fonts.bends(s.font)
+        typeface = Fonts.typeface(s.font, if (!real) s.weight else if (s.weight < 600) 700 else 900)
+        isFakeBoldText = s.bold && !real
+        if (s.italic) textSkewX = -0.22f
         textSize = s.size * unit
         letterSpacing = s.letterSpacing / s.size
         strokeJoin = Paint.Join.ROUND
@@ -195,7 +200,7 @@ object CaptionPainter {
         l.boxes.forEach { b ->
             val sh = b.style.shadow
             val pad = b.height * 0.6f + (if (b.style.outline.on) b.style.outline.width * unit else 0f) +
-                (if (sh.on) (sh.blur * 2 + sh.spread + maxOf(abs(sh.dx), abs(sh.dy))) * unit else 0f) + (if (back.on) back.pad * unit else 0f)
+                (if (sh.on) (sh.blur * 2 + sh.spread + maxOf(abs(sh.dx), abs(sh.dy))) * unit else 0f) + maxOf(if (back.on) back.pad else 0f, if (b.style.backdrop.on) b.style.backdrop.pad else 0f) * unit
             val r = RectF(-b.width / 2 - pad, -b.height / 2 - pad, b.width / 2 + pad, b.height / 2 + pad)
             Matrix().apply { postRotate(b.turn); postTranslate(b.cx, b.cy); postConcat(place) }.mapRect(r)
             if (area.isEmpty) area.set(r) else area.union(r)
@@ -211,21 +216,23 @@ object CaptionPainter {
         val canvas = Canvas(bmp)
         canvas.translate(-left.toFloat(), -top.toFloat())
         canvas.concat(place)
-        if (back.on) backdrop(canvas, l, f, unit)
+        if (back.on) backdrop(canvas, if (back.lines) l.boxes.filter { f.alpha[it.index] > 0f }.groupBy { it.line }.values.toList() else listOf(l.boxes), back, l.boxes.maxOf { f.alpha[it.index] }, unit)
+        // Marked words get a shape of their own, neighbours with the same one share it
+        l.boxes.filter { f.alpha[it.index] > 0f && it.style.backdrop.on && it.style.backdrop != back }.fold(emptyList<List<WordBox>>()) { out, b ->
+            val last = out.lastOrNull()
+            if (last != null && last.last().let { it.index == b.index - 1 && it.line == b.line && it.style.backdrop == b.style.backdrop }) out.dropLast(1) + listOf(last + b) else out + listOf(listOf(b))
+        }.forEach { g -> backdrop(canvas, listOf(g), g[0].style.backdrop.copy(lines = true), g.maxOf { f.alpha[it.index] }, unit) }
         val block = l.boxes.bounds()
         // Shadows, then outlines, then fills, so no word paints over its neighbour's letters
-        for (pass in 0..2) l.boxes.forEach { b -> word(canvas, b, f.alpha[b.index], unit, pass, if (b.style.color == f.style.color && b.style.gradient == f.style.gradient) block else b.area) }
+        for (pass in 0..2) l.boxes.forEachIndexed { i, b -> word(canvas, b, l.boxes.getOrNull(i + 1)?.takeIf { it.line == b.line && f.alpha[it.index] > 0f }, f.alpha[b.index], unit, pass, if (b.style.color == f.style.color && b.style.gradient == f.style.gradient) block else b.area) }
         return Painted(bmp, left, top, bw, bh)
     }
 
-    private fun backdrop(canvas: Canvas, l: CaptionLayout, f: Frame, unit: Float) {
-        val s = f.style.backdrop
+    private fun backdrop(canvas: Canvas, parts: List<List<WordBox>>, s: Backdrop, alpha: Float, unit: Float) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Lines grow with the words that are there, a box stands from the first one on
-        val parts = if (s.lines) l.boxes.filter { f.alpha[it.index] > 0f }.groupBy { it.line }.values else listOf(l.boxes)
-        val shape = android.graphics.Path()
-        parts.forEach { b -> shape.op(android.graphics.Path().apply { addRoundRect(b.bounds().apply { inset(-s.pad * unit, -s.pad * unit * if (s.lines) .35f else 1f) }, s.radius * unit, s.radius * unit, android.graphics.Path.Direction.CW) }, android.graphics.Path.Op.UNION) }
-        p.color = s.color; p.alpha = (s.opacity * l.boxes.maxOf { f.alpha[it.index] } * 255).toInt().coerceIn(0, 255)
+        val shape = Path()
+        parts.forEach { b -> shape.op(Path().apply { addRoundRect(b.bounds().apply { inset(-s.pad * unit, -s.pad * unit * if (s.lines) .35f else 1f) }, s.radius * unit, s.radius * unit, Path.Direction.CW) }, Path.Op.UNION) }
+        p.color = s.color; p.alpha = (s.opacity * alpha * 255).toInt().coerceIn(0, 255)
         canvas.drawPath(shape, p)
     }
 
@@ -238,7 +245,7 @@ object CaptionPainter {
         return LinearGradient(x - dx * reach, y - dy * reach, x + dx * reach, y + dy * reach, s.color, s.gradient.color, Shader.TileMode.CLAMP)
     }
 
-    private fun word(canvas: Canvas, b: WordBox, alpha: Float, unit: Float, pass: Int, area: RectF) {
+    private fun word(canvas: Canvas, b: WordBox, next: WordBox?, alpha: Float, unit: Float, pass: Int, area: RectF) {
         if (alpha <= 0f) return
         val s = b.style
         val p = paint(s, b.unit)
@@ -265,6 +272,12 @@ object CaptionPainter {
         canvas.translate(b.cx + dx, b.cy + dy)
         canvas.rotate(b.turn)
         canvas.drawText(b.text, -b.width / 2, b.baseline, p)
+        // Lines go on under the gap when the next word has one too
+        fun rule(y: Float, thick: Float, on: (CaptionStyle) -> Boolean) {
+            if (on(s)) canvas.drawRect(-b.width / 2, y - thick / 2, b.width / 2 + if (next != null && on(next.style)) maxOf(0f, next.cx - next.width / 2 - b.cx - b.width / 2) else 0f, y + thick / 2, p)
+        }
+        rule(b.baseline + b.height * .13f, b.height * .065f) { it.underline }
+        rule(b.baseline - b.height * .27f, b.height * .065f) { it.strike }
         canvas.restore()
     }
 }

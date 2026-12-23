@@ -170,7 +170,7 @@ class RenderTest {
         fun size(gap: Float) = area("wide open") { it.copy(fit = TextFit.DYNAMIC, height = .08f, wordSpacing = gap) }.boxes[0].height
         assertTrue(size(80f) < size(0f))
         // One size for the letters and another one for a word still counts
-        val t = text("small BIG", CaptionStyle(size = 60f, y = .5f, fit = TextFit.DYNAMIC, height = .1f, reveal = Reveal.ALL)); val big = t.restyle(t.words[1].id) { it.copy(size = 120f) }
+        val t = text("small BIG", CaptionStyle(size = 60f, y = .5f, fit = TextFit.DYNAMIC, height = .1f, reveal = Reveal.ALL)); val big = t.restyle(setOf(t.words[1].id)) { it.copy(size = 120f) }
         CaptionPainter.layout(big.track, big.caption, 1080, 1920).boxes.let { assertEquals(2f, it[1].height / it[0].height, .01f) }
     }
 
@@ -190,6 +190,44 @@ class RenderTest {
         val ms = (SystemClock.elapsedRealtime() - start) / 20
         Log.i("RenderTest", "120 words fitted in $ms ms")
         assertTrue("$ms", ms < 40)
+    }
+
+    @Test fun wordsCarryTheirOwnLook() {
+        val s = CaptionStyle(size = 120f, y = .5f, reveal = Reveal.ALL)
+        val t = text("mono mono 🎉", s)
+        fun with(i: Int, f: (CaptionStyle) -> CaptionStyle) = t.restyle(setOf(t.words[i].id), f)
+        fun boxes(l: TextLayer) = CaptionPainter.layout(l.track, l.caption, 270, 480).boxes
+        val plain = shot(project(t)); val at = boxes(t)
+        fun x(i: Int) = .5f + at[i].cx / 270
+        val y = .5f + at[0].cy / 480
+        // Only the second of two equal words turns red
+        val red = shot(project(with(1) { it.copy(color = 0xFFFF0000.toInt()) }))
+        fun colours(shot: Shot, i: Int) = (-20..20).flatMap { dx -> (-8..8).map { dy -> shot.at(x(i) + dx / 270f, y + dy / 480f) } }.filter { it.max() > 200 }
+        assertTrue(colours(red, 0).all { it[1] > 150 }); assertTrue(colours(red, 1).isNotEmpty() && colours(red, 1).all { it[1] < 60 })
+        // Marked word: its box is filled, the other one stays black
+        val mark = shot(project(with(1) { it.copy(color = 0xFF000000.toInt(), backdrop = Backdrop(true, 0xFFFFFF00.toInt(), 1f, 4f, 0f)) }))
+        near(listOf(255, 255, 0), mark.at(x(1), y - at[1].lineHeight * .4f / 480)); near(listOf(0, 0, 0), mark.at(x(0), y - at[0].lineHeight * .4f / 480))
+        // Heavier letters are wider, in a font of one weight too
+        assertTrue(boxes(with(0) { it.copy(bold = true) })[0].width > at[0].width + .5f)
+        val anton = text("mono", s.copy(font = "Anton")); fun light(l: TextLayer) = shot(project(l)).small(1).sum()
+        assertTrue(light(anton.copy(style = anton.style.copy(bold = true))) > light(anton) * 1.03f)
+        assertFalse(com.redits.caption.Fonts.bends("Anton")); assertTrue(com.redits.caption.Fonts.bends("Montserrat"))
+        // Underline is below the letters and runs through the gap between two words
+        val gap = (at[0].cx + at[0].width / 2 + at[1].cx - at[1].width / 2) / 2
+        val line = shot(project(t.copy(style = s.copy(underline = true)))); val under = y + (at[0].baseline + at[0].height * .13f) / 480
+        assertTrue(line.at(.5f + gap / 270, under).max() > 150); assertEquals(listOf(0, 0, 0), plain.at(.5f + gap / 270, under))
+        val one = shot(project(with(0) { it.copy(underline = true) })); assertEquals(0, one.at(x(1), under).max()); assertTrue(one.at(x(0), under).max() > 150)
+        assertNotEquals(plain.ink(), shot(project(t.copy(style = s.copy(italic = true)))).ink())
+    }
+
+    @Test fun styledWordsAppearWithTheirWord() {
+        val s = CaptionStyle(size = 150f, y = .5f, reveal = Reveal.CUT)
+        val c = Caption("c", 0, 2 * S, listOf(Word("a", "one", 0, S), Word("b", "two", S, 2 * S, s.copy(color = 0xFFFF0000.toInt(), underline = true, backdrop = Backdrop(true, 0xFF0000FF.toInt(), 1f)))))
+        val p = Project(name = "t", captions = CaptionTrack(s, items = listOf(c)))
+        fun blue(us: Long) = shot(p, us).let { q -> (0 until 270).sumOf { x -> (200 until 280).count { y -> q.at((x + .5f) / 270, (y + .5f) / 480).let { it[2] > 200 && it[0] < 60 } } } }
+        assertEquals(0, blue(S / 2)); assertTrue(blue(S + S / 2) > 200)
+        val word = p.copy(captions = p.captions.copy(style = s.copy(reveal = Reveal.WORD)))
+        assertEquals(0, shot(word, S / 2).let { q -> (0 until 270).count { x -> q.at((x + .5f) / 270, .5f)[2] in 201..255 && q.at((x + .5f) / 270, .5f)[0] < 60 } })
     }
 
     @Test fun missingFontShowsAsTheDefault() {

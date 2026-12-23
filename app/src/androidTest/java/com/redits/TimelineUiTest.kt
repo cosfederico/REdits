@@ -290,6 +290,23 @@ class TimelineUiTest {
         assertEquals(.06f, area().width, .001f)
     }
 
+    @Test fun tapsInThePreviewChooseWordsToStyle() {
+        scene.onActivity { e.edit { it.copy(captions = CaptionTrack(), texts = listOf(TextLayer("t", 0, 3 * S, listOf(word("a", 0, 0), word("b", 0, 0), word("c", 0, 0)), CaptionStyle(size = 200f, y = .5f, wordSpacing = 80f, reveal = Reveal.ALL)))) }; e.select(Sel.OfText("t")); e.open(Panel.STYLE) }
+        inst.waitForIdleSync()
+        val h = 300 * d; val w = h * 1080 / 1920
+        val boxes = e.text!!.let { CaptionPainter.layout(it.track, it.caption, w.toInt(), h.toInt()).boxes }
+        fun tapWord(i: Int) = tap(mid + boxes[i].cx, 260 * d + h / 2 + boxes[i].cy)
+        tapWord(0); tapWord(2)
+        assertEquals(listOf("a", "c"), e.words.map { it.id }); assertNull(e.word); assertEquals(Panel.STYLE, e.panel)
+        scene.onActivity { e.restyle { it.copy(color = 1) }; e.end() }
+        assertEquals(listOf(1, null, 1), e.text!!.words.map { it.style?.color })
+        tapWord(0); assertEquals("c", e.word?.id)
+        scene.onActivity { e.plain() }
+        assertEquals(listOf(1, null, null), e.text!!.words.map { it.style?.color })
+        scene.onActivity { e.choose(null); e.plain() }
+        assertTrue(e.text!!.words.all { it.style == null })
+    }
+
     @Test fun repeatedSplitsStayUsable() {
         scene.onActivity { e.select(Sel.OfCaption("c")); repeat(6) { _ -> e.project.captions.items.forEach { e.select(Sel.OfCaption(it.id)); e.splitCaption() } } }
         val l = e.project.captions.items

@@ -36,8 +36,10 @@ sealed interface Sel {
     data object None : Sel
     data class OfClip(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
-    data class OfCaption(val id: String, val word: String? = null) : Sel
-    data class OfText(val id: String, val word: String? = null) : Sel
+    /** A text, or some of its words. */
+    sealed interface OfWords : Sel { val id: String; val words: Set<String> }
+    data class OfCaption(override val id: String, override val words: Set<String> = emptySet()) : OfWords
+    data class OfText(override val id: String, override val words: Set<String> = emptySet()) : OfWords
 }
 
 enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, STYLE, TEXT }
@@ -78,10 +80,13 @@ class Editor(private val context: Context, saved: Project) {
     val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
     val caption: Caption? get() = (sel as? Sel.OfCaption)?.let { s -> project.captions.items.find { it.id == s.id } }
     val text: TextLayer? get() = (sel as? Sel.OfText)?.let { s -> project.texts.find { it.id == s.id } }
-    val word: Word? get() = (sel as? Sel.OfCaption)?.word?.let { w -> caption?.words?.find { it.id == w } } ?: (sel as? Sel.OfText)?.word?.let { w -> text?.words?.find { it.id == w } }
+    /** Chosen words of the selected text. */
+    val words: List<Word> get() = (sel as? Sel.OfWords)?.words.orEmpty().let { ids -> if (ids.isEmpty()) emptyList() else (caption?.words ?: text?.words).orEmpty().filter { it.id in ids } }
+    /** The chosen word when it is only one. */
+    val word: Word? get() = words.singleOrNull()
     val sound: Sound? get() = clip ?: audio
     val now: Long get() = project.toFrame(player.position.value)
-    val style: CaptionStyle get() = text?.let { word?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> word?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style }
+    val style: CaptionStyle get() = words.firstOrNull().let { w -> text?.let { w?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> w?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style } }
 
     init {
         current = this
@@ -252,7 +257,7 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfAudio -> p.copy(audio = p.audio.filter { it.id != s.id })
             is Sel.OfCaption -> p.copy(captions = p.captions.let { t ->
                 val c = caption
-                if (s.word != null && c != null && c.words.size > 1) t.edit(s.id) { it.copy(words = it.words.filter { w -> w.id != s.word }) }
+                if (words.isNotEmpty() && c != null && c.words.size > words.size) t.edit(s.id) { it.copy(words = it.words.filter { w -> w.id !in s.words }) }
                 else t.copy(items = t.items.filter { it.id != s.id })
             })
             is Sel.OfText -> p.copy(texts = p.texts.filter { it.id != s.id })
@@ -369,15 +374,15 @@ class Editor(private val context: Context, saved: Project) {
     fun liveTrack(f: (CaptionTrack) -> CaptionTrack) = live { it.track(f) }
 
     fun restyle(f: (CaptionStyle) -> CaptionStyle) {
-        (sel as? Sel.OfText)?.let { s -> return live { p -> p.text(s.id) { it.restyle(s.word, f) } } }
-        val s = sel as? Sel.OfCaption
-        liveTrack { it.restyle(s?.id, s?.word, f) }
+        val ids = words.map { it.id }.toSet()
+        if (text != null) return updateText { it.restyle(ids, f) }
+        liveTrack { it.restyle(caption?.id, ids, f) }
     }
 
     /** Makes the selected text larger or smaller. A layer grows as a whole, so its lines stay as they are. */
     fun scale(by: Float) = restyle { s ->
         val k = (s.size * by).coerceIn(12f, 1500f) / s.size
-        if (word != null) s.copy(size = s.size * k)
+        if (words.isNotEmpty()) s.copy(size = s.size * k)
         else s.copy(size = s.size * k, width = if (text != null || s.fit != TextFit.NONE) (s.width * k).coerceIn(MIN_AREA, areaLimit) else s.width, height = if (s.fit != TextFit.NONE) (s.height * k).coerceIn(MIN_AREA, areaLimit) else s.height)
     }
 
@@ -397,18 +402,21 @@ class Editor(private val context: Context, saved: Project) {
     fun place(x: Float, y: Float, rotation: Float) {
         val s = style
         val dx = x - s.x; val dy = y - s.y; val dr = rotation - s.rotation
-        val all = project.captions.oneArea
-        val c = caption
         fun moved(q: CaptionStyle) = q.copy(x = q.x + dx, y = q.y + dy, rotation = q.rotation + dr)
-        if (text != null) return restyle(::moved)
-        liveTrack { t ->
-            fun words(l: List<Word>) = l.map { w -> w.copy(style = w.style?.let(::moved)) }
-            when {
-                all || c == null -> t.copy(style = moved(t.style), items = t.items.map { it.copy(style = it.style?.let(::moved), words = words(it.words)) })
-                word != null -> t.restyle(c.id, word!!.id, ::moved)
-                else -> t.edit(c.id) { it.copy(style = moved(t.styleOf(it)), words = words(it.words)) }
-            }
-        }
+        if (text != null || words.isNotEmpty()) restyle(::moved) else liveTrack { it.area(caption?.id, ::moved) }
+    }
+
+    /** Adds a word to the chosen ones or takes it out; null chooses the whole text again. */
+    fun choose(word: String?) {
+        fun with(s: Sel.OfWords) = if (word == null) emptySet() else if (word in s.words) s.words - word else s.words + word
+        when (val s = sel) { is Sel.OfCaption -> select(s.copy(words = with(s))); is Sel.OfText -> select(s.copy(words = with(s))); else -> Unit }
+    }
+
+    /** Chosen words, or all of them, look like the rest of the text again. */
+    fun plain() {
+        val ids = (words.ifEmpty { (caption?.words ?: text?.words).orEmpty() }).map { it.id }.toSet()
+        fun of(l: List<Word>) = l.map { if (it.id in ids) it.copy(style = null) else it }
+        text?.let { t -> edit { p -> p.text(t.id) { it.copy(words = of(it.words)) } } } ?: caption?.let { c -> track { t -> t.edit(c.id) { it.copy(words = of(it.words)) } } }
     }
 
     fun setSync(on: Boolean) = track { t -> if (on) t.copy(syncAll = true).unify(caption?.let(t::styleOf) ?: t.style) else t.copy(syncAll = false) }
@@ -468,7 +476,7 @@ class Editor(private val context: Context, saved: Project) {
         val start = if (room > 100_000) a.endUs else (a.startUs + until) / 2
         val w = Word(text = "Text", startUs = start, endUs = until, style = a.style)
         track { t -> t.edit(c.id) { q -> q.copy(words = q.words.take(i) + a.copy(endUs = minOf(a.endUs, start)) + w + q.words.drop(i + 1)) } }
-        select(Sel.OfCaption(c.id, w.id))
+        select(Sel.OfCaption(c.id, setOf(w.id)))
     }
 
     /** Short message over the player. */

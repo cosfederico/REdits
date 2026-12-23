@@ -503,7 +503,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 c.words.forEachIndexed { i, w ->
                     val at0 = minOf(c.wordStart(i), c.endUs); val at1 = c.words.getOrNull(i + 1)?.startUs?.coerceIn(at0, c.endUs) ?: c.endUs
                     if (!seen(at0, at1)) return@forEachIndexed
-                    val on = w.id == e.word?.id
+                    val on = e.words.any { it.id == w.id }
                     val l = px(at0.toDouble()); val q = px(at1.toDouble())
                     val tint = if (on) Color.White else Tone.Dim
                     clipRect(left = l, right = max(l, q - 3 * d)) { label(texts, w.text, l, r.wordTop + 3 * d, max(q - l, 14 * d), r.wordH, d, tint) }
@@ -585,7 +585,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
             e.caption?.let { c ->
                 c.words.forEachIndexed { i, w ->
                     val x = px(minOf(c.wordStart(i), c.endUs).toDouble())
-                    val on = w.id == e.word?.id
+                    val on = e.words.any { it.id == w.id }
                     if (x in 0f..size.width) drawLine(Color.White.copy(alpha = if (on) .9f else .45f), Offset(x, r.clipTop), Offset(x, r.bottom), if (on) 1.5f * d else d)
                 }
             }
@@ -602,9 +602,9 @@ private fun tap(h: Hit, e: Editor, add: () -> Unit) {
         Hit.Empty -> e.select(Sel.None)
         is Hit.OnClip -> e.select(if (e.clip?.id == h.id) Sel.None else Sel.OfClip(h.id))
         is Hit.OnAudio -> e.select(if (e.audio?.id == h.id) Sel.None else Sel.OfAudio(h.id))
-        is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.word == null) Sel.None else Sel.OfCaption(h.id))
-        is Hit.OnText -> e.select(if (e.text?.id == h.id && e.word == null) Sel.None else Sel.OfText(h.id))
-        is Hit.OnWord -> e.select(if (e.word?.id == h.word) Sel.OfCaption(h.id) else Sel.OfCaption(h.id, h.word))
+        is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.words.isEmpty()) Sel.None else Sel.OfCaption(h.id))
+        is Hit.OnText -> e.select(if (e.text?.id == h.id && e.words.isEmpty()) Sel.None else Sel.OfText(h.id))
+        is Hit.OnWord -> e.select(if (e.word?.id == h.word) Sel.OfCaption(h.id) else Sel.OfCaption(h.id, setOf(h.word)))
     }
 }
 

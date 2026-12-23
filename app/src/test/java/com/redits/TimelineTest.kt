@@ -253,15 +253,71 @@ class TimelineTest {
     }
 
     @Test fun styleScopes() {
-        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")), caption("d", S, 2 * S)))
+        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b", "d")), caption("d", S, 2 * S)))
         val big: (CaptionStyle) -> CaptionStyle = { it.copy(size = 100f) }
-        assertEquals(100f, t.restyle("c", "w0", big).style.size)
+        val none = emptySet<String>()
+        assertEquals(100f, t.restyle("c", none, big).style.size)
         val solo = t.copy(syncAll = false)
-        val word = solo.restyle("c", "w0", big)
-        assertEquals(listOf(100f, 72f), word.items[0].let { c -> c.words.map { word.styleOf(c, it).size } })
-        val cap = solo.restyle("c", null, big)
+        val cap = solo.restyle("c", none, big)
         assertEquals(listOf(100f, 72f), cap.items.map { cap.styleOf(it).size })
-        assertEquals(t.items, word.unify(CaptionStyle()).items)
+        assertEquals(t.items, cap.unify(CaptionStyle()).items)
+        // Chosen words are always on their own, with sync too
+        for (q in listOf(t, solo)) {
+            val word = q.restyle("c", setOf("w0", "w2"), big)
+            assertEquals(q.style, word.style)
+            assertEquals(listOf(100f, 72f, 100f), word.items[0].let { c -> c.words.map { word.styleOf(c, it).size } })
+            assertEquals(t.items, word.restyle("c", setOf("w0", "w2")) { it.copy(size = 72f) }.items)
+        }
+    }
+
+    @Test fun wordsFollowExceptForTheirOwnLook() {
+        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")))).restyle("c", setOf("w1")) { it.copy(color = 1, italic = true, size = 144f) }
+        fun word(q: CaptionTrack) = q.items[0].let { q.styleOf(it, it.words[1]) }
+        val font = t.restyle(null, emptySet()) { it.copy(font = "Anton", color = 2, size = 36f, x = .3f) }
+        assertEquals("Anton", word(font).font); assertEquals(1, word(font).color); assertTrue(word(font).italic)
+        assertEquals(72f, word(font).size, 1e-3f); assertEquals(.3f, word(font).x, 1e-6f)
+        // Turning sync off and on leaves the highlight alone
+        assertEquals(1, word(font.copy(syncAll = false).unify(font.style)).color)
+        // A template does too
+        assertEquals(1, word(t.restyle(null, emptySet()) { CaptionStyle(font = "Pacifico", color = 9) }).color)
+        // Once the text looks the same there is nothing own left
+        assertNull(CaptionTrack(items = t.items).restyle("c", setOf("w1")) { CaptionStyle() }.items[0].words[1].style)
+    }
+
+    /** Every property has to be listed in follow, or words would lose it. */
+    @Test fun followKnowsEveryProperty() {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true }
+        val plain = CaptionStyle()
+        fun other(name: String, e: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement = when (e) {
+            is kotlinx.serialization.json.JsonObject -> kotlinx.serialization.json.JsonObject(e.mapValues { (k, v) -> other(k, v) })
+            is kotlinx.serialization.json.JsonPrimitive -> kotlinx.serialization.json.JsonPrimitive(e.content).let {
+                when {
+                    e.content == "true" || e.content == "false" -> kotlinx.serialization.json.JsonPrimitive(e.content != "true")
+                    !e.isString -> kotlinx.serialization.json.JsonPrimitive(if ('.' in e.content) e.content.toFloat() + 1 else e.content.toInt() + 1)
+                    else -> mapOf("reveal" to "WORD", "blend" to "ADD", "enter" to "UP", "leave" to "UP", "idle" to "SPIN", "fit" to "JUSTIFY", "align" to "LEFT", "letters" to "UPPER")[name].let { v -> kotlinx.serialization.json.JsonPrimitive(v ?: "Anton") }
+                }
+            }
+            else -> e
+        }
+        val fields = json.encodeToJsonElement(CaptionStyle.serializer(), plain) as kotlinx.serialization.json.JsonObject
+        val changed = json.decodeFromJsonElement(CaptionStyle.serializer(), other("", fields))
+        val after = json.encodeToJsonElement(CaptionStyle.serializer(), changed) as kotlinx.serialization.json.JsonObject
+        fields.keys.forEach { assertNotEquals(it, fields[it], after[it]) }
+        assertEquals(changed, plain.follow(plain, changed)); assertEquals(changed.copy(size = changed.size), changed.follow(plain, plain))
+    }
+
+    @Test fun cursorTellsEqualWordsApart() {
+        val c = Caption(startUs = 0, endUs = 2 * S, words = words("no", "no", "no").mapIndexed { i, w -> if (i == 1) w.copy(style = CaptionStyle(color = 1)) else w })
+        fun ids(q: Caption) = q.words.map { it.id }
+        assertEquals(listOf("w1", "w2"), ids(c.retext("no no", 0)))
+        assertEquals(listOf("w0", "w2"), ids(c.retext("no no", 3)))
+        assertEquals(listOf("w0", "w1"), ids(c.retext("no no", 5)))
+        // One more in front leaves the others as they are, with their times
+        val more = c.retext("no no no no", 2)
+        assertEquals(listOf("w0", "w1", "w2"), ids(more).drop(1)); assertEquals(c.words, more.words.drop(1).mapIndexed { i, w -> c.words[i].copy(startUs = w.startUs, endUs = w.endUs) })
+        assertEquals(more.words.map { it.startUs }.sorted(), more.words.map { it.startUs })
+        // Punctuation and emojis typed onto a word keep its look
+        assertEquals(1, c.retext("no no!🎉 no", 7).words[1].style?.color)
     }
 
     @Test fun areasAreSharedOrTheirOwn() {
@@ -271,7 +327,7 @@ class TimelineTest {
         val own = t.syncArea(false, t.style).area("a", narrow)
         assertEquals(listOf(.3f, .84f), own.items.map { own.styleOf(it).width })
         // The look stays common, and so does the area of each through it
-        val red = own.restyle("b", null) { it.copy(color = 1) }
+        val red = own.restyle("b", emptySet()) { it.copy(color = 1) }
         assertEquals(listOf(.3f to 1, .84f to 1), red.items.map { red.styleOf(it).let { s -> s.width to s.color } })
         assertEquals(listOf(.3f, .84f), red.unify(red.style).let { q -> q.items.map { q.styleOf(it).width } })
         // Back together: the area of the selected one counts, nothing else changes

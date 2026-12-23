@@ -206,6 +206,11 @@ data class CaptionStyle(
     val align: Align = Align.CENTER,
     /** Height of the area as a fraction of the canvas, like [width]. Only a [fit] has one. */
     val height: Float = 0.25f,
+    /** Heavier than [weight], also in fonts that come in one weight only. */
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strike: Boolean = false,
 )
 
 /** A null style follows the parent: word -> caption -> track. */

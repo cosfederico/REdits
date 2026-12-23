@@ -14,7 +14,7 @@ class TextTest {
         val t = layer("a", 0, S, "one two\nthree\n\nfour")
         assertEquals("one two\nthree\n\nfour", t.text)
         assertEquals(listOf(0, 0, 1, 2), t.words.map { it.breaks })
-        val red = t.restyle(t.words[2].id) { it.copy(color = 1) }
+        val red = t.restyle(setOf(t.words[2].id)) { it.copy(color = 1) }
         val edited = red.retext("one\ntwo three four 🎉")
         assertEquals("one\ntwo three four 🎉", edited.text)
         assertEquals(listOf(null, null, 1, null, null), edited.words.map { it.style?.color })

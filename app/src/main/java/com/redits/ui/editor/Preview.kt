@@ -91,9 +91,9 @@ private const val PAD = 8
 private val SIDES = listOf(-1, 0, 1).flatMap { x -> listOf(-1, 0, 1).map { y -> IntOffset(x, y) } } - IntOffset.Zero
 
 /** A caption or a text layer; a layer comes as a track with one caption. */
-private class Shown(val track: CaptionTrack, val caption: Caption, val select: (String?) -> Sel = { Sel.OfCaption(caption.id, it) })
+private class Shown(val track: CaptionTrack, val caption: Caption, val select: (String?) -> Sel = { Sel.OfCaption(caption.id, setOfNotNull(it)) })
 
-private fun shown(t: TextLayer) = t.track.let { Shown(it, it.items[0]) { w -> Sel.OfText(t.id, w) } }
+private fun shown(t: TextLayer) = t.track.let { Shown(it, it.items[0]) { w -> Sel.OfText(t.id, setOfNotNull(w)) } }
 
 private fun Offset.turned(degrees: Float): Offset {
     val r = Math.toRadians(degrees.toDouble())
@@ -218,7 +218,8 @@ private fun Touch(e: Editor) {
                     else -> {
                         // A second tap goes into the text and picks a word
                         val hit = cap.caption.words.firstOrNull { w -> val (at, box, _) = frame(cap, w.id, size); abs(start.x - at.x) < box.width / 2 + 4 * d && abs(start.y - at.y) < box.height / 2 + 6 * d }
-                        e.select(cap.select(hit?.id.takeIf { it != e.word?.id }))
+                        // While styling, every tap adds a word
+                        if (e.panel == Panel.STYLE) e.choose(hit?.id) else e.select(cap.select(hit?.id.takeIf { it != e.word?.id }))
                     }
                 }
             }
@@ -249,8 +250,8 @@ private fun Touch(e: Editor) {
                 val pad = if (word != null) 2 * d else if (c.track.styleOf(c.caption).fit != TextFit.NONE) 0f else PAD * d
                 rotate(turn, at) { drawRoundRect(color, Offset(at.x - b.width / 2 - pad, at.y - b.height / 2 - pad), Size(b.width + pad * 2, b.height + pad * 2), CornerRadius(6 * d), style = Stroke(1.5f * d)) }
             }
-            box(null, Color.White.copy(alpha = if (e.word == null) 1f else .4f))
-            e.word?.let { box(it.id, Color.White) }
+            box(null, Color.White.copy(alpha = if (e.words.isEmpty()) 1f else .4f))
+            e.words.forEach { box(it.id, Color.White) }
             val small = c.track.styleOf(c.caption).fit != TextFit.NONE
             handles(c, s).values.forEach { drawCircle(Color.Black, (if (small) 5f else 9f) * d, it); drawCircle(Color.White, (if (small) 4f else 7.5f) * d, it) }
         }

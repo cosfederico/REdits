@@ -36,14 +36,13 @@ fun tokens(text: String): List<Pair<String, Int>> = Regex("\\S+").findAll(text).
 }
 
 /** Applies typed text; words that are still there keep their style. */
-fun TextLayer.retext(text: String): TextLayer {
+fun TextLayer.retext(text: String, cursor: Int = text.length): TextLayer {
     val new = tokens(text)
-    return copy(words = caption.retext(text).words.mapIndexed { i, w -> w.copy(startUs = 0, endUs = 0, breaks = new[i].second) })
+    return copy(words = caption.retext(text, cursor).words.mapIndexed { i, w -> w.copy(startUs = 0, endUs = 0, breaks = new[i].second) })
 }
 
-fun TextLayer.restyle(wordId: String?, f: (CaptionStyle) -> CaptionStyle): TextLayer =
-    if (wordId == null) copy(style = f(style), words = words.map { w -> w.copy(style = w.style?.let(f)) })
-    else copy(words = words.map { w -> if (w.id == wordId) w.copy(style = f(w.style ?: style)) else w })
+fun TextLayer.restyle(chosen: Set<String>, f: (CaptionStyle) -> CaptionStyle): TextLayer =
+    if (chosen.isEmpty()) f(style).let { copy(style = it, words = words.follow(style, it)) } else copy(words = words.restyle(chosen, style, f))
 
 fun Project.text(id: String, f: (TextLayer) -> TextLayer): Project = copy(texts = texts.map { if (it.id == id) f(it) else it })
 

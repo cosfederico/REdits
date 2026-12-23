@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
@@ -144,6 +145,16 @@ fun <T> Segments(items: List<Pair<T, ImageVector>>, value: T, name: (T) -> Strin
     items.forEach { (v, icon) ->
         Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(if (v == value) Color.White else Color.Transparent).clickable(role = Role.RadioButton) { pick(v) }, Alignment.Center) {
             Icon(icon, name(v), Modifier.size(22.dp), tint = if (v == value) Color.Black else Color.White)
+        }
+    }
+}
+
+/** Icons that are on or off independently: icon, name, state. */
+@Composable
+fun Marks(items: List<Triple<ImageVector, String, Boolean>>, flip: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
+    items.forEachIndexed { i, (icon, name, on) ->
+        Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Tone.Raised).toggleable(on, role = Role.Checkbox) { flip(i) }, Alignment.Center) {
+            Icon(icon, name, Modifier.size(22.dp), tint = if (on) Color.Black else Color.White)
         }
     }
 }
