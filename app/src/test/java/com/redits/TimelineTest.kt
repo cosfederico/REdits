@@ -58,6 +58,23 @@ class TimelineTest {
         assertEquals(S, right.endUs); assertEquals("a b", right.text)
     }
 
+    @Test fun spansMergeAndReportGaps() {
+        val have = emptyList<Span>().with(Span(5 * S, 7 * S)).with(Span(S, 2 * S)).with(Span(2 * S, 3 * S))
+        assertEquals(listOf(Span(S, 3 * S), Span(5 * S, 7 * S)), have)
+        assertEquals(listOf(Span(0, S), Span(3 * S, 5 * S), Span(7 * S, 8 * S)), have.missing(Span(0, 8 * S)))
+        assertTrue(have.missing(Span(5 * S, 6 * S)).isEmpty())
+        assertEquals(listOf(Span(0, 20 * S)), Media("m", "", "", true, 20 * S, hasVoice = true).voice)
+    }
+
+    @Test fun fadesAreEqualPowerAndFit() {
+        val f = Fade(100.0, 20.0, 40.0)
+        assertEquals(listOf(0f, .7071f, 1f, 1f, .7071f, 0f), listOf(0.0, 10.0, 20.0, 60.0, 80.0, 100.0).map { Math.round(f.at(it) * 10000) / 10000f })
+        // Longer than the sound: both shrink and meet
+        assertEquals(1f, Fade(100.0, 300.0, 100.0).at(75.0), 1e-3f)
+        val c = two.copy(clips = listOf(two.clips[0].copy(fadeInUs = 1, fadeOutUs = 2))).splitClip(S).clips
+        assertEquals(listOf(1L to 0L, 0L to 2L), c.map { it.fadeInUs to it.fadeOutUs })
+    }
+
     @Test fun slideKeepsCutPoints() {
         val a = AudioClip(mediaId = "s", startUs = S, inUs = 2 * S, outUs = 5 * S)
         val b = a.slide(100 * S, 8 * S)

@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.redits.caption.Fonts
 import com.redits.data.Store
+import com.redits.ml.Kind
 import com.redits.ml.Models
 import com.redits.model.*
 import com.redits.ui.*
@@ -119,30 +120,37 @@ private fun AdjustPanel(e: Editor) {
 @Composable
 private fun VolumePanel(e: Editor) {
     val s = e.sound ?: return
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconBtn(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (s.muted) "Unmute" else "Mute", Modifier.padding(start = 8.dp)) { e.setSound(muted = !s.muted); e.end() }
-        SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v) }
+    val most = (s.durationUs / 1e6f).coerceIn(.1f, 10f)
+    fun shown(us: Long) = if (us == 0L) "Off" else "%.1f s".format(us / 1e6)
+    fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBtn(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (s.muted) "Unmute" else "Mute", Modifier.padding(start = 8.dp)) { e.setSound(muted = !s.muted); e.end() }
+            SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v) }
+        }
+        SlideRow("Fade in", s.fadeInUs / 1e6f, 0f..most, shown(s.fadeInUs), done = e::end) { e.fade(fadeIn = us(it)) }
+        SlideRow("Fade out", s.fadeOutUs / 1e6f, 0f..most, shown(s.fadeOutUs), done = e::end) { e.fade(fadeOut = us(it)) }
     }
 }
 
 @Composable
 private fun VoicePanel(e: Editor) {
     val s = e.sound ?: return
-    val media by Store.media.collectAsState()
     val jobs by Jobs.running.collectAsState()
     val set by Store.settings.collectAsState()
     val job = jobs["voice:${s.mediaId}"]
-    val ready = media[s.mediaId]?.hasVoice == true
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Scroller {
             Chip("Original", !s.voiceOnly) { e.setSound(voice = false); e.end() }
-            Chip("Voice only", s.voiceOnly) { if (ready) { e.setSound(voice = true); e.end() } else if (job == null) e.isolate(set.voiceModel) }
+            Chip("Voice only", s.voiceOnly) { if (!s.voiceOnly) e.voiceOnly() }
             job?.let { Progress(it.progress, 26.dp); IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(it.key) } }
         }
         Scroller {
-            Models.voice.forEach { m -> Chip(m.label, set.voiceModel == m.id) { Store.setSettings { it.copy(voiceModel = m.id) } } }
-            if (ready && job == null) Chip("Redo", false) { e.isolate(set.voiceModel) }
+            Chip("Cut only", set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = true) } }
+            Chip("Whole file", !set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = false) } }
+            if (s.voiceOnly && job == null) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.voiceOnly(redo = true) }
         }
+        Chips(Models.voice.map { it.id to "${it.label}  ${megabytes(it.bytes)}" }, set.voiceModel) { v -> Store.setSettings { it.copy(voiceModel = v) } }
     }
 }
 
@@ -229,8 +237,8 @@ private fun CaptionsPanel(e: Editor) {
             Pill("Add text", icon = Icons.Rounded.Add, filled = false) { e.addCaption() }
         }
         Chips(Listen.entries.map { it to it.label }, from) { from = it }
-        Chips(Models.speech.map { it.id to it.label }, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
-        if (set.speechModel != "parakeet-v3") Chips(Languages, set.language) { v -> Store.setSettings { it.copy(language = v) } }
+        Chips(Models.speech.map { it.id to "${it.label}  ${megabytes(it.bytes)}" }, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
+        if (Models.find(set.speechModel)?.kind == Kind.WHISPER) Chips(Languages, set.language) { v -> Store.setSettings { it.copy(language = v) } }
         SlideRow("Words", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
         if (some) Scroller { Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) } }
     }

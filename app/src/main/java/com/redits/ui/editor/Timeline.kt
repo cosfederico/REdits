@@ -611,6 +611,7 @@ private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, r: Rows, d: F
 private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: Float, top: Float, h: Float, d: Float, zoom: Float, color: Color, px: (Double) -> Float) {
     val step = 3 * d
     val gain = dbToGain(s.gainDb)
+    val fade = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble())
     val perPx = 1e6 / zoom / d
     val x0 = px(startUs.toDouble())
     val points = ArrayList<Offset>()
@@ -621,7 +622,7 @@ private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: F
         val b = max(a + 1, ((s.inUs + (x + step - x0) * perPx) / 1e6 * WAVE_RATE).toInt())
         var m = 0
         for (i in max(a, 0) until min(b, w.size)) m = max(m, w[i].toInt())
-        val half = max(.5f * d, min(1f, m / 127f * gain) * h / 2)
+        val half = max(.5f * d, min(1f, m / 127f * gain * if (fade.none) 1f else fade.at((x - x0) * perPx)) * h / 2)
         points += Offset(x, top + h / 2 - half); points += Offset(x, top + h / 2 + half)
         x += step
     }

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -126,8 +129,11 @@ fun Scroller(modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Composable
 )
 
 @Composable
-fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, pick: (T) -> Unit) =
-    Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value) { pick(v) } } }
+fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, pick: (T) -> Unit) {
+    val chosen = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) { chosen.bringIntoView() }
+    Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier) { pick(v) } } }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

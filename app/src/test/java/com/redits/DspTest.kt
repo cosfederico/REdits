@@ -1,6 +1,7 @@
 package com.redits
 
 import com.redits.audio.*
+import com.redits.ml.VoiceIsolator
 import com.redits.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,6 +11,8 @@ import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import kotlin.math.*
 import kotlin.random.Random
+
+private const val S = 1_000_000L
 
 class DspTest {
     @Test fun fftMatchesDftAndInverts() {
@@ -81,6 +84,33 @@ class DspTest {
         assertTrue(after.all { abs(it - after[0]) < 1e-3 })
         s.zip(g).forEach { (l, x) -> if (x != null) assertTrue(l.peakDb + x <= -1f + 1e-3) }
         assertNull(g[3])
+    }
+
+    private fun constant(frames: Int, v: Int) = File.createTempFile("pcm", null).apply {
+        deleteOnExit()
+        writeBytes(ByteBuffer.allocate(frames * 4).order(ByteOrder.LITTLE_ENDIAN).apply { repeat(frames * 2) { putShort(v.toShort()) } }.array())
+    }
+
+    @Test fun mixerFades() {
+        val pcm = Pcm(constant(RATE, 16384))
+        val p = Project(name = "p", clips = listOf(Clip("a", "m", 0, S), Clip("b", "m", 0, S, fadeInUs = S / 2, fadeOutUs = S / 4)))
+        val out = FloatArray(RATE * 4)
+        Mixer { _, _ -> pcm }.mix(p, 0, RATE * 2, out)
+        fun at(s: Double) = out[(s * RATE).toInt() * 2]
+        assertEquals(.5f, at(.99), 1e-4f); assertEquals(0f, at(1.0), 1e-4f)
+        assertEquals(.35355f, at(1.25), 1e-3f); assertEquals(.5f, at(1.6), 1e-4f); assertEquals(.35355f, at(1.875), 1e-3f)
+        // The same whatever block size asks for it
+        val part = FloatArray(200); Mixer { _, _ -> pcm }.mix(p, 60_000, 100, part)
+        for (i in 0 until 200) assertEquals(out[120_000 + i], part[i], 0f)
+    }
+
+    @Test fun patchBlendsOnlyAtSeams() {
+        val file = constant(48_000, 1000)
+        VoiceIsolator.patch(file, constant(24_000, 5000), 12_000, 24_000, head = true, tail = false)
+        val d = Pcm(file).data
+        assertEquals(1000, d[11_999 * 2].toInt()); assertEquals(1000, d[12_000 * 2].toInt())
+        assertEquals(3000.0, d[12_480 * 2].toDouble(), 10.0)
+        assertEquals(5000, d[12_960 * 2].toInt()); assertEquals(5000, d[35_999 * 2 + 1].toInt()); assertEquals(1000, d[36_000 * 2].toInt())
     }
 
     @Test fun mixerIsSampleAccurate() {

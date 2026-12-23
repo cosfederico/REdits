@@ -47,6 +47,7 @@ data class Settings(
     val wordsPerCaption: Int = 5,
     val template: String? = null,
     val voiceModel: String = "kim-vocal-2",
+    val voiceCutOnly: Boolean = true,
     val threads: Int = 4,
     val targetLufs: Float = -14f,
     val country: String = "",
