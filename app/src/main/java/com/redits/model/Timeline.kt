@@ -231,10 +231,11 @@ fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {
 
 /**
  * Re-cuts captions into phrases of at most [maxWords] that satisfy [fits], also breaking at sentence ends and pauses.
- * Captions with their own style never merge into others.
+ * Captions with their own style never merge into others. Phrases stay as [linger] says.
  */
-fun CaptionTrack.autoSplit(maxWords: Int, fits: (List<Word>, CaptionStyle?) -> Boolean): CaptionTrack {
+fun CaptionTrack.autoSplit(maxWords: Int, holdUs: Long = 0, limitUs: Long = Long.MAX_VALUE, fits: (List<Word>, CaptionStyle?) -> Boolean): CaptionTrack {
     val out = mutableListOf<Caption>()
+    val kept = mutableMapOf<String, Long>()
     var i = 0
     while (i < items.size) {
         var j = i
@@ -245,10 +246,10 @@ fun CaptionTrack.autoSplit(maxWords: Int, fits: (List<Word>, CaptionStyle?) -> B
             out += Caption(startUs = p.first().startUs, endUs = maxOf(p.last().endUs, p.first().startUs + MIN_CAPTION_US), words = p, style = group[0].style)
         }
         // An end the user dragged past the last word stays
-        group.last().let { g -> out.lastOrNull()?.let { if (g.words.isNotEmpty() && it.words.last().id == g.words.last().id) out[out.lastIndex] = it.copy(endUs = maxOf(it.endUs, ends.getValue(it.words.last().id))) } }
+        group.last().let { g -> out.lastOrNull()?.let { if (g.words.isNotEmpty() && it.words.last().id == g.words.last().id) kept[it.id] = ends.getValue(it.words.last().id) } }
         i = j + 1
     }
-    return copy(items = out.withoutOverlap())
+    return copy(items = out.withoutOverlap().linger(holdUs, limitUs).map { it.copy(endUs = maxOf(it.endUs, kept[it.id] ?: 0)) }.withoutOverlap())
 }
 
 fun phrases(words: List<Word>, maxWords: Int, fits: (List<Word>) -> Boolean = { true }): List<List<Word>> {
@@ -299,27 +300,35 @@ fun Caption.retext(text: String): Caption {
     return copy(words = out.filterNotNull())
 }
 
-/** Pulls caption edges onto the nearest marker. Edges shared by two captions stay shared. */
-fun CaptionTrack.snapTo(markers: List<Marker>, range: Long, only: String? = null, min: Long = MIN_CAPTION_US): CaptionTrack {
-    val out = items.toMutableList()
-    fun mine(i: Int) = i in out.indices && (only == null || out[i].id == only)
-    for (i in out.indices) {
-        val prev = out.getOrNull(i - 1)
-        val joined = prev != null && prev.endUs == out[i].startUs
-        if (mine(i)) markers.nearest(out[i].startUs, range)?.us?.let { m ->
-            val lo = if (joined) prev!!.startUs + min else prev?.endUs ?: 0L
-            if (m >= lo && m <= out[i].endUs - min) {
-                out[i] = out[i].copy(startUs = m)
-                if (joined) out[i - 1] = prev!!.copy(endUs = m)
-            }
-        }
-        val next = out.getOrNull(i + 1)
-        if (mine(i) && (next == null || next.startUs != out[i].endUs || !mine(i + 1))) markers.nearest(out[i].endUs, range)?.us?.let { m ->
-            if (m >= out[i].startUs + min && m <= (next?.startUs ?: Long.MAX_VALUE)) out[i] = out[i].copy(endUs = m)
-        }
-    }
-    return copy(items = out)
+/** Latest moment a word that starts at [startUs] can plausibly still be heard. */
+fun longest(startUs: Long, text: String): Long = startUs + 1_000_000 + 90_000L * text.length
+
+/** Lets phrases stay for up to [holdUs] after their last word, but not into the next one or past [limitUs]. Holes too short to notice close anyway. */
+fun List<Caption>.linger(holdUs: Long, limitUs: Long): List<Caption> = mapIndexed { i, c ->
+    val next = getOrNull(i + 1)?.startUs ?: limitUs
+    c.copy(endUs = maxOf(c.endUs, if (next - c.endUs <= maxOf(holdUs, 250_000)) next else c.endUs + holdUs))
 }
+
+/**
+ * Where the end of caption [i] may land when it snaps: up to [range] away, not inside its last word nor over the next caption.
+ * Null when the next one follows directly ([touch] or closer), as moving a shared edge would shift its words.
+ */
+fun CaptionTrack.reach(i: Int, range: Long, touch: Long): LongRange? {
+    val c = items[i]
+    val next = items.getOrNull(i + 1)?.startUs ?: Long.MAX_VALUE
+    if (next - c.endUs <= touch) return null
+    val spoken = c.words.lastOrNull()?.let { minOf(it.endUs, longest(it.startUs, it.text), c.endUs) } ?: c.startUs
+    return maxOf(c.endUs - range, spoken, c.startUs + MIN_CAPTION_US)..minOf(c.endUs + range, next)
+}
+
+fun CaptionTrack.landing(i: Int, markers: List<Marker>, range: Long, touch: Long): Long? {
+    val r = reach(i, range, touch) ?: return null
+    return markers.filter { it.us in r }.minByOrNull { abs(it.us - items[i].endUs) }?.us
+}
+
+/** Pulls the ends of phrases onto the nearest marker. Starts and words never move. */
+fun CaptionTrack.snapEnds(markers: List<Marker>, range: Long, touch: Long, only: String? = null): CaptionTrack =
+    copy(items = items.mapIndexed { i, c -> if (only != null && c.id != only) c else landing(i, markers, range, touch)?.let { c.copy(endUs = it) } ?: c })
 
 // ---- Styling
 

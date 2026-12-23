@@ -46,6 +46,8 @@ data class Settings(
     val speechModel: String = "whisper-base",
     val language: String = "",
     val wordsPerCaption: Int = 5,
+    /** How long a caption stays after its last word when nothing follows. */
+    val captionHoldMs: Int = 2000,
     val template: String? = null,
     val voiceModel: String = "kim-vocal-2",
     val voiceCutOnly: Boolean = true,

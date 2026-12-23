@@ -374,7 +374,7 @@ class Editor(private val context: Context, start: Project) {
 
     private fun fits(t: CaptionTrack, w: List<Word>, s: CaptionStyle?) = CaptionPainter.fits(t, w, s, project.width, project.height)
 
-    fun autoSplit(words: Int) = track { t -> t.autoSplit(words) { w, s -> fits(t, w, s) } }
+    fun autoSplit(words: Int) = track { t -> t.autoSplit(words, Store.settings.value.captionHoldMs * 1000L, project.durationUs) { w, s -> fits(t, w, s) } }
 
     fun addCaption() {
         val t = now
@@ -413,10 +413,28 @@ class Editor(private val context: Context, start: Project) {
         select(Sel.OfCaption(c.id, w.id))
     }
 
+    /** Short message over the player. */
+    var notice by mutableStateOf<Notice?>(null); private set
+    class Notice(val text: String)
+    fun say(text: String?) { notice = text?.let(::Notice) }
+
+    /** Moves only ends of phrases, so the timing of words is safe. */
     fun snapCaptions(to: SnapTo, all: Boolean) {
         val m = project.markers(Store.media.value, to)
         val only = if (all) null else caption?.id ?: return
-        track { it.snapTo(m, Store.settings.value.snapWindowMs * 1000L, only, project.frameUs * 2) }
+        val range = Store.settings.value.snapWindowMs * 1000L
+        val old = project.captions
+        val new = old.snapEnds(m, range, project.frameUs, only)
+        val moved = new.items.zip(old.items).count { (a, b) -> a.endUs != b.endUs }
+        if (moved > 0) track { new }
+        val ends = old.items.indices.filter { (only == null || old.items[it].id == only) && old.reach(it, range, project.frameUs) != null }
+        say(when {
+            moved == 1 -> "1 caption snapped"
+            moved > 1 -> "$moved captions snapped"
+            ends.isEmpty() -> "No gap after a phrase"
+            ends.any { old.landing(it, m, range, project.frameUs) != null } -> "Already snapped"
+            else -> "Nothing in reach to snap to"
+        })
     }
 
     fun transcribe(from: Listen) {
@@ -442,8 +460,7 @@ class Editor(private val context: Context, start: Project) {
                         .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w) }.withoutOverlap()
                         // Times are estimates; running past the last sound would add black frames at the end
                         .filter { it.startUs < q0.soundUs }.map { it.copy(endUs = minOf(it.endUs, q0.soundUs)) }
-                    // Short holes between phrases would only flicker
-                    q.copy(items = items.mapIndexed { i, c -> items.getOrNull(i + 1)?.takeIf { it.startUs - c.endUs in 1..250_000 }?.let { c.copy(endUs = it.startUs) } ?: c })
+                    q.copy(items = items.linger(set.captionHoldMs * 1000L, q0.soundUs))
                 } }
             }
         }

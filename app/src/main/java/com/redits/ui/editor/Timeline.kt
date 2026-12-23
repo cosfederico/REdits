@@ -105,6 +105,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     val scope = rememberCoroutineScope()
     val texts = rememberTextMeasurer(256)
     val position by e.player.position.collectAsState()
+    val settings by Store.settings.collectAsState()
     val thumbs = remember { LruCache<Pair<String, Int>, ImageBitmap>(300) }
     val add by rememberUpdatedState(onAdd)
 
@@ -477,6 +478,15 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 block(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d, Tone.Caption.copy(alpha = if (on) 1f else 0.55f)) { l, w ->
                     label(texts, c.text, l, r.capTop, w, r.capH, d, if (c.style != null && !sync) Tone.Scene else Color.White)
                 }
+            }
+            // Where the ends of phrases would look for something to snap to, and what they would take
+            if (e.panel == Panel.SNAP) p.captions.items.forEachIndexed { i, c ->
+                val area = p.captions.reach(i, settings.snapWindowMs * 1000L, p.frameUs) ?: return@forEachIndexed
+                if (!seen(area.first, area.last)) return@forEachIndexed
+                val l = px(area.first.toDouble()); val w = px(area.last.toDouble()) - l
+                drawRect(Tone.Scene.copy(alpha = .14f), Offset(l, r.capTop), Size(w, r.bottom - r.capTop))
+                drawRect(Tone.Scene.copy(alpha = .3f), Offset(l, r.capTop), Size(w, r.capH))
+                p.captions.landing(i, e.markers, settings.snapWindowMs * 1000L, p.frameUs)?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.capTop), Offset(x, r.bottom), 2 * d) }
             }
             e.caption?.let { c ->
                 c.words.forEach { w ->
