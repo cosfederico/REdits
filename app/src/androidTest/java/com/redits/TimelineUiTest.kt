@@ -18,6 +18,7 @@ import com.redits.data.probe
 import com.redits.model.*
 import com.redits.ui.REditsTheme
 import com.redits.ui.editor.Editor
+import com.redits.ui.editor.Panel
 import com.redits.ui.editor.Sel
 import com.redits.ui.editor.Timeline
 import org.junit.After
@@ -57,7 +58,7 @@ class TimelineUiTest {
         inst.waitForIdleSync(); SystemClock.sleep(400)
     }
 
-    @After fun close() { scene.onActivity { e.close(); Store.deleteProject("test-ui") }; scene.close(); SystemClock.sleep(500) }
+    @After fun close() { scene.onActivity { e.close(); Store.deleteProject("test-ui"); Store.deleteMedia("test-song") }; scene.close(); SystemClock.sleep(500) }
 
     // Row centres with captions, before and after a caption is selected
     private val captionY get() = 40 * d
@@ -94,6 +95,58 @@ class TimelineUiTest {
     @Test fun scrollMovesPlayhead() {
         drag(mid + 100, clipY, mid + 100 - 120 * d)
         assertEquals(2.0, e.player.position.value / 1e6, .25)
+    }
+
+    /** Scrolls by exactly [us]; the first step is the one that passes the touch slop and does not count. */
+    private fun scroll(us: Long) {
+        val t = SystemClock.uptimeMillis(); val x0 = mid + 100 * d; val x1 = x0 - 20 * d; val y = clipY
+        send(t, MotionEvent.ACTION_DOWN, x0 to y); send(t, MotionEvent.ACTION_MOVE, x1 to y); SystemClock.sleep(100)
+        for (i in 1..12) { SystemClock.sleep(16); send(t, MotionEvent.ACTION_MOVE, x1 - us / 1e6f * 60 * d * i / 12 to y) }
+        SystemClock.sleep(120)
+        send(t, MotionEvent.ACTION_UP, x1 - us / 1e6f * 60 * d to y); SystemClock.sleep(500); inst.waitForIdleSync()
+    }
+
+    @Test fun playheadStaysOnFramesAndSnaps() {
+        scroll(1_310_000)
+        assertEquals(e.project.toFrame(1_310_000), e.player.position.value)
+        scene.onActivity { e.player.seek(1_000_000) }
+        // 2 dp short of the video cut at 2 s
+        scroll(970_000)
+        assertEquals(2 * S, e.player.position.value)
+        scene.onActivity { e.edit { it.copy(snap = it.snap.copy(on = false)) }; e.player.seek(1_000_000) }
+        scroll(970_000)
+        assertEquals(e.project.toFrame(1_970_000), e.player.position.value)
+    }
+
+    /** Puts one song under the clips and selects it. Its row is in the middle of [songY]. */
+    private fun song(inUs: Long, outUs: Long, vararg beats: Long) {
+        Store.save(Media("test-song", "", "s", false, 6 * S, beats = beats.toList(), song = Song("s", "s", "")))
+        scene.onActivity { e.edit { it.copy(audio = listOf(AudioClip("m", "test-song", 0, inUs, outUs, markers = MarkerMode.BEATS))) }; e.select(Sel.OfAudio("m")) }
+        inst.waitForIdleSync()
+    }
+    private val songY get() = 141 * d
+
+    @Test fun beatInsideMovedSongMeetsCut() {
+        song(0, 2_500_000, 700_000, 2_300_000)
+        // Brings the first beat 3 dp short of the cut at 2 s, where neither end is near anything
+        drag(x(S), songY, x(S) + 1.25f * 60 * d)
+        assertEquals(1_300_000, e.project.audio[0].startUs)
+    }
+
+    @Test fun beatInsideSlidSongMeetsCut() {
+        song(500_000, 2_500_000, 2_300_000)
+        scene.onActivity { e.open(Panel.SLIDE) }
+        drag(x(S), songY, x(S) + .17f * 60 * d)
+        val a = e.project.audio[0]
+        assertEquals(0, a.startUs); assertEquals(300_000, a.inUs); assertEquals(2_300_000, a.outUs)
+    }
+
+    @Test fun cutInsideTrimmedClipMeetsBeat() {
+        song(0, 2_500_000, 1_200_000)
+        tap(x(2 * S), clipY)
+        // The cut at 2 s ends up 2 dp after the beat at 1.2 s
+        drag(x(0) - 6 * d, clipY, x(0) - 6 * d + .77f * 60 * d)
+        assertEquals(800_000, e.project.clips[0].inUs)
     }
 
     @Test fun trimSnapsToVideoCut() {

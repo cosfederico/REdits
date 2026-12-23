@@ -150,6 +150,20 @@ class TimelineTest {
         assertEquals(t.items, word.unify(CaptionStyle()).items)
     }
 
+    @Test fun crowdedMarkersLeaveRoom() {
+        val m = listOf(0L, 400_000L, 3_000_000L).map { Marker(it, MarkerKind.BEAT) }
+        assertEquals(400_000L, m.pull(320_000, S)?.us)
+        assertNull(m.pull(200_000, S))
+        assertEquals(3_000_000L, m.pull(3_100_000, 150_000)?.us)
+        assertNull(m.pull(3_200_000, 150_000))
+    }
+
+    @Test fun closestPointDecidesAlignment() {
+        val m = listOf(1_000_000L, 2_000_000L).map { Marker(it, MarkerKind.CUT) }
+        assertEquals(Fit(-20_000, 2_000_000), m.align(listOf(950_000, 1_400_000, 2_020_000), 100_000))
+        assertNull(m.align(listOf(1_400_000), 100_000))
+    }
+
     @Test fun markersFollowTrimAndSensitivity() {
         val media = mapOf(
             "m" to Media("m", "", "", true, 20 * S, scenes = listOf(S, 11 * S, 15 * S)),

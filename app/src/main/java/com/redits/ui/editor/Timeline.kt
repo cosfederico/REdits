@@ -1,6 +1,7 @@
 package com.redits.ui.editor
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.AnimationState
@@ -17,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,7 +124,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         val p = e.project
         return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down)
     }
+    var ticked by remember { mutableLongStateOf(0L) }
     fun tick(strong: Boolean = false) {
+        // Racing past a row of beats should not turn into a buzz
+        val now = SystemClock.uptimeMillis()
+        if (!strong && now - ticked < 60) return
+        ticked = now
         if (Store.settings.value.haptics) view.performHapticFeedback(if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.CLOCK_TICK)
     }
 
@@ -184,6 +191,22 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         return m ?: p.toFrame(t)
     }
 
+    fun stick(f: Fit?): Fit? {
+        if (f != null && f.at != stuck) tick()
+        stuck = f?.at
+        return f
+    }
+
+    fun reach(dp: Int) = (dp / e.zoom * 1e6).toLong()
+    fun align(marks: List<Marker>, points: List<Long>, dp: Int): Fit? = if (e.project.snap.on) marks.align(points, reach(dp)) else null
+
+    /** Frame the playhead stops at for a view scrolled to [us]. */
+    fun park(us: Double): Long {
+        val m = if (e.project.snap.on) e.markers.pull(us.toLong(), reach(6)) else null
+        stick(m?.let { Fit(0, it.us) })
+        return e.project.toFrame(m?.us ?: us.toLong())
+    }
+
     suspend fun AwaitPointerEventScope.drag(startX: Float, scroll: Boolean = true, move: (x: Float) -> Unit) {
         var x = startX
         var armed = false
@@ -243,14 +266,17 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         held = view0
                         if (h.edge < 0) {
                             val scenes = m?.scenes.orEmpty().map { Marker(it, MarkerKind.SCENE) }
+                            // What moves along with the start: the cuts in the footage and the end of the clip
+                            val beats = fixed.filter { it.kind == MarkerKind.BEAT }
+                            val inside = (if (p0.snap.scenes) m?.scenes.orEmpty().filter { it < c.outUs } else emptyList()) + c.outUs
                             drag(start.x, scroll = false) { x ->
                                 // The start is pinned on the timeline, so the view follows the finger instead
                                 val moved = (x - start.x) / d / e.zoom * 1e6
                                 val want = c.inUs + moved
                                 val near = if (p0.snap.on && p0.snap.scenes) scenes.nearest(want.toLong(), (9 / e.zoom * 1e6).toLong())?.us else null
-                                if (near != null && near != stuck) tick(); stuck = near
+                                val fit = stick(if (near != null) Fit(0, s) else align(beats, inside.filter { it > want }.map { s + it - want.toLong() }, 5))
                                 val out = c.outUs
-                                val to = (near ?: (out - p0.toFrame((out - want).toLong()))).coerceIn(0, out - p0.frameUs)
+                                val to = (near ?: (out - p0.toFrame((out - want).toLong() + (fit?.shift ?: 0)))).coerceIn(0, out - p0.frameUs)
                                 held = view0 - (to - c.inUs)
                                 e.trimClip(c.id, to, out)
                                 e.player.seek(s)
@@ -288,16 +314,21 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         }
                         if (beyondSlop(start) == true) {
                             val from = usAt(start.x)
+                            val (beats, cuts) = marks.partition { it.kind == MarkerKind.BEAT }
+                            fun times(q: AudioClip) = if (p0.snap.beats) media[q.mediaId]?.let(q::beatTimes).orEmpty() else emptyList()
+                            // Cuts and the playhead pull stronger than the beats of other songs, which are everywhere
+                            fun inside(q: AudioClip) = times(q).let { t -> align(cuts, t, 5) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), t, 5) ?: align(beats, t, 3) }
                             drag(start.x, scroll = e.panel != Panel.SLIDE) { x ->
-                                val moved = usAt(x) - from
+                                val moved = (usAt(x) - from).toLong()
+                                val free = if (e.panel == Panel.SLIDE) a.slide(-moved, length) else a.copy(startUs = max(0L, a.startUs + moved))
+                                val ends = listOf(free.startUs, free.endUs)
+                                val fit = stick(
+                                    if (e.panel == Panel.SLIDE) inside(free)
+                                    else align(marks, ends, 9) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), ends, 9) ?: inside(free),
+                                )
                                 e.updateAudio {
-                                    if (e.panel == Panel.SLIDE) a.slide(-moved.toLong(), length)
-                                    else {
-                                        val s = snap(a.startUs + moved, marks)
-                                        val t = snap(a.endUs + moved, marks)
-                                        val byEnd = marks.any { it.us == t } && marks.none { it.us == s }
-                                        a.copy(startUs = max(0L, if (byEnd) t - a.durationUs else s))
-                                    }
+                                    if (e.panel == Panel.SLIDE) free.slide(-(fit?.shift ?: 0), length)
+                                    else free.copy(startUs = max(0L, if (fit != null) free.startUs + fit.shift else p0.toFrame(free.startUs)))
                                 }
                             }
                             release()
@@ -379,7 +410,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                     return@awaitEachGesture
                 }
                 val speed = VelocityTracker()
-                held = position.toDouble()
+                // The finger moves on evenly while the playhead goes from frame to frame
+                var free = position.toDouble()
                 var multi = false
                 var vertical: Boolean? = null
                 var lastMove = 0L
@@ -401,23 +433,26 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         else if (!multi) {
                             speed.addPosition(c.uptimeMillis, c.position)
                             if (delta.x != 0f) lastMove = c.uptimeMillis
-                            held = (held!! - delta.x / d / e.zoom * 1e6).coerceIn(0.0, e.project.durationUs.toDouble())
-                            e.player.seek(held!!.toLong())
+                            free = (free - delta.x / d / e.zoom * 1e6).coerceIn(0.0, e.project.durationUs.toDouble())
+                            e.player.seek(park(free))
                         }
                     }
                     ev.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
                 val v = if (multi || vertical == true || lifted - lastMove > 60) 0f else -speed.calculateVelocity().x / d / e.zoom
-                if (abs(v) < 0.5f) { held = null; return@awaitEachGesture }
+                stuck = null
+                if (abs(v) < 0.5f) return@awaitEachGesture
                 fling = scope.launch {
-                    val base = position
+                    val base = e.player.position.value
                     AnimationState(0f, v).animateDecay(exponentialDecay(1.6f)) {
                         val t = base + (value * 1e6).toLong()
                         e.player.seek(t)
                         if (t < 0 || t > e.project.durationUs) cancelAnimation()
                     }
+                    held = e.player.position.value.toDouble()
+                    e.player.seek(park(held!!))
+                    release()
                 }
-                held = null
             }
         },
     ) {
@@ -513,8 +548,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
             }
         }
 
-        stuck?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.ruler), Offset(x, size.height), 1.5f * d) }
         drawLine(Color.White, Offset(size.width / 2, r.ruler - 4 * d), Offset(size.width / 2, size.height), 2 * d)
+        stuck?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.ruler - 4 * d), Offset(x, size.height), 2 * d) }
     }
 }
 

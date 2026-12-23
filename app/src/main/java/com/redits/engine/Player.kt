@@ -24,7 +24,7 @@ import kotlin.math.abs
 /** Peak level per channel (1 = full scale) and whether it went over since playback began. */
 data class Level(val left: Float = 0f, val right: Float = 0f, val clipped: Boolean = false)
 
-/** Real-time preview. Sound is the clock; the picture shows whichever frame that clock is on. */
+/** Real-time preview. Sound is the clock; the picture shows whichever frame that clock is on. [position] is always the start of a frame. */
 class Player(private val context: Context, @Volatile private var project: Project) {
     private class Sound(val track: AudioTrack, val startFrame: Long) { @Volatile var stop = false }
 
@@ -47,6 +47,8 @@ class Player(private val context: Context, @Volatile private var project: Projec
 
     fun update(p: Project, uncroppedClip: String? = null) {
         project = p
+        // Another frame rate has other frames
+        if (!_playing.value) _position.value = p.toFrame(_position.value)
         uncropped = uncroppedClip
         redraw()
     }
@@ -63,7 +65,7 @@ class Player(private val context: Context, @Volatile private var project: Projec
     fun seek(us: Long) {
         val resume = _playing.value
         if (resume) pause()
-        _position.value = us.coerceIn(0, project.durationUs)
+        _position.value = project.toFrame(us.coerceIn(0, project.durationUs))
         redraw()
         if (resume) play()
     }
@@ -88,7 +90,7 @@ class Player(private val context: Context, @Volatile private var project: Projec
 
     fun pause() {
         val s = sound ?: return
-        _position.value = clock(s).coerceIn(0, project.durationUs)
+        _position.value = project.let { it.frameToUs(it.frameAt(clock(s).coerceIn(0, it.durationUs))) }
         s.stop = true
         sound = null
         _playing.value = false
@@ -169,7 +171,7 @@ class Player(private val context: Context, @Volatile private var project: Projec
             val us = if (s != null) clock(s) else _position.value
             if (s != null && us >= p.durationUs) {
                 pause()
-                _position.value = if (loop) 0L else p.durationUs
+                _position.value = if (loop) 0L else p.toFrame(p.durationUs)
                 if (loop) play()
                 continue
             }
@@ -185,7 +187,7 @@ class Player(private val context: Context, @Volatile private var project: Projec
                 frames.closeSources()
             } else Thread.sleep(5)
             last = frame
-            if (s != null && s === sound) _position.value = us
+            if (s != null && s === sound) _position.value = p.frameToUs(frame)
         }
         frames.release()
         window?.let(egl::destroy)

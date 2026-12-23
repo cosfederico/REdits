@@ -147,6 +147,21 @@ fun List<Marker>.nearest(us: Long, range: Long): Marker? {
     return listOfNotNull(getOrNull(i - 1), getOrNull(i)).filter { abs(it.us - us) <= range }.minByOrNull { abs(it.us - us) }
 }
 
+/** [nearest] for something that moves freely: between crowded markers half of the way stays without pull. */
+fun List<Marker>.pull(us: Long, range: Long): Marker? {
+    val i = binarySearchBy(us) { it.us }
+    if (i >= 0) return this[i]
+    val a = getOrNull(-i - 2); val b = getOrNull(-i - 1)
+    return nearest(us, if (a != null && b != null) minOf(range, (b.us - a.us) / 4) else range)
+}
+
+/** Moving by [shift] puts something exactly on the marker [at]. */
+data class Fit(val shift: Long, val at: Long)
+
+/** Smallest move within [range] that brings one of [points] onto a marker. */
+fun List<Marker>.align(points: List<Long>, range: Long): Fit? =
+    points.mapNotNull { p -> nearest(p, range)?.let { Fit(it.us - p, it.us) } }.minByOrNull { abs(it.shift) }
+
 // ---- Captions
 
 fun Caption.shift(d: Long): Caption =
