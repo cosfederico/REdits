@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -71,6 +73,10 @@ import kotlinx.coroutines.delay
 @Composable
 fun MusicSheet(close: () -> Unit, use: (String) -> Unit) = Sheet(close) { MusicBrowser(Modifier.fillMaxHeight(.92f), use) }
 
+private const val DOWNLOADED = 0
+private const val BOOKMARKED = 1
+private const val SEARCH = 2
+
 /** Library and catalogue. With [use] set, songs can be put into the open project. */
 @Composable
 fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null) {
@@ -80,7 +86,8 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
     val projects by Store.projects.collectAsState()
     val jobs by Jobs.running.collectAsState()
     val songs = media.values.filter { it.song != null }.sortedByDescending { it.song!!.addedAt }
-    var tab by rememberSaveable { mutableIntStateOf(if (songs.isEmpty()) 1 else 0) }
+    val bookmarks by Store.bookmarks.collectAsState()
+    var tab by rememberSaveable { mutableIntStateOf(if (songs.isNotEmpty()) DOWNLOADED else if (bookmarks.isNotEmpty()) BOOKMARKED else SEARCH) }
     var query by rememberSaveable { mutableStateOf("") }
     var found by remember { mutableStateOf<List<Song>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -89,11 +96,11 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
     // Over the open project nothing may keep playing; elsewhere only a full song outlives this screen
     DisposableEffect(Unit) { onDispose { if (use != null || SongPlayer.now?.preview == true) SongPlayer.stop() } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        if (u != null) Music.import(context.applicationContext, u, Importer.name(context, u)) { m -> use?.invoke(m.id) }
+        if (u != null) Music.import(context.applicationContext, u, Importer.name(context, u)) .let { use?.invoke(it) }
     }
 
     LaunchedEffect(tab, query, retry) {
-        if (tab != 1) return@LaunchedEffect
+        if (tab != SEARCH) return@LaunchedEffect
         found = null; failed = false
         if (query.isNotBlank()) delay(400)
         try { found = if (query.isBlank()) Music.charts() else Music.search(query.trim()) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true }
@@ -102,34 +109,37 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
     Column(modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 16.dp, end = if (use == null) 8.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(
-                query, { query = it; if (tab == 0 && songs.isEmpty()) tab = 1 }, Modifier.weight(1f).clip(CircleShape),
+                query, { query = it; if (tab == DOWNLOADED && songs.isEmpty()) tab = SEARCH }, Modifier.weight(1f).clip(CircleShape),
                 placeholder = { Text("Search") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true,
                 trailingIcon = { if (query.isNotEmpty()) IconBtn(Icons.Rounded.Close, "Clear", size = 20.dp) { query = "" } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { tab = 1; focus.clearFocus() },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { tab = SEARCH; focus.clearFocus() },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Tone.Raised, unfocusedContainerColor = Tone.Raised, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
             )
             if (use == null) ActivityButton(Modifier.padding(start = 8.dp))
         }
-        Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Chips(listOf(0 to "Library", 1 to "Browse"), tab, Modifier.weight(1f)) { tab = it }
-            IconBtn(Icons.Rounded.FolderOpen, "Import audio file", Modifier.padding(end = 8.dp)) { open.launch(arrayOf("audio/*")) }
+        Row(Modifier.padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Chips(listOf(DOWNLOADED to "Downloaded", BOOKMARKED to "Bookmarked", SEARCH to "Search"), tab, Modifier.weight(1f)) { tab = it }
+            // Some file managers report ogg files as application
+            Tool(Icons.Rounded.FolderOpen, "Import") { open.launch(arrayOf("audio/*", "application/ogg")) }
         }
+        fun matches(s: Song) = query.isBlank() || "${s.title} ${s.artist}".contains(query.trim(), true)
+        val listed = if (tab == BOOKMARKED) bookmarks.filter(::matches) else found.orEmpty()
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             // Downloads still on their way
-            items(jobs.values.filter { it.key.startsWith("song:") && (tab == 0) }, { it.key }) { j ->
+            items(jobs.values.filter { it.key.startsWith("song:") && tab == DOWNLOADED }, { it.key }) { j ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(52.dp).background(Tone.Raised, RoundedCornerShape(8.dp)), Alignment.Center) { Progress(j.progress, 28.dp) }
                     Text(j.title, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     IconBtn(Icons.Rounded.Close, "Cancel", size = 20.dp) { Jobs.cancel(j.key) }
                 }
             }
-            if (tab == 0) items(songs.filter { query.isBlank() || "${it.song!!.title} ${it.song.artist}".contains(query.trim(), true) }, { it.id }) { m ->
+            if (tab == DOWNLOADED) items(songs.filter { matches(it.song!!) }, { it.id }) { m ->
                 val used = projects.filter { m.id in it.mediaIds() }
                 SongRow(m.song!!, m.uri, m.durationUs, used.joinToString { it.name }, { if (use != null) use(m.id) else SongPlayer.full(m.song, m.uri) }) {
                     if (use != null) IconBtn(Icons.Rounded.Add, "Add") { use(m.id) } else IconBtn(Icons.Rounded.DeleteOutline, "Delete", tint = Tone.Dim) { remove = m }
                 }
             } else {
-                items(found.orEmpty(), { it.trackId }) { s ->
+                items(listed, { it.trackId }) { s ->
                     val id = Music.id(s)
                     val get = { Music.download(context.applicationContext, s); use?.invoke(id); Unit }
                     val file = media[id]?.uri
@@ -140,7 +150,8 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
                 }
                 item {
                     Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) {
-                        if (failed) Pill("Retry", icon = Icons.Rounded.Refresh, filled = false) { retry++ }
+                        if (tab == BOOKMARKED) { if (listed.isEmpty()) Icon(Icons.Rounded.BookmarkBorder, null, Modifier.size(64.dp), tint = Tone.Line) }
+                        else if (failed) Pill("Retry", icon = Icons.Rounded.Refresh, filled = false) { retry++ }
                         else if (found == null) CircularProgressIndicator()
                         else if (found!!.isEmpty()) Text("No results", color = Tone.Dim)
                     }
@@ -172,6 +183,8 @@ private fun SongRow(s: Song, file: String?, us: Long, used: String, tap: (() -> 
             Text(listOf(s.artist, clock(us)).filter { it.isNotEmpty() }.joinToString("  ·  "), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Tone.Dim, style = MaterialTheme.typography.bodySmall)
             if (used.isNotEmpty()) Text(used, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Tone.Audio, style = MaterialTheme.typography.labelSmall)
         }
+        val marked = Store.bookmarks.collectAsState().value.any { it.trackId == s.trackId }
+        IconBtn(if (marked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (marked) "Remove bookmark" else "Bookmark", tint = if (marked) Color.White else Tone.Dim) { Store.toggleBookmark(s) }
         action()
     }
 }

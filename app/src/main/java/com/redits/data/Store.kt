@@ -9,6 +9,7 @@ import com.redits.model.Outline
 import com.redits.model.Project
 import com.redits.model.Reveal
 import com.redits.model.Shadow
+import com.redits.model.Song
 import com.redits.model.Template
 import com.redits.work.Jobs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,16 +71,20 @@ object Store {
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
     private val _media = MutableStateFlow<Map<String, Media>>(emptyMap())
     private val _templates = MutableStateFlow<List<Template>>(emptyList())
+    private val _bookmarks = MutableStateFlow<List<Song>>(emptyList())
     private val _settings = MutableStateFlow(Settings())
     val projects: StateFlow<List<Project>> = _projects
     val media: StateFlow<Map<String, Media>> = _media
     val templates: StateFlow<List<Template>> = _templates
+    /** Newest first. */
+    val bookmarks: StateFlow<List<Song>> = _bookmarks
     val settings: StateFlow<Settings> = _settings
 
     fun init(context: Context) {
         root = context.filesDir
         _settings.value = read(File(root, "settings.json"), Settings.serializer()) ?: Settings()
         _templates.value = read(File(root, "templates.json"), ListSerializer(Template.serializer())) ?: starters
+        _bookmarks.value = read(File(root, "bookmarks.json"), ListSerializer(Song.serializer())).orEmpty()
         _projects.value = dir("projects").listFiles().orEmpty().filter { it.extension == "json" }
             .mapNotNull { read(it, Project.serializer()) }.sortedByDescending { it.modifiedAt }
         _media.value = dir("media").listFiles().orEmpty()
@@ -130,6 +135,8 @@ object Store {
     fun deleteSongs(ids: Set<String>) {
         projects.value.filter { p -> p.audio.any { it.mediaId in ids } }.forEach { p -> save(p.copy(audio = p.audio.filter { it.mediaId !in ids })) }
         ids.forEach(::deleteMedia)
+        // Songs from the phone cannot be downloaded again, so nothing is left to bookmark
+        setBookmarks { l -> l.filter { it.trackId !in ids } }
     }
 
     /** Drops everything made from videos. Those still in a project are analysed again when it opens. */
@@ -167,6 +174,14 @@ object Store {
         _templates.update(f)
         write(File(root, "templates.json"), ListSerializer(Template.serializer()), _templates.value)
     }
+
+    @Synchronized
+    private fun setBookmarks(f: (List<Song>) -> List<Song>) {
+        _bookmarks.update(f)
+        write(File(root, "bookmarks.json"), ListSerializer(Song.serializer()), _bookmarks.value)
+    }
+
+    fun toggleBookmark(s: Song) = setBookmarks { l -> l.filter { it.trackId != s.trackId }.let { if (it.size < l.size) it else listOf(s) + it } }
 
     private fun <T> read(f: File, s: KSerializer<T>): T? = if (!f.isFile) null else
         runCatching { json.decodeFromString(s, f.readText()) }.onFailure { Log.e("Store", "Unreadable ${f.name}", it) }.getOrNull()

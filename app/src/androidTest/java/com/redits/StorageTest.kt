@@ -9,6 +9,7 @@ import com.redits.data.Store
 import com.redits.data.Strip
 import com.redits.data.probe
 import com.redits.model.*
+import com.redits.music.Music
 import com.redits.work.Jobs
 import org.junit.After
 import org.junit.Assert.*
@@ -58,5 +59,37 @@ class StorageTest {
         assertNull(Store.media.value["test-song"])
         val p = Store.project("test-b")!!
         assertEquals(listOf("other"), p.audio.map { it.mediaId }); assertEquals(listOf(clip), p.clips)
+    }
+
+    @Test fun phoneAudioJoinsLibraryAndBookmarks() {
+        val f = File(app.cacheDir, "voice.ogg")
+        inst.context.assets.open("voice.ogg").use { i -> f.outputStream().use(i::copyTo) }
+        val uri = Uri.fromFile(f)
+        val id = Music.import(app, uri, "Voice memo")
+        try {
+            val end = SystemClock.uptimeMillis() + 20_000
+            while (Store.media.value[id]?.peaks == null) { assertTrue("Timed out", SystemClock.uptimeMillis() < end); SystemClock.sleep(50) }
+            val m = Store.media.value.getValue(id)
+            assertEquals("Voice memo", m.song!!.title)
+            // The library owns a copy, so the original may go away
+            assertTrue(Uri.parse(m.uri).path!!.startsWith(Store.mediaDir(id).path))
+            assertEquals(id, Music.id(m.song))
+            assertEquals(id, Music.import(app, uri, "Voice memo"))
+            Store.toggleBookmark(m.song)
+            assertEquals(id, Store.bookmarks.value.first().trackId)
+        } finally { Store.deleteSongs(setOf(id)) }
+        assertTrue(Store.bookmarks.value.none { it.trackId == id })
+    }
+
+    @Test fun bookmarkOutlivesDownloadAndRestart() {
+        val s = Song("test-cat", "Catalogue", "Artist", previewUrl = "x")
+        Store.toggleBookmark(s)
+        try {
+            Store.save(Media(Music.id(s), "", "s", false, 5_000_000, song = s))
+            Store.deleteSongs(setOf(Music.id(s)))
+            Store.init(app)
+            assertEquals(s, Store.bookmarks.value.first())
+        } finally { if (Store.bookmarks.value.any { it.trackId == s.trackId }) Store.toggleBookmark(s) }
+        assertTrue(Store.bookmarks.value.none { it.trackId == s.trackId })
     }
 }
