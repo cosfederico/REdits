@@ -8,6 +8,9 @@ import com.redits.audio.Pcm
 import com.redits.data.*
 import com.redits.ml.*
 import com.redits.model.*
+import com.redits.ui.editor.Editor
+import com.redits.ui.editor.Sel
+import com.redits.work.Jobs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -70,6 +73,31 @@ class ModelTest {
     @Test fun instHq3() = isolate("inst-hq-3")
     @Test fun vocFt() = isolate("voc-ft")
     @Test fun kimVocal2() = isolate("kim-vocal-2")
+
+    @Test fun longerTrimIsolatesOnlyWhatIsMissing() {
+        val before = Store.settings.value
+        val m = load("test-mix", "mix.m4a")
+        Store.mediaFile(m.id, "voice.pcm").delete(); Store.forgetPcm(m.id)
+        Store.setSettings { it.copy(voiceModel = "spleeter", voiceCutOnly = true) }
+        lateinit var e: Editor
+        fun voice() = Store.media.value.getValue(m.id).voice
+        fun until(what: String, ok: () -> Boolean) { val end = System.nanoTime() + 25_000_000_000; while (!ok()) { assertTrue(what, System.nanoTime() < end); Thread.sleep(50) } }
+        try {
+            inst.runOnMainSync {
+                e = Editor(app, Project(id = "test-voice-ui", name = "t", audio = listOf(AudioClip("a", m.id, 0, 6_000_000, 8_000_000))))
+                e.select(Sel.OfAudio("a")); e.voiceOnly()
+            }
+            until("cut") { voice().missing(Span(6_000_000, 8_000_000)).isEmpty() }
+            assertEquals(1, voice().size); assertTrue("${voice()}", voice()[0].from > 5_000_000 && voice()[0].to < 9_000_000)
+            until("idle") { "voice:${m.id}" !in Jobs.running.value }
+            inst.runOnMainSync { e.updateAudio { it.copy(inUs = 2_000_000) }; e.end() }
+            until("extended") { voice().missing(Span(2_000_000, 8_000_000)).isEmpty() }
+            assertTrue("${voice()}", voice()[0].from > 1_000_000)
+        } finally {
+            inst.runOnMainSync { e.close(); Store.deleteProject("test-voice-ui") }
+            Store.setSettings { before }
+        }
+    }
 
     private fun transcribe(id: String, asset: String = "voice.ogg"): List<Word> = runBlocking {
         val v = load("test-$asset", asset)

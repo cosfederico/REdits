@@ -73,14 +73,14 @@ object Models {
         whisper("whisper-tiny", "Whisper Tiny", "clairemcw/sherpa-onnx-whisper-tiny-attention/resolve/c592e68e4eae6ebe0c838a9a89e9e95c048ada63", "tiny", 12938775, 89944699, 60),
         ctc("parakeet-110m-en", "Parakeet 110M English", "sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000-int8", 104337827, 131652171, 9953, 95),
         whisper("whisper-base", "Whisper Base", "clairemcw/sherpa-onnx-whisper-base-attention/resolve/d4a913286986b5d3124ae76eeeb992eb1b679b9b", "base", 29122009, 130804195, -50),
-        whisper("whisper-small", "Whisper Small", "clairemcw/sherpa-onnx-whisper-small-attention/resolve/9a896a02c311676d366ebfda3797753df4153fe2", "small", 112445386, 262482583, 0),
+        whisper("whisper-small", "Whisper Small", "clairemcw/sherpa-onnx-whisper-small-attention/resolve/9a896a02c311676d366ebfda3797753df4153fe2", "small", 112445386, 262482583, -60),
         Model("parakeet-v3", "Parakeet v3", Kind.TDT, listOf(
             ModelFile("$PARAKEET/encoder.int8.onnx", "encoder.onnx", 653312901),
             ModelFile("$PARAKEET/decoder.int8.onnx", "decoder.onnx", 11845274),
             ModelFile("$PARAKEET/joiner.int8.onnx", "joiner.onnx", 6355277),
             ModelFile("$PARAKEET/tokens.txt", "tokens.txt", 93939),
         )),
-        whisper("whisper-turbo", "Whisper Large v3 Turbo", "cohearo/sherpa-onnx-whisper-large-v3-turbo-attention-int8/resolve/2113f27d685916e4963627c86699e3fb1e61470a", "turbo", 674716477, 361152887, 0),
+        whisper("whisper-turbo", "Whisper Large v3 Turbo", "cohearo/sherpa-onnx-whisper-large-v3-turbo-attention-int8/resolve/2113f27d685916e4963627c86699e3fb1e61470a", "turbo", 674716477, 361152887, -35),
     )
 
     private val _ready = MutableStateFlow<Set<String>>(emptySet())
