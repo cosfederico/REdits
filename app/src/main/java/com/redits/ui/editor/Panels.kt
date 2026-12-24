@@ -7,11 +7,14 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -53,11 +57,19 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.redits.audio.Loudness
 import com.redits.data.Store
@@ -67,8 +79,8 @@ import com.redits.ml.Models
 import com.redits.model.*
 import com.redits.ui.*
 import com.redits.work.Jobs
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private fun db(v: Float) = if (v <= -60f) "Off" else "%+.1f dB".format(v)
 fun pct(v: Float) = "${(v * 100).roundToInt()}%"
@@ -356,65 +368,152 @@ fun roomForCaption(e: Editor): Boolean {
     return remember(e) { derivedStateOf { e.project.captionRoom(e.project.toFrame(at.value)) != null } }.value
 }
 
-/** Every caption as an editable line. Enter splits at the cursor, like the button at the top. */
+/** Every caption as an editable line, or as words to highlight. Enter splits at the cursor, like the button at the top. */
 @Composable
-fun LinesSheet(e: Editor) = Sheet({ e.end(); e.open(null) }) { hide ->
+fun LinesSheet(e: Editor) {
+    // What comes after the sheet has slid away
+    var next by remember { mutableStateOf<() -> Unit>({ e.open(null) }) }
+    Sheet({ e.end(); next() }) { hide ->
     val items = e.project.captions.items
     val manager = LocalFocusManager.current
     // Opens at the selected caption or the playhead, with a little of what comes before
     val list = rememberLazyListState((items.indexOfLast { c -> e.caption?.let { it.id == c.id } ?: (c.startUs <= e.now) } - 2).coerceAtLeast(0))
     // Words in front of the cursor, for the caption it is in
     var cursor by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var replacing by remember { mutableStateOf(false) }
     val c = e.caption
     val at = cursor?.takeIf { it.first == c?.id }?.second
     Column(Modifier.fillMaxHeight(.92f).imePadding()) {
     Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Edit Captions", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Pill("Split", icon = SplitText, filled = false, enabled = c != null && if (at == null) c.words.size > 1 else at in 1 until c.words.size) { e.splitCaption(at) }
+        if (!e.marking) Pill("Split", icon = SplitText, filled = false, enabled = c != null && if (at == null) c.words.size > 1 else at in 1 until c.words.size) { e.splitCaption(at) }
         IconBtn(Icons.Rounded.Check, "Done") { hide { manager.clearFocus() } }
     }
     LazyColumn(Modifier.weight(1f), list) {
         itemsIndexed(items, { _, it -> it.id }) { i, c ->
             val on = c.id == e.caption?.id
-            Row(Modifier.fillMaxWidth().background(if (on) Tone.Raised else Color.Transparent).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Tone.Raised else Color.Transparent).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Goes there; typing in a line does not
-                Text(clock(c.startUs), Modifier.clip(CircleShape).background(Tone.Line).clickable { e.player.seek(e.project.toFrame(c.startUs)) }.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall)
-                var field by remember(c.id) { mutableStateOf(TextFieldValue(c.text)) }
-                // Edits made elsewhere (undo, merge) win over what was typed
-                LaunchedEffect(c.text) {
-                    // More may have been typed since, so compare with the text as it is now
-                    val now = e.project.captions.items.find { it.id == c.id }?.text ?: return@LaunchedEffect
-                    if (tokens(field.text).joinToString(" ") { it.first } != now) field = TextFieldValue(now, TextRange(now.length))
+                Text(clock(c.startUs), Modifier.clip(CircleShape).clickable { e.player.seek(e.project.toFrame(c.startUs)) }.padding(horizontal = 10.dp, vertical = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
+                if (e.marking) Marking(e, c, on, Modifier.weight(1f)) else {
+                    Line(e, c, on, Modifier.weight(1f)) { cursor = c.id to it }
+                    val small = Modifier.width(34.dp)
+                    IconBtn(MergeUp, "Merge up", small, i > 0, Tone.Dim, 20.dp) { e.mergeCaption(c.id, false) }
+                    IconBtn(MergeDown, "Merge down", small, i < items.lastIndex, Tone.Dim, 20.dp) { e.mergeCaption(c.id, true) }
+                    IconBtn(Icons.Rounded.DeleteOutline, "Delete", small, tint = Tone.Dim, size = 20.dp) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c.id }) } }
                 }
-                val focus = remember { FocusRequester() }
-                // The keyboard only comes to a window that has the focus
-                val ready = LocalWindowInfo.current.isWindowFocused
-                LaunchedEffect(ready) { if (ready && e.fresh == c.id) { e.fresh = null; field = TextFieldValue(c.text, TextRange(0, c.text.length)); focus.requestFocus() } }
-                BasicTextField(
-                    field, { v ->
-                        cursor = c.id to tokens(v.text.take(v.selection.min)).size
-                        val cut = v.text.indexOf('\n')
-                        if (cut >= 0) {
-                            val n = v.text.take(cut).split(Regex("\\s+")).count { it.isNotEmpty() }
-                            e.end(); e.track { it.split(c.id, n) }
-                        } else {
-                            field = v
-                            if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text, v.selection.min) } }
-                        }
-                    },
-                    Modifier.weight(1f).padding(start = 10.dp, top = 14.dp, bottom = 14.dp).focusRequester(focus).onFocusChanged { f ->
-                        if (f.isFocused) { if (e.caption?.id != c.id) e.select(Sel.OfCaption(c.id)) } else e.end()
-                    },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
-                )
-                val small = Modifier.width(34.dp)
-                IconBtn(MergeUp, "Merge up", small, i > 0, Tone.Dim, 20.dp) { e.mergeCaption(c.id, false) }
-                IconBtn(MergeDown, "Merge down", small, i < items.lastIndex, Tone.Dim, 20.dp) { e.mergeCaption(c.id, true) }
-                IconBtn(Icons.Rounded.DeleteOutline, "Delete", small, tint = Tone.Dim, size = 20.dp) { e.end(); e.track { t -> t.copy(items = t.items.filter { it.id != c.id }) } }
             }
         }
     }
+    // Typing needs the room
+    if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) LinesBar(e, { manager.clearFocus() }, { replacing = true }) { then -> hide { manager.clearFocus(); next = then } }
     }
+    // Not in the bar, which is gone while its fields are typed in
+    if (replacing) ReplaceDialog(e.project.captions, { replacing = false }) { new -> e.end(); e.track { new } }
+    }
+}
+
+/** What to do with the captions in the list. [leave] closes it and goes on elsewhere. */
+@Composable
+private fun LinesBar(e: Editor, blur: () -> Unit, replace: () -> Unit, leave: (() -> Unit) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.Line))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        val round = Modifier.background(Tone.Raised, CircleShape)
+        IconBtn(Icons.Rounded.Style, "Style", round, size = 22.dp) { leave { e.open(Panel.STYLE) } }
+        Segments(listOf(false, true), e.marking, { if (it) "Highlight" else "Edit" }, { blur(); e.end(); e.marking = it }, Modifier.weight(1f)) { v, tint -> Text(if (v) "Highlight" else "Edit", color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+        Box {
+            IconBtn(if (e.marking) Icons.Rounded.MoreHoriz else Icons.Rounded.Tune, "More", round, size = 22.dp) { menu = true }
+            PopupMenu(menu, { menu = false }, if (e.marking) listOf(
+                MenuItem("Highlight style", Icons.Rounded.BorderColor) { leave(e::styleHighlight) },
+                MenuItem("Remove all", Icons.Rounded.RestartAlt) { e.track { it.mark(false) } },
+            ) else listOf(
+                MenuItem("Censor profanity", Icons.Rounded.Explicit, on = e.project.captions.censor) { e.track { it.copy(censor = !it.censor) } },
+                MenuItem("Find and replace", Icons.Rounded.FindReplace) { blur(); replace() },
+            ))
+        }
+    }
+}
+
+@Composable
+private fun ReplaceDialog(t: CaptionTrack, close: () -> Unit, done: (CaptionTrack) -> Unit) {
+    var find by remember { mutableStateOf("") }
+    var with by remember { mutableStateOf("") }
+    var whole by remember { mutableStateOf(true) }
+    val (new, count) = remember(t, find, with, whole) { t.replace(find, with, whole) }
+    AlertDialog(
+        onDismissRequest = close, containerColor = Tone.Panel, title = { Text("Find and replace", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(find, { find = it }, label = { Text("Find") }, singleLine = true)
+                OutlinedTextField(with, { with = it }, label = { Text("Replace with") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Whole words", Modifier.weight(1f)); Toggle(whole) { whole = it } }
+                Text(if (find.isBlank()) "" else "$count found", color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
+            }
+        },
+        confirmButton = { TextButton({ close(); done(new) }, enabled = count > 0) { Text("Replace all") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+    )
+}
+
+/** The words of a caption, highlighted or not. */
+@Composable
+private fun Marking(e: Editor, c: Caption, on: Boolean, modifier: Modifier) = FlowRow(modifier.padding(vertical = 6.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+    c.words.forEach { w ->
+        Text(
+            w.text,
+            Modifier.clip(CircleShape).background(if (w.marked) Tone.Scene.copy(alpha = .22f) else if (on) Tone.Line else Tone.Raised)
+                .toggleable(w.marked, role = Role.Checkbox) { v -> e.select(Sel.OfCaption(c.id)); e.track { t -> t.mark(v) { it.id == w.id } } }.padding(horizontal = 14.dp, vertical = 9.dp),
+            color = if (w.marked) Tone.Scene else Color.White, style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+/** Text of a caption. [moved] tells how many words are in front of the cursor. */
+@Composable
+private fun Line(e: Editor, c: Caption, on: Boolean, modifier: Modifier, moved: (Int) -> Unit) {
+    var field by remember(c.id) { mutableStateOf(TextFieldValue(c.text)) }
+    // Edits made elsewhere (undo, merge) win over what was typed
+    LaunchedEffect(c.text) {
+        // More may have been typed since, so compare with the text as it is now
+        val now = e.project.captions.items.find { it.id == c.id }?.text ?: return@LaunchedEffect
+        if (tokens(field.text).joinToString(" ") { it.first } != now) field = TextFieldValue(now, TextRange(now.length))
+    }
+    val focus = remember { FocusRequester() }
+    // The keyboard only comes to a window that has the focus
+    val ready = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(ready) { if (ready && e.fresh == c.id) { e.fresh = null; field = TextFieldValue(c.text, TextRange(0, c.text.length)); focus.requestFocus() } }
+    // What is being edited shows as it is
+    val censor = e.project.captions.censor && !on
+    BasicTextField(
+        field, { v ->
+            moved(tokens(v.text.take(v.selection.min)).size)
+            val cut = v.text.indexOf('\n')
+            if (cut >= 0) {
+                val n = v.text.take(cut).split(Regex("\\s+")).count { it.isNotEmpty() }
+                e.end(); e.track { it.split(c.id, n) }
+            } else {
+                field = v
+                if (v.text.isNotBlank()) e.liveTrack { t -> t.edit(c.id) { it.retext(v.text, v.selection.min) } }
+            }
+        },
+        modifier.padding(start = 4.dp, top = 14.dp, bottom = 14.dp).focusRequester(focus).onFocusChanged { f ->
+            if (f.isFocused) { if (e.caption?.id != c.id) e.select(Sel.OfCaption(c.id)) } else e.end()
+        },
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White), cursorBrush = SolidColor(Color.White),
+        visualTransformation = remember(c.words, censor) { marked(c.words, censor) },
+    )
+}
+
+/** Shows which words are highlighted, and masks swear words with [censor]. Every letter keeps its place. */
+private fun marked(words: List<Word>, censor: Boolean) = VisualTransformation { t ->
+    val runs = Regex("\\S+").findAll(t.text).toList()
+    val shown = StringBuilder(t.text)
+    if (censor) runs.map { it.value }.censored().forEachIndexed { i, w -> shown.setRange(runs[i].range.first, runs[i].range.last + 1, w) }
+    TransformedText(buildAnnotatedString {
+        append(shown.toString())
+        runs.forEachIndexed { i, r -> if (words.getOrNull(i)?.marked == true) addStyle(SpanStyle(Tone.Scene, fontWeight = FontWeight.Bold), r.range.first, r.range.last + 1) }
+    }, OffsetMapping.Identity)
 }
 
 /** The text of a layer, line breaks included. */

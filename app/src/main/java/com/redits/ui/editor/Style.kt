@@ -20,13 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignJustify
 import androidx.compose.material.icons.rounded.FormatBold
@@ -34,6 +37,8 @@ import androidx.compose.material.icons.rounded.FormatClear
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.StrikethroughS
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,12 +51,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.Role
@@ -71,30 +76,59 @@ import com.redits.work.Jobs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** [word] is false for what only makes sense for a text as a whole. */
-private enum class Tab(val label: String, val word: Boolean = true) { TEMPLATES("Templates"), TEXT("Text"), LOOK("Look"), MOTION("Animate", false) }
-
 @Composable
 fun StylePanel(e: Editor) {
-    var chosen by rememberSaveable { mutableStateOf(Tab.TEXT) }
     val some = e.words.isNotEmpty()
-    val tabs = Tab.entries.filter { !some || it.word }
-    val tab = chosen.takeIf { it in tabs } ?: Tab.LOOK
-    Column(Modifier.fillMaxHeight(), Arrangement.spacedBy(6.dp)) {
-        WordPicker(e)
-        Segments(tabs, tab, { it.label }, { chosen = it }) { t, tint -> Text(t.label, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+    val pages = Page.entries.filter { (!some || it.word) && (it != Page.HIGHLIGHT || e.text == null) }
+    val page = e.page.takeIf { it in pages } ?: Page.LOOK
+    Column(Modifier.fillMaxHeight()) {
+        Pages(pages, page) { e.page = it }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.Line))
+        if (page != Page.HIGHLIGHT) WordPicker(e)
         // Every page starts at its top
-        key(tab) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                when (tab) {
-                    Tab.TEMPLATES -> Templates(e, e.style)
-                    Tab.TEXT -> TextPage(e, e.style, some)
-                    Tab.LOOK -> LookPage(e, e.style, some)
-                    Tab.MOTION -> MotionPage(e, e.style)
+        key(page) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
+                when (page) {
+                    Page.TEMPLATES -> Templates(e, e.style)
+                    Page.TEXT -> TextPage(e, e.style, some)
+                    Page.LOOK -> LookPage(e, e.style, some)
+                    Page.HIGHLIGHT -> HighlightPage(e)
+                    Page.MOTION -> MotionPage(e, e.style)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Pages(pages: List<Page>, value: Page, pick: (Page) -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp)) {
+    pages.forEach { p ->
+        val tint = if (p == value) Color.White else Tone.Dim
+        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).selectable(p == value, role = Role.Tab) { pick(p) }.padding(vertical = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+            when (p) {
+                Page.TEMPLATES -> Icons.Rounded.Style
+                Page.TEXT -> Icons.Rounded.TextFields
+                Page.LOOK -> null
+                Page.HIGHLIGHT -> Icons.Rounded.BorderColor
+                Page.MOTION -> Icons.Rounded.Animation
+            }?.let { Icon(it, null, Modifier.size(24.dp), tint) } ?: Box(Modifier.size(24.dp).padding(1.dp).background(Brush.sweepGradient(Rainbow), CircleShape))
+            Text(p.label, color = tint, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+/** Everything about highlighted words, wherever they are. */
+@Composable
+private fun ColumnScope.HighlightPage(e: Editor) {
+    val count = e.project.captions.items.sumOf { c -> c.words.count { it.marked } }
+    Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Pill("Choose words", icon = Icons.Rounded.BorderColor, filled = count == 0) { e.open(Panel.LINES); e.marking = true }
+        Text("$count highlighted", color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
+    }
+    LookPage(e, e.highlight, true, e::restyleHighlight)
+    Divider()
+    Label("Text")
+    TextPage(e, e.highlight, true, e::restyleHighlight, placed = false)
 }
 
 /** Which words of the selected text the style is for. Words with a look of their own carry a dot. */
@@ -102,7 +136,7 @@ fun StylePanel(e: Editor) {
 private fun WordPicker(e: Editor) {
     val all = e.caption?.words ?: e.text?.words ?: return
     val chosen = e.words.map { it.id }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Scroller(Modifier.weight(1f)) {
             Chip("All", chosen.isEmpty()) { e.choose(null) }
             all.forEach { w -> Chip(w.text, w.id in chosen, dot = Tone.Scene.takeIf { w.style != null }) { e.choose(w.id) } }
@@ -119,12 +153,12 @@ private fun Divider() = Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp
 
 /** Font, letters, how they are set, and where. */
 @Composable
-private fun ColumnScope.TextPage(e: Editor, s: CaptionStyle, some: Boolean) {
-    fun once(f: (CaptionStyle) -> CaptionStyle) { e.restyle(f); e.end() }
+private fun ColumnScope.TextPage(e: Editor, s: CaptionStyle, some: Boolean, change: ((CaptionStyle) -> CaptionStyle) -> Unit = e::restyle, placed: Boolean = true) {
+    fun once(f: (CaptionStyle) -> CaptionStyle) { change(f); e.end() }
     FontPicker(s) { f -> once { it.copy(font = f) } }
     // A dynamic text finds its own size; single words can still stand out
-    if (s.fit != TextFit.DYNAMIC || some) SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> e.restyle { it.copy(size = v) } }
-    SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> e.restyle { it.copy(weight = (v / 100).roundToInt() * 100) } }
+    if (s.fit != TextFit.DYNAMIC || some) SlideRow("Size", s.size, 16f..if (e.text == null) 300f else 600f, "${s.size.roundToInt()}", done = e::end) { v -> change { it.copy(size = v) } }
+    SlideRow("Weight", s.weight.toFloat(), 100f..900f, "${s.weight}", done = e::end) { v -> change { it.copy(weight = (v / 100).roundToInt() * 100) } }
     Marks(listOf(Triple(Icons.Rounded.FormatBold, "Bold", s.bold), Triple(Icons.Rounded.FormatItalic, "Italic", s.italic), Triple(Icons.Rounded.FormatUnderlined, "Underline", s.underline), Triple(Icons.Rounded.StrikethroughS, "Strikethrough", s.strike))) { i ->
         once { when (i) { 0 -> it.copy(bold = !s.bold); 1 -> it.copy(italic = !s.italic); 2 -> it.copy(underline = !s.underline); else -> it.copy(strike = !s.strike) } }
     }
@@ -139,19 +173,20 @@ private fun ColumnScope.TextPage(e: Editor, s: CaptionStyle, some: Boolean) {
     SwitchRow("Hide punctuation", s.hidePunctuation, mark = "?!") { v -> once { it.copy(hidePunctuation = v) } }
     Divider()
     Label("Spacing")
-    SlideRow("Letters", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> e.restyle { it.copy(letterSpacing = v) } }
+    SlideRow("Letters", s.letterSpacing, -10f..40f, "${s.letterSpacing.roundToInt()}", done = e::end) { v -> change { it.copy(letterSpacing = v) } }
     if (!some) {
-        SlideRow("Words", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> e.restyle { it.copy(wordSpacing = v) } }
-        SlideRow("Lines", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> e.restyle { it.copy(lineHeight = v) } }
+        SlideRow("Words", s.wordSpacing, -20f..80f, "${s.wordSpacing.roundToInt()}", done = e::end) { v -> change { it.copy(wordSpacing = v) } }
+        SlideRow("Lines", s.lineHeight, .6f..2f, "%.2f".format(s.lineHeight), done = e::end) { v -> change { it.copy(lineHeight = v) } }
         Divider()
         Label("Area")
         Chips(listOf(TextFit.NONE to "Free", TextFit.JUSTIFY to "Justify", TextFit.DYNAMIC to "Fit"), s.fit) { v -> once { it.copy(fit = v) } }
         val most = if (e.text == null) 1f else 2f
         SlideRow("Width", s.width, MIN_AREA..most, pct(s.width), done = e::end) { v -> e.area(s.x, s.y, v, s.height) }
         if (s.fit != TextFit.NONE) SlideRow("Height", s.height, MIN_AREA..most, pct(s.height), done = e::end) { v -> e.area(s.x, s.y, s.width, v) }
-        else if (e.text == null) SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> e.restyle { it.copy(maxLines = v.roundToInt()) } }
+        else if (e.text == null) SlideRow("Max lines", s.maxLines.toFloat(), 1f..6f, "${s.maxLines}", done = e::end) { v -> change { it.copy(maxLines = v.roundToInt()) } }
         if (e.text == null && e.project.captions.syncAll) SwitchRow("Sync area", e.project.captions.syncArea, change = e::setSyncArea)
     }
+    if (!placed) return SlideRow("Rotation", s.rotation, -180f..180f, "${s.rotation.roundToInt()}°", done = e::end) { v -> change { it.copy(rotation = if (v in -2f..2f) 0f else v) } }
     Divider()
     Label("Position")
     Scroller { listOf("Top" to .18f, "Center" to .5f, "Bottom" to .8f).forEach { (n, y) -> Chip(n, false) { e.place(.5f, y, 0f); e.end() } } }
@@ -162,13 +197,13 @@ private fun ColumnScope.TextPage(e: Editor, s: CaptionStyle, some: Boolean) {
 
 /** Color and everything painted around the letters. */
 @Composable
-private fun ColumnScope.LookPage(e: Editor, s: CaptionStyle, some: Boolean) {
-    fun gradient(f: (Gradient) -> Gradient) = e.restyle { it.copy(gradient = f(it.gradient)) }
-    fun outline(f: (Outline) -> Outline) = e.restyle { it.copy(outline = f(it.outline)) }
-    fun shadow(f: (Shadow) -> Shadow) = e.restyle { it.copy(shadow = f(it.shadow)) }
-    fun backdrop(f: (Backdrop) -> Backdrop) = e.restyle { it.copy(backdrop = f(it.backdrop)) }
+private fun ColumnScope.LookPage(e: Editor, s: CaptionStyle, some: Boolean, change: ((CaptionStyle) -> CaptionStyle) -> Unit = e::restyle) {
+    fun gradient(f: (Gradient) -> Gradient) = change { it.copy(gradient = f(it.gradient)) }
+    fun outline(f: (Outline) -> Outline) = change { it.copy(outline = f(it.outline)) }
+    fun shadow(f: (Shadow) -> Shadow) = change { it.copy(shadow = f(it.shadow)) }
+    fun backdrop(f: (Backdrop) -> Backdrop) = change { it.copy(backdrop = f(it.backdrop)) }
     Label("Color")
-    ColorRow(s.color, e::end) { c -> e.restyle { it.copy(color = c) } }
+    ColorRow(s.color, e::end) { c -> change { it.copy(color = c) } }
     val g = s.gradient
     SwitchRow("Gradient", g.on) { v -> gradient { it.copy(on = v) }; e.end() }
     if (g.on) {
@@ -206,8 +241,8 @@ private fun ColumnScope.LookPage(e: Editor, s: CaptionStyle, some: Boolean) {
     if (!some) {
         Divider()
         Label("Blend")
-        BlendChips(s.blend) { v -> e.restyle { it.copy(blend = v) }; e.end() }
-        SlideRow("Opacity", s.opacity, 0f..1f, pct(s.opacity), done = e::end) { v -> e.restyle { it.copy(opacity = v) } }
+        BlendChips(s.blend) { v -> change { it.copy(blend = v) }; e.end() }
+        SlideRow("Opacity", s.opacity, 0f..1f, pct(s.opacity), done = e::end) { v -> change { it.copy(opacity = v) } }
     }
 }
 

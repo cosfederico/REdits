@@ -174,9 +174,10 @@ cut → caption → add music → level → export
       and the song stays where it is on the timeline.
     </td>
     <td valign="top">
-      <img src="docs/images/single.webp" alt="One word of a caption selected in the Style panel and coloured pink" width="100%">
-      <h3>Single words</h3>
-      Give a word its own font, colour or marker background. It keeps them when you change the rest.
+      <img src="docs/images/highlight.webp" alt="Style panel on the Highlight page, with one word of the caption in pink" width="100%">
+      <h3>Words that stand out</h3>
+      Tap words in the list of captions to highlight them. They share one look, with its own font, size and colour. A single
+      word can also have a style of its own.
     </td>
     <td valign="top">
       <img src="docs/images/link.webp" alt="Sheet with a pasted link, the video it leads to and a choice of qualities" width="100%">
@@ -193,6 +194,8 @@ time, between 23.976 and 60 fps, and everything keeps its place.
 
 Text can also fit itself to an area. Justify a caption or a text between two edges, or let every line grow until it fills
 the area you draw. Pull the area at its sides and the text follows.
+
+The list of captions also finds and replaces words, and masks swear words in six languages while the text itself stays.
 
 REdits has no transitions, speed changes for video, or photo tracks yet.
 

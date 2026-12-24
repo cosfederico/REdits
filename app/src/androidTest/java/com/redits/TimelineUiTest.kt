@@ -21,6 +21,7 @@ import com.redits.model.*
 import com.redits.ui.REditsTheme
 import com.redits.ui.editor.Editor
 import com.redits.ui.editor.EditorScreen
+import com.redits.ui.editor.Page
 import com.redits.ui.editor.Panel
 import com.redits.ui.editor.Preview
 import com.redits.ui.editor.Sel
@@ -523,6 +524,29 @@ class TimelineUiTest {
             scene.onActivity { e.choose("w2") }; inst.waitForIdleSync(); SystemClock.sleep(300)
             assertNull(find("Animate")); assertNotNull(find("Color"))
         } finally { Store.setSettings { set } }
+    }
+
+    @Test fun wordsAreHighlightedInTheListAndStyled() {
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.Captions); e.open(Panel.LINES) }
+        inst.waitForIdleSync(); SystemClock.sleep(900)
+        fun marked() = e.project.captions.items.flatMap { it.words }.filter { it.marked }.map { it.text }
+        fun look(i: Int) = e.project.captions.let { t -> t.styleOf(t.items[0], t.items[0].words[i]) }
+        press("Highlight"); press("w2"); press("w3"); assertEquals(listOf("w2", "w3"), marked())
+        press("w3"); assertEquals(listOf("w2"), marked()); assertNotEquals(look(0), look(1)); assertEquals(look(0), look(2))
+        press("More"); press("Highlight style"); SystemClock.sleep(700)
+        assertEquals(Panel.STYLE to Page.HIGHLIGHT, e.panel to e.page); assertNotNull(find("1 highlighted"))
+        // At a moment that shows the word
+        assertEquals(e.project.toFrame(e.caption!!.wordStart(1)), e.player.position.value)
+        press("Color FF4646"); assertEquals(0xFFFF4646.toInt(), look(1).color); assertNotEquals(look(1).color, look(0).color)
+        press("Choose words"); SystemClock.sleep(700); press("More"); press("Remove all"); assertTrue(marked().isEmpty()); assertEquals(look(0), look(1))
+        // Not a word is lost by masking, and replacing keeps the times
+        press("Edit"); press("More"); press("Censor profanity"); assertTrue(e.project.captions.censor)
+        assertEquals("w1 w2 w3", e.project.captions.items[0].text)
+        // The dialog stays when the keyboard comes
+        press("More"); press("Find and replace"); press("Find"); SystemClock.sleep(900); inst.sendStringSync("W2"); SystemClock.sleep(300)
+        assertNotNull(find("1 found")); press("Replace with"); inst.sendStringSync("two"); SystemClock.sleep(300); press("Replace all")
+        assertEquals("w1 two w3", e.project.captions.items[0].text)
+        SystemClock.sleep(500); press("Done"); SystemClock.sleep(700); assertNull(e.panel)
     }
 
     @Test fun repeatedSplitsStayUsable() {

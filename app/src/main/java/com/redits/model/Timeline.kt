@@ -400,7 +400,7 @@ fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {
     val a = items.getOrNull(i) ?: return this
     val b = items.getOrNull(i + 1) ?: return this
     // Words of b that followed its own look keep it
-    val words = if (b.style == a.style) b.words else b.words.map { it.copy(style = it.style ?: b.style) }
+    val words = if (b.style == a.style) b.words else b.words.map { it.copy(style = it.style ?: b.style?.let { s -> around(it, s) }) }
     return copy(items = items.take(i) + a.copy(endUs = b.endUs, words = a.words + words) + items.drop(i + 2))
 }
 
@@ -468,7 +468,7 @@ fun Caption.retext(text: String, cursor: Int = text.length): Caption {
             if (freeOld.isEmpty() && prev != null) out[freeNew.first() - 1] = prev.copy(endUs = from)
             val to = maxOf(freeOld.lastOrNull()?.endUs ?: untilUs, from + freeNew.size)
             val step = (to - from) / freeNew.size
-            freeNew.forEachIndexed { k, n -> out[n] = Word(text = new[n], startUs = from + step * k, endUs = from + step * (k + 1), style = freeOld.getOrNull(k)?.style) }
+            freeNew.forEachIndexed { k, n -> out[n] = Word(text = new[n], startUs = from + step * k, endUs = from + step * (k + 1), style = freeOld.getOrNull(k)?.style, marked = freeOld.getOrNull(k)?.marked == true) }
         }
         freeOld.clear(); freeNew.clear()
     }
@@ -550,29 +550,33 @@ fun CaptionStyle.follow(old: CaptionStyle, new: CaptionStyle): CaptionStyle {
     )
 }
 
-/** Own styles that no longer differ from [new] go away. */
-fun List<Word>.follow(old: CaptionStyle, new: CaptionStyle): List<Word> =
-    if (old == new) this else map { w -> w.style?.let { s -> w.copy(style = s.follow(old, new).takeIf { it != new }) } ?: w }
+/** Own styles after what is around each word went from [old] to [new]. Those that no longer differ from that go away. */
+fun List<Word>.follow(old: (Word) -> CaptionStyle, new: (Word) -> CaptionStyle): List<Word> = map { w ->
+    val s = w.style ?: return@map w
+    val a = old(w); val b = new(w)
+    if (a == b) w else w.copy(style = s.follow(a, b).takeIf { it != b })
+}
 
-fun List<Word>.restyle(ids: Set<String>, around: CaptionStyle, f: (CaptionStyle) -> CaptionStyle): List<Word> =
-    map { w -> if (w.id in ids) w.copy(style = f(w.style ?: around).takeIf { it != around }) else w }
+fun List<Word>.restyle(ids: Set<String>, around: (Word) -> CaptionStyle, f: (CaptionStyle) -> CaptionStyle): List<Word> =
+    map { w -> if (w.id in ids) around(w).let { a -> w.copy(style = f(w.style ?: a).takeIf { it != a }) } else w }
 
-private fun Caption.restyle(old: CaptionStyle, new: CaptionStyle, own: Boolean) = copy(style = if (own) new else null, words = words.follow(old, new))
+private fun CaptionTrack.dress(c: Caption, new: CaptionStyle, own: Boolean) =
+    styleOf(c).let { old -> c.copy(style = if (own) new else null, words = c.words.follow({ around(it, old) }, { around(it, new) })) }
 
 /** Changes the chosen [words], or else everything when sync is on, or else the one caption. */
 fun CaptionTrack.restyle(captionId: String?, words: Set<String>, f: (CaptionStyle) -> CaptionStyle): CaptionTrack = when {
-    captionId != null && words.isNotEmpty() -> edit(captionId) { c -> c.copy(words = c.words.restyle(words, styleOf(c), f)) }
+    captionId != null && words.isNotEmpty() -> edit(captionId) { c -> c.copy(words = c.words.restyle(words, { around(it, styleOf(c)) }, f)) }
     syncAll || captionId == null -> everywhere(f)
-    else -> edit(captionId) { c -> c.restyle(styleOf(c), f(styleOf(c)), true) }
+    else -> edit(captionId) { c -> dress(c, f(styleOf(c)), true) }
 }
 
 private fun CaptionTrack.everywhere(f: (CaptionStyle) -> CaptionStyle): CaptionTrack =
-    f(style).let { new -> copy(style = new, items = items.map { c -> c.restyle(styleOf(c), c.style?.let(f) ?: new, c.style != null) }) }
+    f(style).let { new -> copy(style = new, items = items.map { c -> dress(c, c.style?.let(f) ?: new, c.style != null) }) }
 
 /** Every caption takes one style and individual changes are dropped, except for areas while they are not synced. Words that stand out still do. */
 fun CaptionTrack.unify(s: CaptionStyle): CaptionTrack = copy(style = s, items = items.map { c ->
     val new = if (syncArea) s else s.over(styleOf(c))
-    c.restyle(styleOf(c), new, new != s)
+    dress(c, new, new != s)
 })
 
 /** This look at the place and in the area of [o]. */
@@ -585,9 +589,40 @@ val CaptionTrack.oneArea: Boolean get() = syncAll && syncArea
 fun CaptionTrack.syncArea(on: Boolean, s: CaptionStyle): CaptionTrack {
     if (!on) return copy(syncArea = false)
     val look = style.over(s)
-    return copy(syncArea = true, style = look, items = items.map { c -> (c.style ?: style).over(s).let { new -> c.restyle(styleOf(c), new, new != look) } })
+    return copy(syncArea = true, style = look, items = items.map { c -> (c.style ?: style).over(s).let { new -> dress(c, new, new != look) } })
 }
 
 /** Changes the area of one caption, or of all when those are synced. */
 fun CaptionTrack.area(captionId: String?, f: (CaptionStyle) -> CaptionStyle): CaptionTrack =
-    if (oneArea || captionId == null) everywhere(f) else edit(captionId) { c -> c.restyle(styleOf(c), f(styleOf(c)), true) }
+    if (oneArea || captionId == null) everywhere(f) else edit(captionId) { c -> dress(c, f(styleOf(c)), true) }
+
+// ---- Highlighted words
+
+/** Highlights the [chosen] words or takes that back. What the highlight changes wins over a look the word has of its own, the rest of that stays. */
+fun CaptionTrack.mark(on: Boolean, chosen: (Word) -> Boolean = { true }): CaptionTrack = copy(items = items.map { c ->
+    val plain = styleOf(c); val lit = lit(plain)
+    c.copy(words = c.words.map { w ->
+        if (w.marked == on || !chosen(w)) w
+        else w.copy(marked = on, style = w.style?.let { if (on) lit.follow(plain, it) else it.follow(lit, plain) }?.takeIf { it != if (on) lit else plain })
+    })
+})
+
+/** Changes how highlighted words look among others that look like [s], and with that everywhere. */
+fun CaptionTrack.restyleHighlight(s: CaptionStyle, f: (CaptionStyle) -> CaptionStyle): CaptionTrack = copy(highlight = Highlight(f(lit(s)), s)).let { new ->
+    new.copy(items = items.map { c -> val base = styleOf(c); c.copy(words = c.words.follow({ around(it, base) }, { new.around(it, base) })) })
+}
+
+/** Replaces [find] in every caption, whatever its capitals, and tells how often. [whole] leaves longer words that contain it alone. */
+fun CaptionTrack.replace(find: String, with: String, whole: Boolean): Pair<CaptionTrack, Int> {
+    val wanted = find.trim().split(Regex("\\s+")).joinToString(" ")
+    if (wanted.isEmpty()) return this to 0
+    val edge = "[\\p{L}\\p{N}]"
+    val regex = Regex(Regex.escape(wanted).let { if (whole) "(?<!$edge)$it(?!$edge)" else it }, RegexOption.IGNORE_CASE)
+    var count = 0
+    val new = items.map { c ->
+        val n = regex.findAll(c.text).count()
+        count += n
+        if (n == 0) c else c.retext(regex.replace(c.text) { with })
+    }
+    return copy(items = new) to count
+}

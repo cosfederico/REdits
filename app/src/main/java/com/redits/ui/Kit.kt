@@ -26,6 +26,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -235,7 +236,7 @@ fun ColorRow(color: Int, done: () -> Unit, change: (Int) -> Unit) {
     }
 }
 
-private val Rainbow = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+val Rainbow = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
 
 @Composable
 private fun HsvPicker(color: Int, done: () -> Unit, change: (Int) -> Unit) {
@@ -286,7 +287,7 @@ fun FetchButton(job: JobState?, ready: Boolean, download: ImageVector, delete: I
 }
 
 /** One line of a [PopupMenu]. */
-class MenuItem(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val click: () -> Unit)
+class MenuItem(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val on: Boolean = false, val click: () -> Unit)
 
 /** The one popup menu of the app, next to whatever it is placed in. */
 @Composable
@@ -295,10 +296,14 @@ fun PopupMenu(open: Boolean, close: () -> Unit, items: List<MenuItem>) = Dropdow
         val tint = if (m.danger) Tone.Cut else Color.White
         DropdownMenuItem(
             { Text(m.label, color = tint, style = MaterialTheme.typography.labelLarge) }, { close(); m.click() }, Modifier.height(44.dp),
-            leadingIcon = m.icon?.let { { Icon(it, null, Modifier.size(20.dp), tint) } }, contentPadding = PaddingValues(horizontal = 16.dp),
+            leadingIcon = m.icon?.let { { Icon(it, null, Modifier.size(20.dp), tint) } }, trailingIcon = if (m.on) ({ Icon(Icons.Rounded.Check, "On", Modifier.size(20.dp), tint) }) else null, contentPadding = PaddingValues(horizontal = 16.dp),
         )
     }
 }
+
+/** The line on top of whatever can be pulled larger. */
+@Composable
+fun Grip(label: String, color: Color, modifier: Modifier = Modifier) = Box(modifier.size(36.dp, 4.dp).background(color, CircleShape).semantics { contentDescription = label })
 
 /** Short message floating over other things. */
 @Composable

@@ -47,7 +47,7 @@ fun TextLayer.retext(text: String, cursor: Int = text.length): TextLayer {
 }
 
 fun TextLayer.restyle(chosen: Set<String>, f: (CaptionStyle) -> CaptionStyle): TextLayer =
-    if (chosen.isEmpty()) f(style).let { copy(style = it, words = words.follow(style, it)) } else copy(words = words.restyle(chosen, style, f))
+    if (chosen.isEmpty()) f(style).let { copy(style = it, words = words.follow({ style }, { _ -> it })) } else copy(words = words.restyle(chosen, { style }, f))
 
 fun Project.text(id: String, f: (TextLayer) -> TextLayer): Project = copy(texts = texts.map { if (it.id == id) f(it) else it })
 
@@ -166,13 +166,39 @@ private fun String.capitalized(): String = indexOfFirst(Char::isLetter).let { if
 private val String.endsSentence get() = trimEnd('"', '”', '»', '\'', '’', ')').lastOrNull()?.let { it in ".!?…。！？" } == true
 
 /** Every word as [style] wants it. Words of nothing but hidden punctuation come out empty. */
-fun Caption.shown(style: (Word) -> CaptionStyle): List<String> = words.mapIndexed { i, w ->
-    val s = style(w)
+fun Caption.shown(censor: Boolean = false, style: (Word) -> CaptionStyle): List<String> = words.map { it.text }.let { if (censor) it.censored() else it }.mapIndexed { i, word ->
+    val s = style(words[i])
     val t = when (s.capitals) {
-        Letters.AS_TYPED -> w.text
-        Letters.UPPER -> w.text.uppercase()
-        Letters.LOWER -> w.text.lowercase()
-        Letters.SENTENCE -> if (i == 0 || words[i - 1].text.endsSentence) w.text.capitalized() else w.text
+        Letters.AS_TYPED -> word
+        Letters.UPPER -> word.uppercase()
+        Letters.LOWER -> word.lowercase()
+        Letters.SENTENCE -> if (i == 0 || words[i - 1].text.endsSentence) word.capitalized() else word
     }
     if (s.hidePunctuation) t.withoutPunctuation() else t
+}
+
+// ---- Swear words
+
+/** English, Italian, Spanish, French, German and Portuguese. A ~ stands for any further letters. */
+private val rude = Regex(
+    listOf(
+        "(mother)?fuck~", "(bull|horse|dip)?shit(?!ake)~", "bitch~", "assholes?", "arseholes?", "cunts?", "dick(head)?s?", "cocks?", "cocksuck~", "puss(y|ies)", "whores?", "sluts?", "nigg(a|er)s?", "fag(got)?s?", "wank~", "twats?", "goddamn~",
+        "(in)?cazz(?!uol)~", "stronz~", "merd~", "(vaf)?fancul~", "cul[oi]", "incul(?!c)~", "coglion~", "minchi~", "puttan~", "troi[ae]", "mignott~", "zoccol[ae]", "bastard~", "fig(a|he)", "fott~", "froci~", "ricchion~", "porcodd?io", "diocane", "dioporco", "pompin[oi]",
+        "mierd~", "put[aeo]s?", "hijoputas?", "gilipollas", "joder", "jodid[oa]s?", "coño", "cabr[oó]n(es)?", "pendej[oa]s?", "chinga~", "cojon~", "maric[oó]n(es)?",
+        "putain~", "connard~", "connasse~", "salope~", "encul~", "niqu(e|er|é)", "couilles?", "foutre",
+        "schei(ß|ss)~", "fick(?!le)~", "arschl[oö]ch~", "hurensohn", "hurens[oö]hne", "huren?", "fotzen?", "wichs~", "schlampen?",
+        "porra", "caralh~", "foda~", "foder", "buceta", "viados?",
+    ).joinToString("|").replace("~", "\\p{L}*"), RegexOption.IGNORE_CASE,
+)
+
+/** Harmless words that are not when they follow one another. */
+// shortcut: not found when a caption ends between the two, look at the whole track if that turns out to matter
+private val rudePairs = setOf("porco dio", "dio porco", "dio cane", "dio bestia", "dio maiale", "porca madonna", "madonna troia", "porca troia")
+private val run = Regex("\\p{L}+")
+
+/** Swear words with only their first letter left. Every word keeps its length. */
+fun List<String>.censored(): List<String> {
+    fun letters(i: Int) = getOrNull(i)?.lowercase()?.filter(Char::isLetter)
+    val pairs = indices.filter { "${letters(it)} ${letters(it + 1)}" in rudePairs }.flatMap { listOf(it, it + 1) }.toSet()
+    return mapIndexed { i, w -> run.replace(w) { m -> if (i in pairs || rude.matches(m.value)) m.value.take(1) + "*".repeat(m.value.length - 1) else m.value } }
 }

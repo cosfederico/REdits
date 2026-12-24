@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.3.0] - 2026-12-24
+
+### Added
+- Highlighted words. *Edit* for captions has a *Highlight* side where you tap the words that should stand out. All of them
+  share one look, which you change on the new *Highlight* page of *Style*: color, outline, background, font, size and more.
+- *Find and replace* for captions.
+- *Censor profanity* leaves only the first letter of swear words in captions, in English, Italian, Spanish, French, German
+  and Portuguese. The text itself stays, so you can turn it off again.
+
+### Changed
+- The pages of *Style* have icons, and the handle to resize the panel sits on the panel itself.
+
 ## [2.2.1] - 2026-12-24
 
 ### Added

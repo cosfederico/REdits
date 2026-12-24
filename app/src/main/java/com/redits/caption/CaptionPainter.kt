@@ -14,6 +14,7 @@ import com.redits.model.Backdrop
 import com.redits.model.Caption
 import com.redits.model.CaptionStyle
 import com.redits.model.CaptionTrack
+import com.redits.model.Highlight
 import com.redits.model.TextFit
 import com.redits.model.Reveal
 import com.redits.model.Word
@@ -82,7 +83,7 @@ object CaptionPainter {
         return s.fit == TextFit.DYNAMIC || wrapped(track, c, s, w, h, 1f) { true }.let { if (s.fit == TextFit.NONE) it.lines <= s.maxLines else holds(it, s, h) }
     }
 
-    private fun measure(track: CaptionTrack, c: Caption, unit: Float, visible: (Int) -> Boolean): List<WordBox> = c.shown { track.styleOf(c, it) }.mapIndexedNotNull { i, t ->
+    private fun measure(track: CaptionTrack, c: Caption, unit: Float, visible: (Int) -> Boolean): List<WordBox> = c.shown(track.censor) { track.styleOf(c, it) }.mapIndexedNotNull { i, t ->
         if (!visible(i) || t.isEmpty()) null else track.styleOf(c, c.words[i]).let { s -> WordBox(i, t, s, paint(s, unit).measureText(t), unit) }
     }
 
@@ -180,14 +181,14 @@ object CaptionPainter {
     }
 
     /** What is on screen at a time; equal keys paint equal pixels. */
-    class Frame(val caption: Caption, val alpha: FloatArray, val style: CaptionStyle) {
-        val key: List<Any> get() = listOf(caption, alpha.map { (it * 255).toInt() }, style)
+    class Frame(val caption: Caption, val alpha: FloatArray, val style: CaptionStyle, private val highlight: Highlight?, private val censor: Boolean) {
+        val key: List<Any?> get() = listOf(caption, alpha.map { (it * 255).toInt() }, style, highlight, censor)
     }
 
     fun at(track: CaptionTrack, us: Long): Frame? {
         val c = track.items.firstOrNull { us >= it.startUs && us < it.endUs } ?: return null
         val s = track.styleOf(c)
-        return Frame(c, c.reveal(us, s), s).takeIf { f -> f.alpha.any { it > 0f } }
+        return Frame(c, c.reveal(us, s), s, track.highlight, track.censor).takeIf { f -> f.alpha.any { it > 0f } }
     }
 
     class Painted(val bitmap: Bitmap, val left: Int, val top: Int, val width: Int, val height: Int)

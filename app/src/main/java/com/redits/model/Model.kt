@@ -266,6 +266,8 @@ data class Word(
     val style: CaptionStyle? = null,
     /** Line breaks typed before this word. */
     val breaks: Int = 0,
+    /** Highlighted, so it takes the look of [CaptionTrack.lit]. */
+    val marked: Boolean = false,
 )
 
 @Serializable
@@ -279,6 +281,13 @@ data class Caption(
     val text: String get() = words.joinToString(" ") { it.text }
 }
 
+/** Look of highlighted words, chosen where the words around them looked like [from]. Only the difference counts. */
+@Serializable
+data class Highlight(val style: CaptionStyle, val from: CaptionStyle)
+
+private const val YELLOW = 0xFFFFE14A.toInt()
+private const val WHITE = 0xFFFFFFFF.toInt()
+
 @Serializable
 data class CaptionTrack(
     val style: CaptionStyle = CaptionStyle(),
@@ -287,9 +296,20 @@ data class CaptionTrack(
     val syncArea: Boolean = true,
     val hidden: Boolean = false,
     val items: List<Caption> = emptyList(),
+    /** Null until it is changed; then highlighted words only get another color. */
+    val highlight: Highlight? = null,
+    /** Masks swear words where captions are shown; the text itself stays. */
+    val censor: Boolean = false,
 ) {
     fun styleOf(c: Caption): CaptionStyle = c.style ?: style
-    fun styleOf(c: Caption, w: Word): CaptionStyle = w.style ?: styleOf(c)
+    fun styleOf(c: Caption, w: Word): CaptionStyle = w.style ?: around(w, styleOf(c))
+
+    /** Look of highlighted words among others that look like [s]. */
+    fun lit(s: CaptionStyle): CaptionStyle = highlight?.let { it.style.follow(it.from, s) }
+        ?: s.copy(color = if (s.color == YELLOW) WHITE else YELLOW, gradient = s.gradient.copy(on = false))
+
+    /** Look of a word in a caption that looks like [s], before what the word changes itself. */
+    fun around(w: Word, s: CaptionStyle): CaptionStyle = if (w.marked) lit(s) else s
 }
 
 @Serializable
