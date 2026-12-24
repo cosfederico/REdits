@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.2.1] - 2026-12-24
+
+### Added
+- *Check for updates* in *Settings*, under *About*. REdits also looks by itself once a day, once a week or never. A new
+  version opens a window with the first entries of its changelog, and is downloaded and installed from there.
+- Credits at the end of the settings.
+
 ## [2.2.0] - 2026-12-24
 
 ### Added

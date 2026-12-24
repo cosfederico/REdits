@@ -120,7 +120,8 @@ object Models {
         _ready.update { it + m.id }
     }
 
-    private suspend fun fetchFile(f: ModelFile, to: File, progress: (Long) -> Unit) {
+    /** Goes on where an earlier try stopped. */
+    suspend fun fetchFile(f: ModelFile, to: File, progress: (Long) -> Unit) {
         if (to.length() == f.bytes) return
         val part = File(to.path + ".part")
         if (part.length() >= f.bytes) part.delete()
