@@ -510,17 +510,18 @@ class TimelineUiTest {
             assertNull(find("Timeline"))
             val start = top()
             for (page in listOf("Templates", "Look", "Animate", "Text")) { press(page); assertEquals(page, start, top()) }
-            press("Look"); press("Outline"); assertTrue(e.project.captions.style.outline.on); assertEquals(start, top())
-            press("Animate"); press("One word"); assertEquals(Reveal.WORD, e.project.captions.style.reveal)
             // Pulled up it takes room from the player, as far as that keeps enough, and stays so
             fun pull(by: Float) { val r = find("Resize panel")!!; drag(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), y1 = r.exactCenterY() + by * d) }
-            pull(-60f); val high = top(); assertEquals(60f, (start - high) / d, 14f)
+            pull(-150f); val high = top(); assertEquals(150f, (start - high) / d, 14f)
+            press("Look"); press("Outline"); assertTrue(e.project.captions.style.outline.on); assertEquals(high, top())
+            press("Animate"); press("One word"); assertEquals(Reveal.WORD, e.project.captions.style.reveal)
             scene.onActivity { e.open(null) }; inst.waitForIdleSync(); SystemClock.sleep(500); assertNotNull(find("Timeline"))
             scene.onActivity { e.open(Panel.STYLE) }; inst.waitForIdleSync(); SystemClock.sleep(700); assertEquals(high.toFloat(), top().toFloat(), 2f)
-            pull(-900f); assertTrue(find("Preview")!!.height() > 100 * d); pull(900f); assertTrue(top() > start); assertNotNull(find("Animate"))
+            pull(-250f); assertEquals("room of the player", 120f, find("Preview")!!.height() / d, 3f)
+            pull(420f); assertTrue("${top()} $start", top() > start); press("Animate"); assertNotNull(find("Reveal"))
             // Animations are for a text as a whole, so chosen words get another page instead
             scene.onActivity { e.choose("w2") }; inst.waitForIdleSync(); SystemClock.sleep(300)
-            assertNull(find("Animate")); assertNotNull(find("Gradient"))
+            assertNull(find("Animate")); assertNotNull(find("Color"))
         } finally { Store.setSettings { set } }
     }
 
