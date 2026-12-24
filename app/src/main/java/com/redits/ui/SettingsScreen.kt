@@ -28,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.redits.BuildConfig
 import com.redits.data.MusicSource
 import com.redits.data.Settings
 import com.redits.data.Store
@@ -114,7 +113,8 @@ fun SettingsScreen(modifier: Modifier) {
         Heading("Storage")
         Storage()
 
-        Heading("REdits ${BuildConfig.VERSION_NAME}")
+        Heading("About")
+        About { Choice("Look for updates", UpdateDays, s.updateDays) { v -> set { it.copy(updateDays = v) } } }
     }
 }
 

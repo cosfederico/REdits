@@ -68,6 +68,9 @@ data class Settings(
     val musicSource: MusicSource = MusicSource.YOUTUBE,
     val updateDownloader: Boolean = true,
     val downloaderUpdatedAt: Long = 0,
+    /** Days between two looks for a new version of the app, 0 for never. */
+    val updateDays: Int = 1,
+    val updatesCheckedAt: Long = 0,
     /** Sites the user logged in to for downloads. */
     val logins: Set<String> = emptySet(),
     val wifiOnly: Boolean = false,

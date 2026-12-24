@@ -258,7 +258,8 @@ each click within 5 ms.
    Protect may ask as well.
 3. Create a project, tap *Video*, and start cutting. Models download the first time you use them.
 
-To update, install the new APK over the old one. Your projects stay.
+REdits tells you when there is a new version, shows what changed, and downloads it if you want. You can also install the new
+APK over the old one yourself. Your projects stay either way.
 
 > [!IMPORTANT]
 > Leave a few GB free. The app takes about 91 MB to download, models between 30 MB and 1 GB each, and decoded audio
@@ -278,6 +279,7 @@ things only:
 - video downloads, from the site of the link you paste
 - models, from Hugging Face and GitHub
 - updates of the bundled yt-dlp, from GitHub, which you can turn off
+- a look for a new version of REdits, from GitHub, once a day, once a week or never, as you choose in *Settings → About*
 
 Some sites only show videos to people who are logged in. REdits then opens the site's own login page. The app keeps the
 cookies the site sets, on the phone, and sends them to that site only. *Settings → Music → Log out* removes them.

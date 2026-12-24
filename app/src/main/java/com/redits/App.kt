@@ -7,6 +7,7 @@ import com.redits.ml.Models
 import com.redits.music.SongPlayer
 import com.redits.music.Videos
 import com.redits.work.Jobs
+import com.redits.work.Updates
 
 class App : Application() {
     override fun onCreate() {
@@ -17,5 +18,6 @@ class App : Application() {
         SongPlayer.init(this)
         Models.refresh()
         Videos.tidy(this)
+        Updates.tidy()
     }
 }

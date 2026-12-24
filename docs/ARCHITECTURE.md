@@ -99,6 +99,12 @@ original, part by part with short cross-fades, so a longer trim only has to proc
 What is left without the voice is not stored. The mixer adds the original and subtracts the voice, sample by sample. Until
 the voice in all of a clip is known, it plays the original.
 
+## Updates
+
+`Updates` asks GitHub for the latest release and compares its version number with the installed one. The APK is downloaded
+as a job, compared with the size and the SHA-256 that GitHub gives for it, and handed to Android's installer. Android only
+installs it over the app when both carry the same signature.
+
 ## Tests
 
 The unit tests cover the timeline, the DSP and the parsing of model output. The device tests export real files and

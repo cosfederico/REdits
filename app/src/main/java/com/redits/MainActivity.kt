@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.lifecycleScope
 import com.redits.data.Store
 import com.redits.music.SongPlayer
 import com.redits.ui.DownloadedDialog
@@ -48,8 +49,11 @@ import com.redits.ui.MusicBrowser
 import com.redits.ui.REditsTheme
 import com.redits.ui.SettingsScreen
 import com.redits.ui.Tone
+import com.redits.ui.UpdateDialog
 import com.redits.ui.editor.EditorScreen
 import com.redits.work.Jobs
+import com.redits.work.Updates
+import kotlinx.coroutines.launch
 
 private val tabs = listOf(
     "Projects" to Icons.Rounded.Movie,
@@ -75,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(project) { if (project != null) SongPlayer.stop() }
                 LifecycleEventEffect(Lifecycle.Event.ON_STOP) { SongPlayer.pause() }
+                LifecycleEventEffect(Lifecycle.Event.ON_START) { lifecycleScope.launch { Updates.checkWhenDue() } }
 
                 Box(Modifier.fillMaxSize()) {
                     val open = remember(project) { project?.let(Store::project) }
@@ -96,6 +101,7 @@ class MainActivity : ComponentActivity() {
                             else -> SettingsScreen(m)
                         }
                         DownloadedDialog { project = it }
+                        UpdateDialog()
                     }
                     SnackbarHost(errors, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp)) { d ->
                         androidx.compose.material3.Snackbar(d, containerColor = Tone.Raised, contentColor = Color.White)
