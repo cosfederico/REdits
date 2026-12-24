@@ -1,6 +1,7 @@
 package com.redits.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +65,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -132,22 +133,31 @@ fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, dot: Color? =
 }
 
 @Composable
-fun Scroller(modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Composable RowScope.() -> Unit) = Row(
-    modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+fun Scroller(modifier: Modifier = Modifier, gap: Dp = 8.dp, state: ScrollState = rememberScrollState(), content: @Composable RowScope.() -> Unit) = Row(
+    modifier.fillMaxWidth().horizontalScroll(state).padding(horizontal = 16.dp),
     horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, content = content,
 )
 
 @Composable
 fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, icon: (T) -> ImageVector? = { null }, pick: (T) -> Unit) {
-    val chosen = remember { BringIntoViewRequester() }
-    LaunchedEffect(Unit) { chosen.bringIntoView() }
-    Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier, icon = icon(v)) { pick(v) } } }
+    ChoiceRow(items, value, modifier) { v, name, mark -> Chip(name, v == value, mark, icon = icon(v)) { pick(v) } }
+}
+
+/** A [Scroller] that starts at the chosen item. Only the row moves there, not the page it lies on. */
+@Composable
+fun <T> ChoiceRow(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, item: @Composable (T, String, Modifier) -> Unit) {
+    val state = rememberScrollState()
+    var middle by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(middle != null) { middle?.let { state.scrollTo((it - state.viewportSize / 2).toInt()) } }
+    Scroller(modifier, state = state) {
+        items.forEach { (v, name) -> item(v, name, if (v == value && middle == null) Modifier.onPlaced { middle = it.positionInParent().x + it.size.width / 2f } else Modifier) }
+    }
 }
 
 /** A few exclusive choices, each drawn by [show]. */
 @Composable
-fun <T> Segments(items: List<T>, value: T, name: (T) -> String, pick: (T) -> Unit, show: @Composable (T, Color) -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Tone.Raised).padding(3.dp),
+fun <T> Segments(items: List<T>, value: T, name: (T) -> String, pick: (T) -> Unit, modifier: Modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), show: @Composable (T, Color) -> Unit) = Row(
+    modifier.clip(RoundedCornerShape(12.dp)).background(Tone.Raised).padding(3.dp),
 ) {
     items.forEach { v ->
         Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(if (v == value) Color.White else Color.Transparent).selectable(v == value, role = Role.RadioButton) { pick(v) }.semantics { contentDescription = name(v) }, Alignment.Center) {

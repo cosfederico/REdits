@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.1.0] - 2026-12-24
+
+### Added
+- Reveals and animations play on a sample of three words, in the font of your text, with their name below. You pick them by
+  how they look.
+
+### Changed
+- *Style* has four pages in place of twelve. *Text* holds font, size, capitals, alignment, spacing, area and position. *Look*
+  holds color, outline, shadow, background and blend mode. *Animate* holds reveal, in, out and loop. *Templates* are a grid.
+- All pages of *Style* are equally tall and scroll, so the player and the timeline stay where they are.
+
 ## [2.0.0] - 2026-12-24
 
 ### Added
