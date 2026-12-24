@@ -74,6 +74,7 @@ fun Project.toggleLane(lane: Int): Project {
 /** Moves a text in front of ([by] 1) or behind (-1) the next one it overlaps in time. Same list when there is none. */
 fun List<TextLayer>.reorder(id: String, by: Int): List<TextLayer> {
     val i = indexOfFirst { it.id == id }
+    if (i < 0) return this
     val to = generateSequence(i + by) { it + by }.takeWhile { it in indices }.firstOrNull { this[it].meets(this[i]) } ?: return this
     return toMutableList().apply { add(to, removeAt(i)) }
 }

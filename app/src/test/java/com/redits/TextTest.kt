@@ -34,6 +34,8 @@ class TextTest {
         assertEquals(listOf("b", "a", "c", "d"), l.reorder("a", 1).map { it.id })
         assertEquals(listOf("a", "c", "b", "d"), l.reorder("c", -1).map { it.id })
         assertSame(l, l.reorder("c", 1)); assertSame(l, l.reorder("d", -1))
+        // Tools that slide away after a deselection still ask
+        assertSame(l, l.reorder("", 1)); assertSame(l, l.reorder("", -1))
         assertTrue(textRows(emptyList()).isEmpty())
     }
 

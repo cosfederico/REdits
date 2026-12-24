@@ -20,6 +20,7 @@ import com.redits.data.probe
 import com.redits.model.*
 import com.redits.ui.REditsTheme
 import com.redits.ui.editor.Editor
+import com.redits.ui.editor.EditorScreen
 import com.redits.ui.editor.Panel
 import com.redits.ui.editor.Preview
 import com.redits.ui.editor.Sel
@@ -371,6 +372,24 @@ class TimelineUiTest {
         scene.onActivity { e.player.seek(3 * S); e.addCaption() }
         val c = e.caption!!
         assertEquals(3 * S to 5 * S, c.startUs to c.endUs); assertEquals(Panel.LINES, e.panel); assertEquals(c.id, e.fresh)
+    }
+
+    /** The whole screen, because its tools slide away after what they were for is gone. */
+    @Test fun everythingCanBeSelectedAndDeselected() {
+        song(0, 3 * S)
+        scene.onActivity { a -> e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))) }; a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }
+        inst.waitForIdleSync(); SystemClock.sleep(400)
+        val all = listOf(Sel.OfText("t"), Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfAudio("m"))
+        for (s in all + all.reversed()) {
+            for (next in listOf(Sel.None, s)) { scene.onActivity { e.select(next) }; SystemClock.sleep(120) }
+            // With a panel open, and then without the thing it was for
+            scene.onActivity { e.open(if (s is Sel.OfWords) Panel.STYLE else Panel.VOLUME) }; SystemClock.sleep(120)
+            scene.onActivity { e.select(Sel.None) }; SystemClock.sleep(400)
+            scene.onActivity { e.select(s) }; SystemClock.sleep(120)
+            scene.onActivity { e.delete() }; SystemClock.sleep(400)
+            scene.onActivity { e.undo() }; SystemClock.sleep(120)
+        }
+        assertEquals(2, e.project.texts.size)
     }
 
     @Test fun repeatedSplitsStayUsable() {

@@ -88,9 +88,7 @@ private const val SLIDE_MS = 240
 private enum class Sheet { MUSIC, EXPORT, PROJECT }
 
 @Composable
-fun EditorScreen(project: Project, close: () -> Unit) {
-    val context = LocalContext.current
-    val e = remember(project.id) { Editor(context.applicationContext, project) }
+fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationContext.let { app -> remember(project.id) { Editor(app, project) } }, close: () -> Unit) {
     val view = LocalView.current
     val focus = LocalFocusManager.current
     var sheet by remember { mutableStateOf<Sheet?>(null) }
