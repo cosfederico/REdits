@@ -165,15 +165,19 @@ suspend fun convert(from: File, fromRate: Int, toRate: Int, to: File, progress: 
     }
 }
 
-fun writeWave(id: String, pcm: String, wave: String) {
+/** Loudest sample of every hundredth of a second. With [minus] it is that of the difference between two files. */
+fun writeWave(id: String, pcm: String, wave: String, minus: String? = null) {
     val p = Pcm(Store.mediaFile(id, pcm))
+    val less = minus?.let { Pcm(Store.mediaFile(id, it)).data.duplicate() }
+    val other = ShortArray(RATE / WAVE_RATE * 2)
     val step = RATE / WAVE_RATE
     val block = ShortArray(step * 2)
     val d = p.data.duplicate()
     val out = ByteArray((p.frames / step).toInt()) {
         d.get(block)
+        less?.get(other)
         var m = 0
-        for (s in block) m = maxOf(m, abs(s.toInt()))
+        for (i in block.indices) m = maxOf(m, abs(block[i] - other[i]))
         (m shr 7).coerceAtMost(127).toByte()
     }
     Store.mediaFile(id, wave).writeBytes(out)

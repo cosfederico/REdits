@@ -61,7 +61,7 @@ object Transcriber {
     private fun listen(p: Project): FloatArray {
         val tmp = java.io.File.createTempFile("mix", ".pcm")
         try {
-            val mixer = Mixer(Store::pcm)
+            val mixer = Mixer(Store::isolated, Store::pcm)
             val total = usToFrames(p.durationUs)
             val n = 1 shl 14
             val buf = FloatArray(n * 2)

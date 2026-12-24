@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.2.0] - 2026-12-24
+
+### Added
+- *Voice* also plays what is left without the voice: *Music only* for songs, *Background only* for videos. It uses the
+  isolation you already have, so nothing runs again.
+- *Preserve pitch* for songs. Speed then changes the tempo alone.
+
+### Changed
+- *Style* covers the timeline, so the player stays large. Drag the handle above it up for more settings or down for more
+  video. The height is remembered.
+
 ## [2.1.0] - 2026-12-24
 
 ### Added

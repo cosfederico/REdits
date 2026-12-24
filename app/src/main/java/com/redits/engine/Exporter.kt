@@ -135,7 +135,7 @@ object Exporter {
             val window = egl.window(surface)
             egl.use(window)
             val renderer = FrameRenderer(context).also { frames = it }
-            val mixer = Mixer(Store::pcm)
+            val mixer = Mixer(Store::isolated, Store::pcm)
             val total = p.frameCount
             val media = Store.media.value
             val soundEnd = usToFrames(p.frameToUs(total))

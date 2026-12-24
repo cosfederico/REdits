@@ -498,15 +498,30 @@ class TimelineUiTest {
     }
 
     @Test fun stylePagesKeepTheirPlaceOnScreen() {
-        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.OfCaption("c")); e.open(Panel.STYLE) }
-        inst.waitForIdleSync(); SystemClock.sleep(700)
-        val top = find("Resize timeline")!!.top
-        for (page in listOf("Templates", "Look", "Animate", "Text")) { press(page); assertEquals(page, top, find("Resize timeline")!!.top) }
-        press("Look"); press("Outline"); assertTrue(e.project.captions.style.outline.on); assertEquals(top, find("Resize timeline")!!.top)
-        press("Animate"); press("One word"); assertEquals(Reveal.WORD, e.project.captions.style.reveal)
-        // Animations are for a text as a whole, so chosen words get another page instead
-        scene.onActivity { e.choose("w2") }; inst.waitForIdleSync(); SystemClock.sleep(300)
-        assertNull(find("Animate")); assertNotNull(find("Gradient"))
+        val set = Store.settings.value
+        try {
+            Store.setSettings { it.copy(styleHeight = 0f) }
+            scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.OfCaption("c")) }
+            inst.waitForIdleSync(); SystemClock.sleep(700)
+            fun top() = find("Resize panel")!!.top
+            assertNotNull(find("Timeline"))
+            scene.onActivity { e.open(Panel.STYLE) }; inst.waitForIdleSync(); SystemClock.sleep(700)
+            // It lies over the timeline
+            assertNull(find("Timeline"))
+            val start = top()
+            for (page in listOf("Templates", "Look", "Animate", "Text")) { press(page); assertEquals(page, start, top()) }
+            press("Look"); press("Outline"); assertTrue(e.project.captions.style.outline.on); assertEquals(start, top())
+            press("Animate"); press("One word"); assertEquals(Reveal.WORD, e.project.captions.style.reveal)
+            // Pulled up it takes room from the player, as far as that keeps enough, and stays so
+            fun pull(by: Float) { val r = find("Resize panel")!!; drag(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), y1 = r.exactCenterY() + by * d) }
+            pull(-60f); val high = top(); assertEquals(60f, (start - high) / d, 14f)
+            scene.onActivity { e.open(null) }; inst.waitForIdleSync(); SystemClock.sleep(500); assertNotNull(find("Timeline"))
+            scene.onActivity { e.open(Panel.STYLE) }; inst.waitForIdleSync(); SystemClock.sleep(700); assertEquals(high.toFloat(), top().toFloat(), 2f)
+            pull(-900f); assertTrue(find("Preview")!!.height() > 100 * d); pull(900f); assertTrue(top() > start); assertNotNull(find("Animate"))
+            // Animations are for a text as a whole, so chosen words get another page instead
+            scene.onActivity { e.choose("w2") }; inst.waitForIdleSync(); SystemClock.sleep(300)
+            assertNull(find("Animate")); assertNotNull(find("Gradient"))
+        } finally { Store.setSettings { set } }
     }
 
     @Test fun repeatedSplitsStayUsable() {

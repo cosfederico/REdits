@@ -94,10 +94,10 @@ cut → caption → add music → level → export
       detected, and land on the timeline ready to cut to. Your own audio files work too.
     </td>
     <td valign="top">
-      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only and the choice of UVR model" width="100%">
+      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only, background only and the choice of UVR model" width="100%">
       <h3>Voice out of the music</h3>
-      Pull the voice out of a clip with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included. It can
-      process only the part you use, and it keeps working in the background.
+      Split a clip into voice and background with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included,
+      and play either one. It can process only the part you use.
     </td>
     <td valign="top">
       <img src="docs/images/snap.webp" alt="Snap panel with the search range drawn on the timeline and the message 3 captions snapped" width="100%">
@@ -177,8 +177,8 @@ There is more that has no picture here yet:
 - **Text that fits.** Justify a caption or a text between two edges, or let every line grow until it fills the area you
   draw. Pull the area at its sides and the text follows.
 - **Single words.** Give a word its own font, colour or marker background. It keeps them when you change the rest.
-- **Slowed songs.** Set the speed from 0.5× to 2×. Pitch goes with it, beats and waveform follow, and the song stays
-  where it is on the timeline.
+- **Slowed songs.** Set the speed from 0.5× to 2×. Pitch goes with it, or stays with *Preserve pitch*. Beats and waveform
+  follow, and the song stays where it is on the timeline.
 - **Videos from links.** Paste a link from YouTube, Instagram, TikTok or another site yt-dlp knows, and pick a quality.
   The file goes to your Downloads folder, and a project if you want one.
 

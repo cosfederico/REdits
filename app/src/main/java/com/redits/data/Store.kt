@@ -10,7 +10,10 @@ import com.redits.model.Project
 import com.redits.model.Reveal
 import com.redits.model.Shadow
 import com.redits.model.Song
+import com.redits.model.Sound
 import com.redits.model.Template
+import com.redits.model.heard
+import com.redits.model.missing
 import com.redits.work.Jobs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +62,8 @@ data class Settings(
     val clipLufs: Float = -14f,
     /** How much taller than its content the timeline was dragged, in dp. */
     val timelineExtra: Float = 0f,
+    /** Height the style panel was dragged to, in dp. 0 covers the timeline. */
+    val styleHeight: Float = 0f,
     val country: String = "",
     val musicSource: MusicSource = MusicSource.YOUTUBE,
     val updateDownloader: Boolean = true,
@@ -168,6 +173,9 @@ object Store {
         if (!f.isFile || f.length() < 4) return if (voice) pcm(id, false) else null
         return pcms.getOrPut(key) { Pcm(f) }
     }
+
+    /** Whether the voice in all that is heard of a sound has been isolated. */
+    fun isolated(s: Sound): Boolean = media.value[s.mediaId]?.voice.orEmpty().missing(s.heard).isEmpty()
 
     fun forgetPcm(id: String) { pcms.keys.removeAll { it.startsWith("$id/") } }
 

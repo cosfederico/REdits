@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -81,6 +83,9 @@ import kotlin.reflect.KClass
 
 private val TRANSPORT = 58.dp
 private const val SLIDE_MS = 240
+/** Height of the row of tools. */
+private val TOOLS = 72.dp
+private val LEAST_STYLE = 240.dp
 
 private enum class Sheet { MUSIC, EXPORT, PROJECT }
 
@@ -132,25 +137,33 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
         val panel = e.panel.takeIf { it != Panel.LINES }
         val paneled = panel != null
-        // Styling is about the picture, so there the timeline starts out short
-        val styling = panel == Panel.STYLE
-        var extra by remember(paneled, styling) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (styling) minOf(it, 130f - rows) else if (paneled) minOf(it, 0f) else it }) }
+        var extra by remember(paneled) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (paneled) minOf(it, 0f) else it }) }
         var dragging by remember { mutableStateOf(false) }
         // What is being typed should be seen, so the keyboard takes its room from the timeline
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val tall = if (typing) 96.dp else (rows + extra).dp.coerceIn(110.dp, most)
-        val height by animateDpAsState(tall, if (dragging) snap() else spring())
-        val size by rememberUpdatedState(Triple(tall, rows, most))
-        Transport(e, Modifier.pointerInput(paneled, styling) {
-            var at = 0f
-            fun stop() { dragging = false; if (!paneled) Store.setSettings { it.copy(timelineExtra = extra) } }
-            detectVerticalDragGestures({ at = size.first.value; dragging = true }, ::stop, ::stop) { c, by ->
+        // Styling is about the picture, so there the panel covers the timeline and the player keeps its size
+        val styling = panel == Panel.STYLE
+        var cover by remember { mutableFloatStateOf(Store.settings.value.styleHeight) }
+        val space = maxOf(LEAST_STYLE, total - 52.dp - TRANSPORT - 120.dp)
+        // As it was when the panel opened: picking another caption meanwhile changes the rows
+        val covered = remember(styling) { maxOf((rows + Store.settings.value.timelineExtra).dp + TOOLS, 280.dp) }
+        val covering = (if (cover > 0) cover.dp else covered).coerceIn(LEAST_STYLE, space)
+        val height by animateDpAsState(if (styling) 0.dp else tall, if (dragging) snap() else tween(SLIDE_MS))
+        val size by rememberUpdatedState(if (styling) Triple(covering, LEAST_STYLE, space) else Triple(tall, 110.dp, most))
+        val content by rememberUpdatedState(rows)
+        Transport(e, if (styling) "Resize panel" else "Resize timeline", Modifier.pointerInput(paneled, styling) {
+            var at = 0.dp
+            fun stop() { dragging = false; if (styling) Store.setSettings { it.copy(styleHeight = cover) } else if (!paneled) Store.setSettings { it.copy(timelineExtra = extra) } }
+            detectVerticalDragGestures({ at = size.first; dragging = true }, ::stop, ::stop) { c, by ->
                 c.consume()
-                at -= by.toDp().value
-                extra = at.coerceIn(110f, size.third.value) - size.second
+                at -= by.toDp()
+                val now = at.coerceIn(size.second, size.third).value
+                if (styling) cover = now else extra = now - content
             }
         })
-        Timeline(e, Modifier.height(height), ::addVideo)
+        // Slides behind the panel in full
+        if (height > 0.dp) Box(Modifier.height(height).clipToBounds()) { Timeline(e, Modifier.wrapContentHeight(Alignment.Top, unbounded = true).height(maxOf(height, 96.dp)), ::addVideo) }
         Box(Modifier.onSizeChanged { bottom = it.height }) {
         // Both hang from the top edge, so a panel slides up and down with it
         AnimatedContent(panel to e.sel::class, contentKey = { (p, kind) -> p ?: if (kind == Sel.OfCaption::class) Sel.Captions::class else kind }, transitionSpec = {
@@ -158,7 +171,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
             (if (bars) slideInVertically(tween(SLIDE_MS)) { it } else fadeIn(tween(SLIDE_MS / 2))) togetherWith
                 (if (bars) slideOutVertically(tween(SLIDE_MS)) { it } else fadeOut(tween(SLIDE_MS))) using SizeTransform { _, _ -> tween(SLIDE_MS) }
         }, label = "panel") { (p, kind) ->
-            if (p == null) Tools(e, kind, ::addVideo) { sheet = Sheet.MUSIC } else Column(Modifier.fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
+            if (p == null) Tools(e, kind, ::addVideo) { sheet = Sheet.MUSIC } else Column((if (p == Panel.STYLE) Modifier.height(covering) else Modifier).fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (p == Panel.STYLE && e.text == null && e.words.isEmpty()) SyncAll(e.project.captions.syncAll, e::setSync)
@@ -199,11 +212,11 @@ private fun timecode(p: Project, us: Long): String {
 }
 
 @Composable
-private fun Transport(e: Editor, modifier: Modifier) {
+private fun Transport(e: Editor, handle: String, modifier: Modifier) {
     val at by e.player.position.collectAsState()
     val playing by e.player.playing.collectAsState()
     Column(modifier.fillMaxWidth().height(TRANSPORT)) {
-        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp).size(36.dp, 4.dp).background(Tone.Line, CircleShape).semantics { contentDescription = "Resize timeline" })
+        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp).size(36.dp, 4.dp).background(Tone.Line, CircleShape).semantics { contentDescription = handle })
         Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -253,7 +266,7 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: (String?) -> Unit,
                 }
                 val sound = media[s?.mediaId]?.hasAudio == true
                 Tool(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = sound) { e.open(Panel.VOLUME) }
-                Tool(Icons.Rounded.RecordVoiceOver, "Voice", on = s?.voiceOnly == true, enabled = sound, badge = jobs["voice:${s?.mediaId}"]) { e.open(Panel.VOICE) }
+                Tool(Icons.Rounded.RecordVoiceOver, "Voice", on = s != null && s.part != Part.ALL, enabled = sound, badge = jobs["voice:${s?.mediaId}"]) { e.open(Panel.VOICE) }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }

@@ -139,7 +139,7 @@ private fun VolumePanel(e: Editor) {
     fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
     val target = Store.settings.collectAsState().value.clipLufs
     val l = e.loudness[s.id]?.takeIf { it.lufs > -70 }
-    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.voiceOnly, e.waves[if (s.voiceOnly) "${s.mediaId}/voice" else s.mediaId]) { if (l != null) delay(300); e.measure(s) }
+    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.keepPitch, s.part, e.wave(s)) { if (l != null) delay(300); e.measure(s) }
     Column {
         Scroller(Modifier.padding(bottom = 6.dp)) {
             Pill("Auto", icon = Icons.Rounded.AutoFixHigh, enabled = l != null) { e.levelTo(target); e.end() }
@@ -155,7 +155,6 @@ private fun VolumePanel(e: Editor) {
     }
 }
 
-/** Speed and pitch together. */
 @Composable
 private fun SpeedPanel(e: Editor) {
     val a = e.audio ?: return
@@ -165,6 +164,7 @@ private fun SpeedPanel(e: Editor) {
             listOf(50, 67, 75, 100, 110).forEach { v -> Chip(times(v), a.percent == v) { e.setSpeed(v / 100f); e.end() } }
         }
         SlideRow("Speed", a.percent.toFloat(), MIN_SPEED.toFloat()..MAX_SPEED.toFloat(), times(a.percent), done = e::end) { v -> e.setSpeed((if (v in 98f..102f) 100 else v.roundToInt()) / 100f) }
+        SwitchRow("Preserve pitch", a.keepPitch) { v -> e.updateAudio { it.copy(keepPitch = v) }; e.end() }
         SwitchRow("Keep length", keep) { v -> Store.setSettings { it.copy(speedKeepsLength = v) } }
     }
 }
@@ -215,14 +215,13 @@ private fun VoicePanel(e: Editor) {
     val job = jobs["voice:${s.mediaId}"]
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Scroller {
-            Chip("Original", !s.voiceOnly) { e.setSound(voice = false); e.end() }
-            Chip("Voice only", s.voiceOnly) { if (!s.voiceOnly) e.voiceOnly() }
+            listOf(Part.ALL to "Original", Part.VOICE to "Voice only", Part.REST to if (e.clip == null) "Music only" else "Background only").forEach { (p, name) -> Chip(name, s.part == p) { if (s.part != p) e.play(p) } }
             job?.let { Progress(it.progress, 26.dp); IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(it.key) } }
         }
         Scroller {
             Chip("Cut only", set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = true) } }
             Chip("Whole file", !set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = false) } }
-            if (s.voiceOnly && job == null) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.voiceOnly(redo = true) }
+            if (s.part != Part.ALL && job == null) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.play(s.part, redo = true) }
         }
         ModelChips(Models.voice, set.voiceModel) { v -> Store.setSettings { it.copy(voiceModel = v) } }
     }

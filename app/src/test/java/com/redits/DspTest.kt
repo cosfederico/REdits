@@ -151,6 +151,61 @@ class DspTest {
         }
     }
 
+    /** Strength of [hz] in a second of [x] from frame [from] on; 1 for a full-scale sine. */
+    private fun strength(x: FloatArray, hz: Double, from: Int = 10_000): Double {
+        var re = 0.0; var im = 0.0
+        for (i in 0 until RATE) { val w = 2 * PI * hz * i / RATE; re += x[(from + i) * 2] * cos(w); im += x[(from + i) * 2] * sin(w) }
+        return 2 * hypot(re, im) / RATE
+    }
+
+    @Test fun pitchStaysWhenItIsPreserved() {
+        // A chord with its bass, which never lines up as easily as a single tone
+        val hz = listOf(55.0, 220.0, 277.2, 1000.0)
+        val b = ByteBuffer.allocate(RATE * 12 * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until RATE * 12) { val v = (hz.sumOf { sin(2 * PI * it * i / RATE) } * 6000).toInt().toShort(); b.putShort(v).putShort(v) }
+        val pcm = Pcm(File.createTempFile("chord", ".pcm").apply { deleteOnExit(); writeBytes(b.array()) })
+        for (v in listOf(.5f, .67f, .75f, 1.1f, 1.5f, 2f)) {
+            val out = FloatArray(RATE * 4)
+            Mixer { _, _ -> pcm }.mix(Project(name = "p", audio = listOf(AudioClip("a", "s", 0, 0, 2_000_000, keepPitch = true).at(v, 12_000_000, true))), 0, RATE * 2, out)
+            // Lining up one tone of a chord can shift another one by a hair
+            val heard = hz.map { h -> sqrt((-2..2).sumOf { strength(out, h + it).pow(2) }) * 32768 / 6000 }
+            assertTrue("$v $heard", heard.all { it > .95 && it < 1.05 })
+            assertTrue("$v", strength(out, 1000.0 * v) * 32768 / 6000 < .1)
+        }
+    }
+
+    @Test fun soundsKeepTheirTimeWhenPitchIsPreserved() {
+        val b = ByteBuffer.allocate(RATE * 12 * 4).order(ByteOrder.LITTLE_ENDIAN); val r = Random(3)
+        for (i in 0 until RATE * 12) { val k = i % 24_000; val v = (sin(2 * PI * 200 * i / RATE) * 800 + if (k < 3000) (r.nextFloat() - .5f) * 40_000 * exp(-k / 500f) else 0f).toInt().toShort(); b.putShort(v).putShort(v) }
+        val pcm = Pcm(File.createTempFile("clicks", ".pcm").apply { deleteOnExit(); writeBytes(b.array()) })
+        for (v in listOf(.5f, .75f, 1.5f)) {
+            val a = AudioClip("a", "s", 0, 0, 5_000_000, keepPitch = true).at(v, 12_000_000, true)
+            val out = FloatArray(RATE * 10); Mixer { _, _ -> pcm }.mix(Project(name = "p", audio = listOf(a)), 0, RATE * 5, out)
+            for (n in 1..4) {
+                val due = (n * 24_000 / v).toInt(); if (due + 4000 > RATE * 5) break
+                val at = (due - 6000..due + 6000).maxBy { abs(out[it * 2]) }
+                assertEquals("$v click $n", due / 48.0, at / 48.0, 25.0)
+            }
+        }
+    }
+
+    @Test fun whatIsLeftWithoutTheVoice() {
+        val pcm = tone(); val voice = Pcm(constant(RATE * 6, 4000))
+        val a = AudioClip("a", "s", 0, 1_000_000, 3_000_000, stem = Part.REST)
+        fun mix(a: AudioClip, ready: Boolean = true) = FloatArray(9600).also { Mixer({ ready }) { _, v -> if (v) voice else pcm }.mix(Project(name = "p", audio = listOf(a)), 9600, 4800, it) }
+        val all = mix(a.copy(stem = Part.ALL)); val only = mix(a.copy(stem = Part.VOICE))
+        assertTrue(all.indices.all { abs(all[it] - only[it] - mix(a)[it]) < 1e-6 }.also { assertEquals(4000 / 32768f, only[0], 1e-6f) })
+        // Until the voice is known nothing is missing
+        assertArrayEquals(all, mix(a, false), 0f)
+        assertArrayEquals(only, mix(a.copy(voiceOnly = true, stem = Part.ALL)), 0f)
+        val slow = a.copy(speed = .75f)
+        val whole = mix(slow.copy(stem = Part.ALL)); val left = mix(slow)
+        assertTrue(whole.indices.all { abs(whole[it] - left[it] - 4000 / 32768f) < 1e-3f })
+        // The windows find their own places, so with the pitch kept only the missing part itself can be compared
+        val kept = mix(slow.copy(keepPitch = true))
+        assertEquals(-4000 / 32768.0, kept.average(), 5e-3)
+    }
+
     @Test fun mutedVideoRowLeavesTheMusic() {
         val pcm = tone()
         fun peak(p: Project) = FloatArray(9600).also { Mixer { _, _ -> pcm }.mix(p, 4800, 4800, it) }.max()
@@ -167,7 +222,8 @@ class DspTest {
     /** The player asks for 960 frames at a time from anywhere, the exporter for 1024 from the start. */
     @Test fun previewAndExportMixTheSameSamples() {
         val pcm = tone()
-        val one = AudioClip("a", "s", 100_000, 500_000, 2_500_000, fadeInUs = 300_000, fadeOutUs = 300_000).at(.67f, 6_000_000, true)
+        for (keep in listOf(false, true)) {
+        val one = AudioClip("a", "s", 100_000, 500_000, 2_500_000, fadeInUs = 300_000, fadeOutUs = 300_000, keepPitch = keep).at(.67f, 6_000_000, true)
         val p = Project(name = "p", audio = listOf(one))
         fun mix(q: Project, step: Int, from: Int = 0): FloatArray {
             val m = Mixer { _, _ -> pcm }; val all = FloatArray(RATE * 5); var f = from
@@ -185,5 +241,6 @@ class DspTest {
         // Loudness does not change with speed for a steady tone, apart from the weighting of its pitch
         val m = Mixer { _, _ -> pcm }
         assertEquals(m.loudness(one.copy(speed = 1f)).peakDb, m.loudness(one).peakDb, .3f)
+        }
     }
 }
