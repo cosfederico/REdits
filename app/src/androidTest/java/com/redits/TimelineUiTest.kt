@@ -362,8 +362,8 @@ class TimelineUiTest {
         scene.onActivity { e.undo() }; assertEquals(Panel.STYLE, e.panel)
         scene.onActivity { e.select(Sel.OfCaption("c")); e.open(Panel.STYLE); e.restyle { it.copy(bold = true) }; e.end() }
         assertEquals(Panel.STYLE, e.panel)
-        // It was about that caption
-        scene.onActivity { e.delete() }; assertNull(e.panel)
+        // It was the last one
+        scene.onActivity { e.delete() }; assertNull(e.panel); assertEquals(Sel.None, e.sel)
     }
 
     @Test fun newCaptionGoesToThePlayhead() {
@@ -374,18 +374,43 @@ class TimelineUiTest {
         assertEquals(3 * S to 5 * S, c.startUs to c.endUs); assertEquals(Panel.LINES, e.panel); assertEquals(c.id, e.fresh)
     }
 
+    @Test fun captionsRowSelectsTheTrack() {
+        // Right of the only caption, which ends at 2.5 s
+        tap(x(2 * S + 9 * S / 10), captionY); assertEquals(Sel.Captions, e.sel)
+        tap(x(S), captionY); assertEquals("c", e.caption?.id)
+        tap(x(S), captionY); assertEquals(Sel.Captions, e.sel)
+        // Styling goes on when a caption is picked meanwhile
+        scene.onActivity { e.open(Panel.STYLE); e.select(Sel.OfCaption("c")) }; assertEquals(Panel.STYLE, e.panel)
+        scene.onActivity { e.select(Sel.Captions); e.delete() }
+        assertTrue(e.project.captions.items.isEmpty()); assertEquals(Sel.None, e.sel); assertNull(e.panel)
+        scene.onActivity { e.undo() }; assertEquals("c", e.project.captions.items.single().id)
+        // One of several gone leaves the others selected
+        scene.onActivity { e.select(Sel.OfCaption("c")); e.splitCaption(1); e.delete() }; assertEquals(Sel.Captions, e.sel)
+    }
+
+    @Test fun rowsInFrontOfTheCaptionsAreAboveThem() {
+        scene.onActivity { e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; inst.waitForIdleSync()
+        tap(x(S), 73 * d); assertEquals(Sel.OfText("t"), e.sel)
+        scene.onActivity { e.reorder(1); e.select(Sel.None) }; inst.waitForIdleSync()
+        assertTrue(e.project.texts[0].above)
+        tap(x(S), captionY); assertEquals(Sel.OfText("t"), e.sel)
+        tap(x(S), 73 * d); assertEquals("c", e.caption?.id)
+        tap(x(S), 106 * d); assertTrue(e.sel is Sel.OfWords && e.words.size == 1)
+        tap(x(S), 154 * d); assertEquals(Sel.OfClip("a"), e.sel)
+    }
+
     /** The whole screen, because its tools slide away after what they were for is gone. */
     @Test fun everythingCanBeSelectedAndDeselected() {
         song(0, 3 * S)
         scene.onActivity { a -> e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))) }; a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }
         inst.waitForIdleSync(); SystemClock.sleep(400)
-        val all = listOf(Sel.OfText("t"), Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfAudio("m"))
+        val all = listOf(Sel.OfText("t"), Sel.Captions, Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfAudio("m"))
         for (s in all + all.reversed()) {
             for (next in listOf(Sel.None, s)) { scene.onActivity { e.select(next) }; SystemClock.sleep(120) }
             // With a panel open, and then without the thing it was for
-            scene.onActivity { e.open(if (s is Sel.OfWords) Panel.STYLE else Panel.VOLUME) }; SystemClock.sleep(120)
+            scene.onActivity { e.open(if (s is Sel.OfWords || s == Sel.Captions) Panel.STYLE else Panel.VOLUME) }; SystemClock.sleep(120)
             scene.onActivity { e.select(Sel.None) }; SystemClock.sleep(400)
-            scene.onActivity { e.select(s) }; SystemClock.sleep(120)
+            scene.onActivity { e.select(s); e.open(Panel.SNAP) }; SystemClock.sleep(200)
             scene.onActivity { e.delete() }; SystemClock.sleep(400)
             scene.onActivity { e.undo() }; SystemClock.sleep(120)
         }

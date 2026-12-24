@@ -7,7 +7,7 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 
 ### Added
 - Texts independent of the captions. They overlap freely, each on its own row, and can be moved, resized, turned, split,
-  duplicated and put in front of or behind each other.
+  duplicated and put in front of or behind each other and the captions.
 - For captions and texts: gradients, backgrounds as a box or per line, opacity, nine blend modes, and animations in, out
   and in a loop.
 - Text areas. Justify stretches the lines to both edges, Fit scales every line until the text fills the area. The area is
@@ -29,6 +29,11 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - *Add text* adds an independent text. *Add caption* puts a caption of up to two seconds at the playhead, if there is none
   yet, and opens the keyboard. The words you type share its time evenly. It replaces *Add word*.
 - Captions snap to markers on both sides of their end, so snapping can also shorten them.
+- *Snap* is among the tools of every selected item and snaps that item or its whole track. Texts and songs snap at both
+  ends, clips at their end.
+- The captions have one menu with Generate, Style, Edit, Add caption, Snap and Delete. It opens from *Captions* or with a tap
+  on their track, which then is selected as a whole. Delete removes all of them, after a warning.
+- With nothing selected, *Split* cuts everything under the playhead.
 - Panels, tools and sheets slide in and out.
 - Changing the style of the captions no longer resets words with a style of their own, and styling a chosen word changes
   only that word, also with *Sync all* on.

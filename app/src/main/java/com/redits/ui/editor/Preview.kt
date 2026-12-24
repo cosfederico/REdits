@@ -113,7 +113,8 @@ private fun Touch(e: Editor) {
     /** Texts on screen, front to back. */
     fun visible(): List<Shown> = e.project.let { p ->
         val t = p.sample(position)
-        listOfNotNull(p.captions.items.takeIf { !p.captions.hidden }?.firstOrNull { t >= it.startUs && t < it.endUs }?.let { Shown(p.captions, it) }) + p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.asReversed().map(::shown)
+        val (over, under) = p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.asReversed().partition { it.above }
+        over.map(::shown) + listOfNotNull(p.captions.items.takeIf { !p.captions.hidden }?.firstOrNull { t >= it.startUs && t < it.endUs }?.let { Shown(p.captions, it) }) + under.map(::shown)
     }
 
     /** Box of a text (or of one word) around its centre, in view pixels. */

@@ -88,22 +88,26 @@ private sealed interface Hit {
     data object Add : Hit
     data class OnClip(val id: String, val edge: Int) : Hit
     data class OnAudio(val id: String, val edge: Int) : Hit
+    /** The row of the captions, beside them. */
+    data object OnCaptions : Hit
     data class OnCaption(val id: String, val edge: Int) : Hit
     data class OnWord(val id: String, val word: String) : Hit
     data class OnText(val id: String, val edge: Int) : Hit
 }
 
 /** Where rows sit, in pixels from the top. */
-private class Rows(d: Float, val words: Boolean, val captions: Boolean, texts: Int, lanes: Int, scroll: Float) {
+private class Rows(d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, lanes: Int, scroll: Float) {
     val ruler = 22 * d
     private val gap = 5 * d
-    val capTop = ruler + 4 * d - scroll
+    private val first = ruler + 4 * d - scroll
+    val textH = 28 * d
+    val capTop = first + over * (textH + gap)
     val capH = if (captions) 28 * d else 0f
     val wordTop = capTop + capH + (if (captions) gap else 0f)
     val wordH = if (words) 28 * d else 0f
     private val textTop = wordTop + wordH + (if (words) gap else 0f)
-    val textH = 28 * d
-    fun text(i: Int) = textTop + i * (textH + gap)
+    /** The first rows are those in front of the captions. */
+    fun text(i: Int) = if (i < over) first + i * (textH + gap) else textTop + (i - over) * (textH + gap)
     val clipTop = text(texts)
     val clipH = 58 * d
     val laneTop = clipTop + clipH + gap
@@ -137,7 +141,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     fun usAt(x: Float) = at() + (x - width / 2) / d / e.zoom * 1e6
     fun rows(): Rows {
         val p = e.project
-        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (textRows(p.texts).values.maxOrNull() ?: -1) + 1, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down)
+        val texts = textRows(p.texts)
+        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down)
     }
     var ticked by remember { mutableLongStateOf(0L) }
     fun tick(strong: Boolean = false) {
@@ -180,6 +185,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         if (r.captions && o.y in r.capTop..r.capTop + r.capH) {
             e.caption?.let { c -> edge(c.startUs, c.endUs, true)?.let { return Hit.OnCaption(c.id, it) } }
             p.captions.items.forEach { c -> edge(c.startUs, c.endUs, false)?.let { return Hit.OnCaption(c.id, 0) } }
+            return Hit.OnCaptions
         }
         val row = textRows(p.texts)
         p.texts.sortedBy { it.id != e.text?.id }.forEach { t ->
@@ -502,6 +508,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
             if (start > 0) rowsAt.forEach { (y, h) -> drawRect(Tone.Panel, Offset(0f, y), Size(start, h)) }
 
             // Captions
+            if (e.sel == Sel.Captions) drawRect(Color.White.copy(alpha = .16f), Offset(0f, r.capTop - 2 * d), Size(size.width, r.capH + 4 * d))
             val sync = p.captions.syncAll
             p.captions.items.forEach { c ->
                 if (!seen(c.startUs, c.endUs)) return@forEach
@@ -509,15 +516,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 block(px(c.startUs.toDouble()), px(c.endUs.toDouble()), r.capTop, r.capH, d, Tone.Caption.copy(alpha = (if (on) 1f else 0.55f) * if (p.captions.hidden) .4f else 1f)) { l, w ->
                     label(texts, c.text, l, r.capTop, w, r.capH, d, if (c.style != null && !sync) Tone.Scene else Color.White)
                 }
-            }
-            // Where the ends of phrases would look for something to snap to, and what they would take
-            if (e.panel == Panel.SNAP) p.captions.items.forEachIndexed { i, c ->
-                val area = p.captions.reach(i, settings.snapWindowMs * 1000L, p.frameUs) ?: return@forEachIndexed
-                if (!seen(area.first, area.last)) return@forEachIndexed
-                val l = px(area.first.toDouble()); val w = px(area.last.toDouble()) - l
-                drawRect(Tone.Scene.copy(alpha = .14f), Offset(l, r.capTop), Size(w, r.bottom - r.capTop))
-                drawRect(Tone.Scene.copy(alpha = .3f), Offset(l, r.capTop), Size(w, r.capH))
-                p.captions.landing(i, e.markers, settings.snapWindowMs * 1000L, p.frameUs)?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.capTop), Offset(x, r.bottom), 2 * d) }
             }
             e.caption?.let { c ->
                 // A word has no length here, only the moment it appears
@@ -602,6 +600,18 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 if (on) frame(l, q, top, r.laneH, d)
             }
 
+            // Where ends would look for something to snap to, and what they would take. Clips push each other along, so there only the selected one
+            if (e.panel == Panel.SNAP) {
+                val (top, h) = e.text?.let { r.text(textRows(p.texts).getValue(it.id)) to r.textH } ?: e.audio?.let { r.lane(lanes(p.audio).getValue(it.id)) to r.laneH } ?: if (e.clip != null) r.clipTop to r.clipH else r.capTop to r.capH
+                val from = min(top, r.clipTop)
+                e.snapped(e.clip == null, settings.snapWindowMs * 1000L)?.second?.filter { seen(it.area.first, it.area.last) }?.forEach { (area, at) ->
+                    val l = px(area.first.toDouble()); val w = px(area.last.toDouble()) - l
+                    drawRect(Tone.Scene.copy(alpha = .14f), Offset(l, from), Size(w, r.bottom - from))
+                    drawRect(Tone.Scene.copy(alpha = .3f), Offset(l, top), Size(w, h))
+                    if (at != null) { val x = px(at.toDouble()); drawLine(Tone.Scene, Offset(x, from), Offset(x, r.bottom), 2 * d) }
+                }
+            }
+
             // Down over the waveforms, so a word can be lined up with where it sounds
             e.caption?.let { c ->
                 c.words.forEachIndexed { i, w ->
@@ -642,7 +652,8 @@ private fun tap(h: Hit, e: Editor, add: () -> Unit) {
         Hit.Empty -> e.select(Sel.None)
         is Hit.OnClip -> e.select(if (e.clip?.id == h.id) Sel.None else Sel.OfClip(h.id))
         is Hit.OnAudio -> e.select(if (e.audio?.id == h.id) Sel.None else Sel.OfAudio(h.id))
-        is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.words.isEmpty()) Sel.None else Sel.OfCaption(h.id))
+        Hit.OnCaptions -> e.select(if (e.sel == Sel.Captions) Sel.None else Sel.Captions)
+        is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.words.isEmpty()) Sel.Captions else Sel.OfCaption(h.id))
         is Hit.OnText -> e.select(if (e.text?.id == h.id && e.words.isEmpty()) Sel.None else Sel.OfText(h.id))
         is Hit.OnWord -> e.select(if (e.word?.id == h.word) Sel.OfCaption(h.id) else Sel.OfCaption(h.id, setOf(h.word)))
     }

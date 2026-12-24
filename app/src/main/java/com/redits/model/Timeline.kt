@@ -44,6 +44,16 @@ fun Project.splitAudio(id: String, us: Long): Project {
     })
 }
 
+/** Cuts everything under [us]. A caption is cut at the nearest word, so its words still appear when they did. */
+fun Project.splitAll(us: Long): Project {
+    var p = splitClip(us)
+    audio.forEach { p = p.splitAudio(it.id, us) }
+    texts.forEach { p = p.splitText(it.id, us) }
+    val c = captions.items.find { us > it.startUs && us < it.endUs } ?: return p
+    val word = (1..c.words.lastIndex).minByOrNull { abs(c.wordStart(it) - us) } ?: return p
+    return p.copy(captions = p.captions.split(c.id, word))
+}
+
 /** Replaces the clips and, when [follow] is set, keeps every caption on the footage it was spoken over. */
 fun Project.withClips(new: List<Clip>, follow: Boolean): Project {
     if (!follow || captions.items.isEmpty()) return copy(clips = new)
@@ -187,6 +197,75 @@ data class Fit(val shift: Long, val at: Long)
 /** Smallest move within [range] that brings one of [points] onto a marker. */
 fun List<Marker>.align(points: List<Long>, range: Long): Fit? =
     points.mapNotNull { p -> nearest(p, range)?.let { Fit(it.us - p, it.us) } }.minByOrNull { abs(it.shift) }
+
+// ---- Snapping on demand
+
+/** An edge that can snap: where it looks, and what it would take. */
+data class Edge(val area: LongRange, val at: Long?)
+
+private fun List<Marker>.edge(us: Long, range: Long, lo: Long, hi: Long): Edge? {
+    val area = maxOf(us - range, lo)..minOf(us + range, hi)
+    return if (area.isEmpty()) null else Edge(area, filter { it.us in area }.minByOrNull { abs(it.us - us) }?.us)
+}
+
+/**
+ * Snaps both ends of the items of a row, or of the one numbered [only]. They stay in their [room] and at least [min] long and do
+ * not get over each other. Ends that touch go together when both may move.
+ */
+fun List<Marker>.snapRow(row: List<Span>, range: Long, min: Long, only: Int? = null, room: (Int) -> LongRange = { 0L..Long.MAX_VALUE }): Pair<List<Span>, List<Edge>> {
+    val out = row.toMutableList()
+    val edges = mutableListOf<Edge>()
+    fun look(us: Long, lo: Long, hi: Long) = edge(us, range, lo, hi)?.also { edges += it }?.at ?: us
+    fun joined(i: Int) = only == null && i in 1..row.lastIndex && row[i].from - row[i - 1].to <= min
+    row.forEachIndexed { i, s ->
+        if (only != null && i != only) return@forEachIndexed
+        val before = out.getOrNull(i - 1)?.to ?: 0L
+        val from = if (!joined(i)) look(s.from, maxOf(before, room(i).first), s.to - min) else if (before == row[i - 1].to) s.from else maxOf(before, room(i).first)
+        val limit = if (i == row.lastIndex) Long.MAX_VALUE else if (joined(i + 1)) row[i + 1].to - min else row[i + 1].from
+        out[i] = Span(from, look(s.to, from + min, minOf(limit, room(i).last)))
+    }
+    return out to edges
+}
+
+/** Snaps the text [id], or with [all] everything in its row. */
+fun Project.snapTexts(id: String, all: Boolean, media: Map<String, Media>, range: Long): Pair<Project, List<Edge>> {
+    val rows = textRows(texts)
+    val row = texts.filter { rows[it.id] == rows[id] }.sortedBy { it.startUs }
+    val (spans, edges) = markers(media).snapRow(row.map { Span(it.startUs, it.endUs) }, range, frameUs, if (all) null else row.indexOfFirst { it.id == id })
+    val new = row.map { it.id }.zip(spans).toMap()
+    return copy(texts = texts.map { t -> new[t.id]?.let { t.copy(startUs = it.from, endUs = it.to) } ?: t }) to edges
+}
+
+/** Snaps the song [id], or with [all] everything in its row, by cutting it. What is heard stays where it is. */
+fun Project.snapSongs(id: String, all: Boolean, media: Map<String, Media>, range: Long): Pair<Project, List<Edge>> {
+    val lanes = lanes(audio)
+    val row = audio.filter { lanes[it.id] == lanes[id] }.sortedBy { it.startUs }
+    // Beats of the row itself would always be in reach
+    val (spans, edges) = copy(audio = audio - row.toSet()).markers(media).snapRow(row.map { Span(it.startUs, it.endUs) }, range, frameUs, if (all) null else row.indexOfFirst { it.id == id }) { i ->
+        val a = row[i]
+        val zero = a.startUs - a.inUs
+        maxOf(0, zero)..zero + (media[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: a.outUs)
+    }
+    val new = row.map { it.id }.zip(spans).toMap()
+    return copy(audio = audio.map { a -> new[a.id]?.let { a.copy(startUs = it.from, inUs = a.inUs + it.from - a.startUs, outUs = a.outUs + it.to - a.endUs) } ?: a }) to edges
+}
+
+/** Snaps the end of the clip [id], or of one clip after the other, to the music and to the cuts in its own footage. */
+fun Project.snapClips(id: String?, media: Map<String, Media>, range: Long, follow: Boolean): Pair<Project, List<Edge>> {
+    val beats = markers(media, snap.copy(cuts = false, scenes = false))
+    val edges = mutableListOf<Edge>()
+    var p = this
+    clips.forEachIndexed { i, c ->
+        if (id != null && c.id != id) return@forEachIndexed
+        val zero = p.clipStart(i) - c.inUs
+        val m = media[c.mediaId]
+        val own = if (snap.scenes) m?.scenes.orEmpty().filter { it > c.inUs }.map { Marker(zero + it, MarkerKind.SCENE) } else emptyList()
+        val e = (beats + own).edge(zero + c.outUs, range, zero + c.inUs + frameUs, zero + (m?.durationUs ?: c.outUs)) ?: return@forEachIndexed
+        edges += e
+        if (e.at != null) p = p.withClips(p.clips.map { if (it.id == c.id) it.copy(outUs = e.at - zero) else it }, follow)
+    }
+    return p to edges
+}
 
 // ---- Captions
 

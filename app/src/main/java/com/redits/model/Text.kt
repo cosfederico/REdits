@@ -18,6 +18,8 @@ data class TextLayer(
     /** Time from one word to the next when they are revealed one by one. */
     val wordMs: Int = 250,
     val hidden: Boolean = false,
+    /** In front of the captions. In [Project.texts] these come last. */
+    val above: Boolean = false,
 ) {
     val text: String get() = words.withIndex().joinToString("") { (i, w) -> (if (i == 0) "" else if (w.breaks > 0) "\n".repeat(w.breaks) else " ") + w.text }
 
@@ -49,11 +51,17 @@ fun Project.text(id: String, f: (TextLayer) -> TextLayer): Project = copy(texts 
 
 private fun TextLayer.meets(o: TextLayer) = startUs < o.endUs && o.startUs < endUs
 
-/** Timeline row of every text. Rows further up are further in front, and texts that share a time never share a row. */
+/**
+ * Timeline row of every text. Rows further up are further in front, and texts that share a time never share a row, nor do those
+ * in front of the captions and those behind.
+ */
 fun textRows(texts: List<TextLayer>): Map<String, Int> {
     val rows = HashMap<String, Int>()
-    for (i in texts.indices.reversed())
-        rows[texts[i].id] = (i + 1..texts.lastIndex).filter { texts[it].meets(texts[i]) }.maxOfOrNull { rows.getValue(texts[it].id) + 1 } ?: 0
+    var over = 0
+    for (i in texts.indices.reversed()) {
+        val row = (i + 1..texts.lastIndex).filter { texts[it].meets(texts[i]) }.maxOfOrNull { rows.getValue(texts[it].id) + 1 } ?: 0
+        rows[texts[i].id] = if (texts[i].above) row.also { over = max(over, it + 1) } else max(row, over)
+    }
     return rows
 }
 
@@ -71,12 +79,15 @@ fun Project.toggleLane(lane: Int): Project {
     return copy(audio = audio.map { if (it.id in ids) it.copy(muted = mute) else it })
 }
 
-/** Moves a text in front of ([by] 1) or behind (-1) the next one it overlaps in time. Same list when there is none. */
-fun List<TextLayer>.reorder(id: String, by: Int): List<TextLayer> {
-    val i = indexOfFirst { it.id == id }
-    if (i < 0) return this
-    val to = generateSequence(i + by) { it + by }.takeWhile { it in indices }.firstOrNull { this[it].meets(this[i]) } ?: return this
-    return toMutableList().apply { add(to, removeAt(i)) }
+/** Moves a text in front of ([by] 1) or behind (-1) the captions or the next text it overlaps in time. Same project when there is none. */
+fun Project.reorder(id: String, by: Int): Project {
+    // The captions are the null among the texts
+    val l = texts.filter { !it.above } + null + texts.filter { it.above }
+    val i = l.indexOfFirst { it?.id == id }
+    val t = l.getOrNull(i) ?: return this
+    val to = generateSequence(i + by) { it + by }.takeWhile { it in l.indices }.firstOrNull { l[it]?.meets(t) ?: captions.items.isNotEmpty() } ?: return this
+    val new = l.toMutableList().apply { add(to, removeAt(i)) }
+    return copy(texts = new.mapIndexedNotNull { k, x -> x?.copy(above = k > new.indexOf(null)) })
 }
 
 /** The first half does not leave and the second one does not come in again, so the cut is invisible. */

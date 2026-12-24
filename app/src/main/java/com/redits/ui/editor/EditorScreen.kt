@@ -154,7 +154,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         Timeline(e, Modifier.height(height), ::addVideo)
         Box(Modifier.onSizeChanged { bottom = it.height }) {
         // Both hang from the top edge, so a panel slides up and down with it
-        AnimatedContent(panel to e.sel::class, contentKey = { (p, kind) -> p ?: kind }, transitionSpec = {
+        AnimatedContent(panel to e.sel::class, contentKey = { (p, kind) -> p ?: if (kind == Sel.OfCaption::class) Sel.Captions::class else kind }, transitionSpec = {
             val bars = initialState.first == null && targetState.first == null
             (if (bars) slideInVertically(tween(SLIDE_MS)) { it } else fadeIn(tween(SLIDE_MS / 2))) togetherWith
                 (if (bars) slideOutVertically(tween(SLIDE_MS)) { it } else fadeOut(tween(SLIDE_MS))) using SizeTransform { _, _ -> tween(SLIDE_MS) }
@@ -184,7 +184,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
 
 private val Panel.title get() = when (this) {
     Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.SPEED -> "Speed"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
-    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Captions"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"
+    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Generate"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"
 }
 
 private fun timecode(p: Project, us: Long): String {
@@ -225,6 +225,9 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: () -> Unit, music:
     val jobs by Jobs.running.collectAsState()
     val media by Store.media.collectAsState()
     val s = e.sound
+    val making = jobs["captions:${e.project.id}"]
+    var clear by remember { mutableStateOf(false) }
+    if (clear) Confirm("Delete all captions?", "Delete", { clear = false }) { e.delete() }
     Row(Modifier.padding(vertical = 4.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         // Stays put while the tools scroll
         if (kind != Sel.None::class) Box(
@@ -246,35 +249,36 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: () -> Unit, music:
                 val sound = media[s?.mediaId]?.hasAudio == true
                 Tool(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", enabled = sound) { e.open(Panel.VOLUME) }
                 Tool(Icons.Rounded.RecordVoiceOver, "Voice", on = s?.voiceOnly == true, enabled = sound, badge = jobs["voice:${s?.mediaId}"]) { e.open(Panel.VOICE) }
+                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
-            Sel.OfCaption::class -> {
+            Sel.Captions::class, Sel.OfCaption::class -> {
+                Tool(Icons.Rounded.AutoAwesome, "Generate", badge = making) { e.open(Panel.CAPTIONS) }
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
-                Tool(Icons.Rounded.Edit, "Edit Captions") { e.open(Panel.LINES) }
+                Tool(Icons.Rounded.Edit, "Edit") { e.open(Panel.LINES) }
                 Tool(Icons.Rounded.Add, "Add caption", enabled = roomForCaption(e)) { e.addCaption() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
-                Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+                Tool(Icons.Rounded.DeleteOutline, "Delete") { if (e.sel == Sel.Captions) clear = true else e.delete() }
             }
             Sel.OfText::class -> {
                 val id = e.text?.id.orEmpty()
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
                 Tool(Icons.Rounded.Edit, "Edit text") { e.open(Panel.TEXT) }
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
-                Tool(Icons.Rounded.FlipToFront, "Forward", enabled = e.project.texts.let { it.reorder(id, 1) !== it }) { e.reorder(1) }
-                Tool(Icons.Rounded.FlipToBack, "Backward", enabled = e.project.texts.let { it.reorder(id, -1) !== it }) { e.reorder(-1) }
+                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
+                Tool(Icons.Rounded.FlipToFront, "Forward", enabled = e.project.let { it.reorder(id, 1) !== it }) { e.reorder(1) }
+                Tool(Icons.Rounded.FlipToBack, "Backward", enabled = e.project.let { it.reorder(id, -1) !== it }) { e.reorder(-1) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
             else -> {
                 Tool(Icons.Rounded.VideoLibrary, "Video", click = addVideo)
                 Tool(Icons.Rounded.MusicNote, "Music", badge = jobs.values.firstOrNull { it.key.startsWith("song:") }, click = music)
-                Tool(Icons.Rounded.ClosedCaption, "Captions", badge = jobs["captions:${e.project.id}"]) { e.open(Panel.CAPTIONS) }
-                Tool(Icons.Rounded.Style, "Style", enabled = e.project.captions.items.isNotEmpty()) { e.open(Panel.STYLE) }
-                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.clips.isNotEmpty()) { e.split() }
-                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
-                Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
+                Tool(Icons.Rounded.ClosedCaption, "Captions", badge = making) { if (e.project.captions.items.isEmpty()) e.open(Panel.CAPTIONS) else e.select(Sel.Captions) }
                 Tool(Icons.Rounded.TextFields, "Add text") { e.addText() }
+                Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.durationUs > 0) { e.split() }
+                Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
             }
         }
         }

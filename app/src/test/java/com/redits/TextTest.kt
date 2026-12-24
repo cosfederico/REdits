@@ -31,12 +31,29 @@ class TextTest {
         // c lies in front of b, b in front of a; d shares no time with c
         val l = listOf(layer("a", 0, 10 * S), layer("b", 5 * S, 15 * S), layer("c", 0, 6 * S), layer("d", 20 * S, 21 * S))
         assertEquals(mapOf("d" to 0, "c" to 0, "b" to 1, "a" to 2), textRows(l))
-        assertEquals(listOf("b", "a", "c", "d"), l.reorder("a", 1).map { it.id })
-        assertEquals(listOf("a", "c", "b", "d"), l.reorder("c", -1).map { it.id })
-        assertSame(l, l.reorder("c", 1)); assertSame(l, l.reorder("d", -1))
+        val p = Project(name = "p", texts = l)
+        assertEquals(listOf("b", "a", "c", "d"), p.reorder("a", 1).texts.map { it.id })
+        assertEquals(listOf("a", "c", "b", "d"), p.reorder("c", -1).texts.map { it.id })
+        assertSame(p, p.reorder("c", 1)); assertSame(p, p.reorder("d", -1))
         // Tools that slide away after a deselection still ask
-        assertSame(l, l.reorder("", 1)); assertSame(l, l.reorder("", -1))
+        assertSame(p, p.reorder("", 1)); assertSame(p, p.reorder("", -1))
         assertTrue(textRows(emptyList()).isEmpty())
+    }
+
+    @Test fun textsGoInFrontOfTheCaptionsAndBack() {
+        val captions = CaptionTrack(items = listOf(Caption("c", 0, S, listOf(Word("w", "w", 0, S)))))
+        val p = Project(name = "p", captions = captions, texts = listOf(layer("a", 0, S), layer("b", 0, S), layer("far", 5 * S, 6 * S)))
+        fun order(q: Project) = q.texts.map { it.id + if (it.above) "^" else "" }
+        val one = p.reorder("a", 1); assertEquals(listOf("b", "a", "far"), order(one))
+        val over = one.reorder("a", 1); assertEquals(listOf("b", "far", "a^"), order(over))
+        assertSame(over, over.reorder("a", 1))
+        // The next one lands between the captions and the one in front already
+        val both = over.reorder("b", 1); assertEquals(listOf("far", "b^", "a^"), order(both))
+        assertEquals(listOf("b", "far", "a^"), order(both.reorder("b", -1)).sortedBy { it != "b" })
+        // Rows in front of the captions are never shared with those behind
+        assertEquals(mapOf("a" to 0, "b" to 1, "far" to 2), textRows(both.texts))
+        // A text away from every caption can go in front as well
+        assertEquals("far^", order(p.reorder("far", 1)).last())
     }
 
     @Test fun rowsAreHiddenAndMutedAsAWhole() {

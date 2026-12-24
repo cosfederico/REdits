@@ -295,18 +295,19 @@ private fun SnapPanel(e: Editor) {
     val s = e.project.snap
     val set by Store.settings.collectAsState()
     fun set(f: (SnapTo) -> SnapTo) = e.edit { it.copy(snap = f(it.snap)) }
+    val captions = e.sel.ofCaptions
+    val clips = e.sel is Sel.OfClip
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Scroller {
-            Chip("Clip cuts", s.cuts, dot = Tone.Cut) { set { it.copy(cuts = !it.cuts) } }
+            // The ends of clips are the clip cuts
+            if (!clips) Chip("Clip cuts", s.cuts, dot = Tone.Cut) { set { it.copy(cuts = !it.cuts) } }
             Chip("Video cuts", s.scenes, dot = Tone.Scene) { set { it.copy(scenes = !it.scenes) } }
             Chip("Music", s.beats, dot = Tone.Beat) { set { it.copy(beats = !it.beats) } }
         }
-        if (e.project.captions.items.isNotEmpty()) {
-            SlideRow("Reach", set.snapWindowMs.toFloat(), 40f..1500f, "${set.snapWindowMs} ms") { v -> Store.setSettings { it.copy(snapWindowMs = v.roundToInt()) } }
-            Scroller {
-                Pill("Snap all captions", icon = Icons.Rounded.AutoFixHigh) { e.snapCaptions(s, true) }
-                if (e.caption != null) Pill("Snap this", filled = false) { e.snapCaptions(s, false) }
-            }
+        SlideRow("Reach", set.snapWindowMs.toFloat(), 40f..1500f, "${set.snapWindowMs} ms") { v -> Store.setSettings { it.copy(snapWindowMs = v.roundToInt()) } }
+        Scroller {
+            if (e.sel != Sel.Captions) Pill("Snap this", icon = Icons.Rounded.AutoFixHigh) { e.snap(false) }
+            Pill(if (captions) "Snap all captions" else if (clips) "Snap all clips" else "Snap whole track", icon = Icons.Rounded.AutoFixHigh.takeIf { e.sel == Sel.Captions }, filled = e.sel == Sel.Captions) { e.snap(true) }
         }
     }
 }
@@ -327,7 +328,8 @@ private fun CaptionsPanel(e: Editor) {
                 Progress(job.progress, 30.dp); Text(pct(job.progress), style = MaterialTheme.typography.labelMedium)
                 IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(job.key) }
             } else Pill("Generate", icon = Icons.Rounded.AutoAwesome, enabled = e.project.durationUs > 0) { if (some) replace = true else e.transcribe(from) }
-            Pill("Add caption", icon = Icons.Rounded.Add, filled = false, enabled = roomForCaption(e)) { e.addCaption() }
+            // Later it is among the tools of the captions
+            if (!some) Pill("Add caption", icon = Icons.Rounded.Add, filled = false, enabled = roomForCaption(e)) { e.addCaption() }
         }
         Chips(Listen.entries.map { it to it.label }, from) { from = it }
         ModelChips(Models.speech, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
@@ -335,7 +337,6 @@ private fun CaptionsPanel(e: Editor) {
         SlideRow("Words per caption", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }
         if (some) Scroller {
             Pill("Auto split", icon = Icons.Rounded.ContentCut, filled = false) { e.autoSplit(set.wordsPerCaption) }
-            Pill("Edit Captions", icon = Icons.Rounded.Edit, filled = false) { e.open(Panel.LINES) }
         }
     }
     if (replace) Confirm("Replace captions?", "Replace", { replace = false }) { e.transcribe(from) }
@@ -353,8 +354,8 @@ fun roomForCaption(e: Editor): Boolean {
 fun LinesSheet(e: Editor) = Sheet({ e.end(); e.open(null) }) { hide ->
     val items = e.project.captions.items
     val manager = LocalFocusManager.current
-    // Opens at the selected caption, with a little of what comes before
-    val list = rememberLazyListState((items.indexOfFirst { it.id == e.caption?.id } - 2).coerceAtLeast(0))
+    // Opens at the selected caption or the playhead, with a little of what comes before
+    val list = rememberLazyListState((items.indexOfLast { c -> e.caption?.let { it.id == c.id } ?: (c.startUs <= e.now) } - 2).coerceAtLeast(0))
     // Words in front of the cursor, for the caption it is in
     var cursor by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val c = e.caption

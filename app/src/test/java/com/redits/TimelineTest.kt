@@ -185,6 +185,50 @@ class TimelineTest {
         assertNull(t.landing(0, marks(S + 70_000, 3 * S + 10_000), 3 * S, 33_333))
     }
 
+    @Test fun rowsSnapAtBothEndsWithoutOverlap() {
+        val m = marks(S, 2 * S, 3 * S, 4 * S)
+        fun snap(range: Long, only: Int?, vararg s: Pair<Long, Long>) = m.snapRow(s.map { Span(it.first, it.second) }, range, 33_333, only).first.map { it.from to it.to }
+        assertEquals(listOf(S to 2 * S), snap(200_000, null, S - 100_000 to 2 * S + 100_000))
+        // Too far away
+        assertEquals(listOf(S - 300_000 to 2 * S), snap(200_000, null, S - 300_000 to 2 * S + 100_000))
+        // Ends that touch stay together, both ways
+        assertEquals(listOf(S to 2 * S, 2 * S to 3 * S), snap(200_000, null, S to 2 * S + 100_000, 2 * S + 100_000 to 3 * S))
+        assertEquals(listOf(S to 2 * S, 2 * S to 3 * S), snap(200_000, null, S to 2 * S - 100_000, 2 * S - 100_000 to 3 * S))
+        // On its own an item keeps off its neighbours
+        assertEquals(listOf(S to 2 * S - 100_000, 2 * S - 100_000 to 3 * S), snap(200_000, 0, S to 2 * S - 100_000, 2 * S - 100_000 to 3 * S))
+        // Never shorter than a frame
+        assertTrue(snap(900_000, null, S + 10_000 to S + 60_000).single().let { (a, b) -> b - a >= 33_333 })
+    }
+
+    @Test fun songsAndClipsSnapWithinTheirMedia() {
+        val media = mapOf("v" to Media("v", "", "v", true, 10 * S, scenes = listOf(3 * S)), "s" to Media("s", "", "s", false, 4 * S, beats = listOf(S, 2 * S + 100_000, 3 * S)))
+        val p = Project(name = "p", clips = listOf(Clip("a", "v", 0, 2 * S), Clip("b", "v", 5 * S, 6 * S)),
+            audio = listOf(AudioClip("x", "s", 50_000, 50_000, 3 * S + 100_000, markers = MarkerMode.BEATS)))
+        // To the start of the video, and to its end; what is heard does not move
+        val song = p.snapSongs("x", false, media, 200_000).first.audio.single()
+        assertEquals(listOf(0L, 0L, 3 * S), listOf(song.startUs, song.inUs, song.outUs))
+        // There is nothing in the file before its start
+        assertEquals(50_000L, p.copy(audio = p.audio.map { it.copy(inUs = 0, outUs = 3 * S) }).snapSongs("x", false, media, 200_000).first.audio.single().startUs)
+        // The first clip goes to the beat at 2.1 s, which moves the second one; that then goes to the beat at 3 s
+        val all = p.snapClips(null, media, 200_000, true).first
+        assertEquals(listOf(2 * S + 100_000, 5 * S + 900_000), all.clips.map { it.outUs })
+        assertEquals(listOf(2 * S + 100_000, 6 * S), p.snapClips("a", media, 200_000, true).first.clips.map { it.outUs })
+        // A cut in the footage behind the end counts too
+        assertEquals(3 * S, p.copy(clips = listOf(Clip("a", "v", 0, 3 * S - 100_000)), audio = emptyList()).snapClips("a", media, 200_000, true).first.clips[0].outUs)
+    }
+
+    @Test fun splitAllCutsEverythingUnderThePlayhead() {
+        val w = listOf(Word("w1", "a", S, 2 * S), Word("w2", "b", 2 * S, 3 * S))
+        val p = Project(name = "p", clips = listOf(Clip("a", "v", 0, 5 * S)), audio = listOf(AudioClip("x", "s", 0, 0, 5 * S), AudioClip("y", "s", 0, 0, S)),
+            captions = CaptionTrack(items = listOf(Caption("c", S, 3 * S, w))), texts = listOf(TextLayer("t", S, 4 * S, w), TextLayer("u", 3 * S, 4 * S, w)))
+        val q = p.splitAll(2 * S + 200_000)
+        assertEquals(listOf(2, 3, 2, 3), listOf(q.clips.size, q.audio.size, q.captions.items.size, q.texts.size))
+        assertEquals(2 * S + 200_000, q.clips[0].outUs)
+        // The word stays whole
+        assertEquals(2 * S, q.captions.items[0].endUs)
+        assertEquals(p, p.splitAll(5 * S))
+    }
+
     @Test fun newCaptionTakesTheGapAtThePlayhead() {
         val p = Project(name = "p", clips = listOf(Clip(mediaId = "m", inUs = 0, outUs = 10 * S)), captions = CaptionTrack(items = listOf(phrase("a", S, 2 * S, 2 * S), phrase("b", 5 * S, 6 * S, 6 * S))))
         assertNull(p.captionRoom(S)); assertNull(p.captionRoom(2 * S - 1))

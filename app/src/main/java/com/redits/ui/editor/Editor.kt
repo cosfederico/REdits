@@ -34,6 +34,8 @@ import kotlinx.coroutines.withContext
 
 sealed interface Sel {
     data object None : Sel
+    /** The captions as a whole. */
+    data object Captions : Sel
     data class OfClip(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
     /** A text, or some of its words. */
@@ -41,6 +43,9 @@ sealed interface Sel {
     data class OfCaption(override val id: String, override val words: Set<String> = emptySet()) : OfWords
     data class OfText(override val id: String, override val words: Set<String> = emptySet()) : OfWords
 }
+
+/** Shares the menu of the captions. */
+val Sel.ofCaptions: Boolean get() = this == Sel.Captions || this is Sel.OfCaption
 
 enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT }
 /** Smallest side of an area, as a fraction of the canvas. */
@@ -121,7 +126,13 @@ class Editor(private val context: Context, saved: Project) {
     private fun set(p: Project) {
         project = p
         // Selections of removed things go away, and panels about them
-        if (sel != Sel.None && clip == null && audio == null && caption == null && text == null) { sel = Sel.None; if (panel !in listOf(Panel.LEVELS, Panel.SNAP, Panel.CAPTIONS, Panel.LINES)) panel = null }
+        val some = p.captions.items.isNotEmpty()
+        if (sel != Sel.None && clip == null && audio == null && caption == null && text == null) {
+            sel = if (some && sel.ofCaptions) Sel.Captions else Sel.None
+            if (sel == Sel.None && panel !in listOf(Panel.LEVELS, Panel.CAPTIONS, Panel.LINES)) panel = null
+        }
+        // They were just made in there
+        if (some && sel == Sel.None && panel == Panel.CAPTIONS) sel = Sel.Captions
         push()
         if (player.position.value > p.durationUs) player.seek(p.durationUs)
         saving?.cancel()
@@ -164,10 +175,10 @@ class Editor(private val context: Context, saved: Project) {
 
     fun select(s: Sel) {
         if (s == sel) return
-        val same = s::class == sel::class
+        val same = s::class == sel::class || s.ofCaptions && sel.ofCaptions
         sel = s
         // The text list selects the caption being typed in
-        if (!same && !(panel == Panel.LINES && s is Sel.OfCaption)) panel = null
+        if (!same && !(panel == Panel.LINES && s.ofCaptions)) panel = null
         push()
     }
 
@@ -242,7 +253,8 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfAudio -> edit { it.splitAudio(s.id, t) }
             is Sel.OfCaption -> splitCaption()
             is Sel.OfText -> edit { it.splitText(s.id, t) }
-            else -> edit { it.splitClip(t) }
+            is Sel.OfClip -> edit { it.splitClip(t) }
+            Sel.None, Sel.Captions -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit { new } }
         }
     }
 
@@ -267,6 +279,7 @@ class Editor(private val context: Context, saved: Project) {
                 else t.copy(items = t.items.filter { it.id != s.id })
             })
             is Sel.OfText -> p.copy(texts = p.texts.filter { it.id != s.id })
+            Sel.Captions -> p.copy(captions = p.captions.copy(items = emptyList()))
             Sel.None -> p
         }
     }
@@ -441,7 +454,7 @@ class Editor(private val context: Context, saved: Project) {
     fun addText() {
         val length = 3_000_000L
         val start = if (now < project.durationUs - project.frameUs || project.durationUs == 0L) now else project.toFrame((project.durationUs - length).coerceAtLeast(0))
-        val t = TextLayer(startUs = start, endUs = start + length, words = listOf(Word(text = "Text", startUs = 0, endUs = 0)))
+        val t = TextLayer(startUs = start, endUs = start + length, words = listOf(Word(text = "Text", startUs = 0, endUs = 0)), above = project.texts.lastOrNull()?.above == true)
         edit { it.copy(texts = it.texts + t) }
         select(Sel.OfText(t.id))
         open(Panel.TEXT)
@@ -449,7 +462,7 @@ class Editor(private val context: Context, saved: Project) {
 
     fun updateText(f: (TextLayer) -> TextLayer) { val id = text?.id ?: return; live { it.text(id, f) } }
 
-    fun reorder(by: Int) { val id = text?.id ?: return; edit { it.copy(texts = it.texts.reorder(id, by)) } }
+    fun reorder(by: Int) { val id = text?.id ?: return; edit { it.reorder(id, by) } }
 
     /** New caption whose text the list should put the cursor in. */
     var fresh: String? = null
@@ -490,21 +503,42 @@ class Editor(private val context: Context, saved: Project) {
     class Notice(val text: String)
     fun say(text: String?) { notice = text?.let(::Notice) }
 
-    /** Moves only ends of phrases, so the timing of words is safe. */
-    fun snapCaptions(to: SnapTo, all: Boolean) {
-        val m = project.markers(Store.media.value, to)
-        val only = if (all) null else caption?.id ?: return
-        val range = Store.settings.value.snapWindowMs * 1000L
-        val old = project.captions
-        val new = old.snapEnds(m, range, project.frameUs, only)
-        val moved = new.items.zip(old.items).count { (a, b) -> a.endUs != b.endUs }
-        if (moved > 0) track { new }
-        val ends = old.items.indices.filter { (only == null || old.items[it].id == only) && old.reach(it, range, project.frameUs) != null }
+    /**
+     * The project with the selection snapped, and the edges that looked for something. With [all] that is everything in the same row,
+     * otherwise only the selected item. Captions only move their ends, so the timing of words is safe.
+     */
+    fun snapped(all: Boolean, range: Long = Store.settings.value.snapWindowMs * 1000L): Pair<Project, List<Edge>>? {
+        val p = project
+        val media = Store.media.value
+        return when (val s = sel) {
+            is Sel.OfClip -> p.snapClips(s.id.takeIf { !all }, media, range, Store.settings.value.captionsFollow)
+            is Sel.OfAudio -> p.snapSongs(s.id, all, media, range)
+            is Sel.OfText -> p.snapTexts(s.id, all, media, range)
+            Sel.Captions, is Sel.OfCaption -> {
+                val m = p.markers(media)
+                val only = caption?.id.takeIf { !all }
+                p.track { it.snapEnds(m, range, p.frameUs, only) } to
+                    p.captions.items.indices.filter { only == null || p.captions.items[it].id == only }.mapNotNull { i -> p.captions.reach(i, range, p.frameUs)?.let { Edge(it, p.captions.landing(i, m, range, p.frameUs)) } }
+            }
+            Sel.None -> null
+        }
+    }
+
+    fun snap(all: Boolean) {
+        val (new, edges) = snapped(all) ?: return
+        val old = project
+        val (name, moved) = when (sel) {
+            is Sel.OfClip -> "clip" to (new.clips - old.clips.toSet()).size
+            is Sel.OfAudio -> "song" to (new.audio - old.audio.toSet()).size
+            is Sel.OfText -> "text" to (new.texts - old.texts.toSet()).size
+            else -> "caption" to (new.captions.items - old.captions.items.toSet()).size
+        }
+        if (moved > 0) edit { new }
         say(when {
-            moved == 1 -> "1 caption snapped"
-            moved > 1 -> "$moved captions snapped"
-            ends.isEmpty() -> "No gap after a phrase"
-            ends.any { old.landing(it, m, range, project.frameUs) != null } -> "Already snapped"
+            moved == 1 -> "1 $name snapped"
+            moved > 1 -> "$moved ${name}s snapped"
+            edges.isEmpty() -> "No gap after a phrase"
+            edges.any { it.at != null } -> "Already snapped"
             else -> "Nothing in reach to snap to"
         })
     }

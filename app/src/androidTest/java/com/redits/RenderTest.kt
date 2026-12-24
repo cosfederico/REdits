@@ -67,7 +67,7 @@ class RenderTest {
     @Test fun lastTextIsInFront() {
         val p = project(box(0xFFFF0000, "a"), box(0xFF00FF00, "b"))
         near(listOf(0, 255, 0), shot(p).at(.5f, .5f))
-        near(listOf(255, 0, 0), shot(p.copy(texts = p.texts.reorder("a", 1))).at(.5f, .5f))
+        near(listOf(255, 0, 0), shot(p.reorder("a", 1)).at(.5f, .5f))
         assertEquals(listOf(0, 0, 0), shot(p, 4 * S + 1).at(.5f, .5f))
         assertEquals(listOf(0, 0, 0), shot(p).at(.05f, .05f))
     }
@@ -92,6 +92,13 @@ class RenderTest {
         near(listOf(255, 0, 0), shot(project(a, b.copy(hidden = true))).at(.5f, .5f))
         val c = CaptionTrack(CaptionStyle(size = 400f, y = .5f), items = listOf(Caption("c", 0, S, listOf(Word("w", "MMM", 0, S)))))
         assertTrue(shot(project().copy(captions = c)).ink()[2] > 0); assertEquals(-1, shot(project().copy(captions = c.copy(hidden = true))).ink()[2])
+    }
+
+    @Test fun textsCanCoverTheCaptions() {
+        val c = CaptionTrack(CaptionStyle(size = 200f, y = .5f, reveal = Reveal.ALL, color = 0xFFFF0000.toInt(), backdrop = Backdrop(true, 0xFFFF0000.toInt(), 1f, 80f, 0f)), items = listOf(Caption("c", 0, S, listOf(Word("w", "M", 0, S)))))
+        val p = project(box(0xFF00FF00, "a")).copy(captions = c)
+        near(listOf(255, 0, 0), shot(p).at(.5f, .5f))
+        near(listOf(0, 255, 0), shot(p.reorder("a", 1)).at(.5f, .5f))
     }
 
     @Test fun animationMovesWithoutRepainting() {
