@@ -87,6 +87,16 @@ class TimelineUiTest {
 
     private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); inst.waitForIdleSync() }
 
+    /** Where something with this text or description is on screen, null when it is not there. */
+    private fun find(label: String): android.graphics.Rect? {
+        // It would answer with what was there before
+        if (android.os.Build.VERSION.SDK_INT >= 34) ui.clearCache()
+        return generateSequence(listOfNotNull(ui.rootInActiveWindow)) { l -> l.flatMap { p -> (0 until p.childCount).mapNotNull(p::getChild) }.ifEmpty { null } }.flatten()
+            .firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }?.let { n -> android.graphics.Rect().also(n::getBoundsInScreen) }
+    }
+
+    private fun press(label: String) { val r = find(label) ?: error("No $label"); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400) }
+
     @Test fun pinchZooms() {
         val t = SystemClock.uptimeMillis(); val y = clipY; val s = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
         send(t, MotionEvent.ACTION_DOWN, mid - 60 to y); send(t, MotionEvent.ACTION_POINTER_DOWN or s, mid - 60 to y, mid + 60 to y)
@@ -378,10 +388,6 @@ class TimelineUiTest {
         song(0, 2 * S)
         scene.onActivity { e.select(Sel.None); e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; inst.waitForIdleSync()
         fun hold(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); SystemClock.sleep(600); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(600); inst.waitForIdleSync() }
-        fun press(label: String) {
-            val n = generateSequence(listOfNotNull(ui.rootInActiveWindow)) { l -> l.flatMap { p -> (0 until p.childCount).mapNotNull(p::getChild) }.ifEmpty { null } }.flatten().first { it.text?.toString() == label }
-            val r = android.graphics.Rect().also(n::getBoundsInScreen); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400)
-        }
         // Rows with nothing selected: captions, text, video, music. At rest a hold moves nothing
         val before = e.project
         for ((y, s) in listOf(captionY to Sel.OfCaption("c"), 73 * d to Sel.OfText("t"), 121 * d to Sel.OfClip("a"), 174 * d to Sel.OfAudio("m"))) {
@@ -489,6 +495,18 @@ class TimelineUiTest {
             scene.onActivity { e.undo() }; SystemClock.sleep(120)
         }
         assertEquals(2, e.project.texts.size)
+    }
+
+    @Test fun stylePagesKeepTheirPlaceOnScreen() {
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.OfCaption("c")); e.open(Panel.STYLE) }
+        inst.waitForIdleSync(); SystemClock.sleep(700)
+        val top = find("Resize timeline")!!.top
+        for (page in listOf("Templates", "Look", "Animate", "Text")) { press(page); assertEquals(page, top, find("Resize timeline")!!.top) }
+        press("Look"); press("Outline"); assertTrue(e.project.captions.style.outline.on); assertEquals(top, find("Resize timeline")!!.top)
+        press("Animate"); press("One word"); assertEquals(Reveal.WORD, e.project.captions.style.reveal)
+        // Animations are for a text as a whole, so chosen words get another page instead
+        scene.onActivity { e.choose("w2") }; inst.waitForIdleSync(); SystemClock.sleep(300)
+        assertNull(find("Animate")); assertNotNull(find("Gradient"))
     }
 
     @Test fun repeatedSplitsStayUsable() {
