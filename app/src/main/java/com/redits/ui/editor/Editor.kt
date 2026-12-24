@@ -16,6 +16,7 @@ import com.redits.caption.CaptionPainter
 import com.redits.data.Importer
 import com.redits.data.Store
 import com.redits.data.Strip
+import com.redits.data.writeWave
 import com.redits.engine.Player
 import com.redits.ml.Models
 import com.redits.ml.Transcriber
@@ -113,11 +114,13 @@ class Editor(private val context: Context, saved: Project) {
         val ids = project.mediaIds()
         // The isolated waveform changes with every part that is added
         val now = ids.associateWith { media[it]?.voice.orEmpty() }
-        now.filter { (id, v) -> v != voices[id] }.keys.forEach { waves.remove("$it/voice") }
+        now.filter { (id, v) -> v != voices[id] }.keys.forEach { waves.remove("$it/voice"); waves.remove("$it/rest") }
         voices = now
         withContext(Dispatchers.IO) {
             ids.flatMap { id ->
-                listOf("wave.bin" to id, "voice.bin" to "$id/voice").filter { (_, k) -> k !in waves }
+                // Voices isolated before 2.2 came without it
+                if (Store.mediaFile(id, "voice.bin").isFile && !Store.mediaFile(id, "rest.bin").isFile && Store.mediaFile(id, "audio.pcm").length() == Store.mediaFile(id, "voice.pcm").length()) writeWave(id, "audio.pcm", "rest.bin", minus = "voice.pcm")
+                listOf("wave.bin" to id, "voice.bin" to "$id/voice", "rest.bin" to "$id/rest").filter { (_, k) -> k !in waves }
                     .mapNotNull { (f, k) -> Store.mediaFile(id, f).takeIf { it.isFile }?.let { k to it.readBytes() } }
             } to ids.filter { it !in strips }.mapNotNull { id -> Strip.open(id)?.let { id to it } }
         }.let { (w, s) -> w.forEach { (k, v) -> waves[k] = v }; s.forEach { (k, v) -> strips[k] = v } }
@@ -318,9 +321,16 @@ class Editor(private val context: Context, saved: Project) {
 
     fun addWhenReady(mediaId: String) { waiting += mediaId; scope.launch { refresh() } }
 
-    fun setSound(gain: Float? = null, muted: Boolean? = null, voice: Boolean? = null, id: String? = sound?.id) = live { p ->
-        p.eachClip { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it }.copy(
-            audio = p.audio.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it },
+    /** Waveform of what is heard of a sound. */
+    fun wave(s: Sound): ByteArray? = when (s.part) {
+        Part.ALL -> null
+        Part.VOICE -> waves["${s.mediaId}/voice"]
+        Part.REST -> waves["${s.mediaId}/rest"].takeIf { Store.isolated(s) }
+    } ?: waves[s.mediaId]
+
+    fun setSound(gain: Float? = null, muted: Boolean? = null, part: Part? = null, id: String? = sound?.id) = live { p ->
+        p.eachClip { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = part == null && it.voiceOnly, stem = part ?: it.stem) else it }.copy(
+            audio = p.audio.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = part == null && it.voiceOnly, stem = part ?: it.stem) else it },
         )
     }
 
@@ -329,14 +339,13 @@ class Editor(private val context: Context, saved: Project) {
         return if (Store.settings.value.voiceCutOnly) s.heard else Span(0, whole)
     }
 
-    private fun covered(s: Sound) = Store.media.value[s.mediaId]?.voice.orEmpty().missing(s.heard).isEmpty()
-
-    /** Switches the selected sound to its voice, isolating what is still missing. [redo] runs again with the chosen model. */
-    fun voiceOnly(redo: Boolean = false) {
+    /** Plays only a part of the selected sound, isolating the voice where that is still missing. [redo] runs again with the chosen model. */
+    fun play(part: Part, redo: Boolean = false) {
         val s = sound ?: return
-        setSound(voice = true); end()
+        setSound(part = part); end()
+        if (part == Part.ALL) return
         val have = Store.media.value[s.mediaId]?.voice.orEmpty()
-        val parts = if (redo) listOf(wanted(s)) else if (covered(s)) emptyList() else have.missing(wanted(s))
+        val parts = if (redo) listOf(wanted(s)) else if (Store.isolated(s)) emptyList() else have.missing(wanted(s))
         if (parts.isNotEmpty()) isolate(s.mediaId, parts)
     }
 
@@ -352,7 +361,7 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Longer trims can reach sound that was never isolated; that part is added on its own, once. */
     private fun extendVoice() {
-        (project.allClips + project.audio).filter { it.voiceOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
+        (project.allClips + project.audio).filter { it.part != Part.ALL }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
             val have = Store.media.value[id]?.voice ?: return@forEach
             val parts = l.flatMap { have.missing(it.heard) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
@@ -377,14 +386,14 @@ class Editor(private val context: Context, saved: Project) {
     }
 
     private suspend fun loud(p: Project): Map<String, Loudness> = withContext(Dispatchers.Default) {
-        val mixer = Mixer(Store::pcm)
+        val mixer = Mixer(Store::isolated, Store::pcm)
         (p.allClips + p.audio).associate { it.id to mixer.loudness(it) }
     }
 
     fun measure() = scope.launch { loudness = loud(project) }
 
     suspend fun measure(s: Sound) {
-        val l = withContext(Dispatchers.Default) { Mixer(Store::pcm).loudness(s) }
+        val l = withContext(Dispatchers.Default) { Mixer(Store::isolated, Store::pcm).loudness(s) }
         loudness = loudness + (s.id to l)
     }
 

@@ -1,6 +1,7 @@
 package com.redits.audio
 
 import com.redits.model.Fade
+import com.redits.model.Part
 import com.redits.model.Project
 import com.redits.model.Sound
 import com.redits.model.percent
@@ -35,17 +36,6 @@ class Pcm(file: File) {
         }
     }
 
-    /** [addTo] at another speed; [first] and [fadeFrame] count output frames. */
-    fun addTo(out: FloatArray, outFrame: Int, first: Long, count: Int, gain: Float, tmp: FloatArray, speed: Resampler, fade: Fade? = null, fadeFrame: Long = 0) {
-        speed.read(data, frames, first, count, tmp)
-        val o = outFrame * 2
-        for (i in 0 until count) {
-            val k = if (fade == null || fade.none) gain else gain * fade.at((fadeFrame + i).toDouble())
-            out[o + i * 2] += tmp[i * 2] * k
-            out[o + i * 2 + 1] += tmp[i * 2 + 1] * k
-        }
-    }
-
     fun mono(first: Long, out: FloatArray) {
         for (i in out.indices) {
             val f = first + i
@@ -54,11 +44,15 @@ class Pcm(file: File) {
     }
 }
 
-/** Sums every sound of a project. Preview, export, captions and meters all read from here. */
-class Mixer(private val pcm: (mediaId: String, voice: Boolean) -> Pcm?) {
+/**
+ * Sums every sound of a project. Preview, export, captions and meters all read from here. [isolated] tells whether the voice in
+ * all of a sound is known; until then the original plays in place of what is left without it.
+ */
+class Mixer(private val isolated: (Sound) -> Boolean = { true }, private val pcm: (mediaId: String, voice: Boolean) -> Pcm?) {
     private var tmp = ShortArray(0)
     private var wide = FloatArray(0)
     private val speeds = HashMap<Int, Resampler>()
+    private val stretchers = HashMap<Pair<List<Pcm>, Int>, Stretcher>()
 
     fun mix(p: Project, first: Long, count: Int, out: FloatArray, music: Boolean = true) {
         out.fill(0f, 0, count * 2)
@@ -82,23 +76,45 @@ class Mixer(private val pcm: (mediaId: String, voice: Boolean) -> Pcm?) {
         val a = maxOf(from, first)
         val b = minOf(to, first + count)
         if (b <= a) return
-        val src = pcm(s.mediaId, s.voiceOnly) ?: return
+        val src = layers(s).ifEmpty { return }
         val fade = Fade((to - from).toDouble(), usToFrames(s.fadeInUs).toDouble(), usToFrames(s.fadeOutUs).toDouble())
         read(src, s, out, (a - first).toInt(), usToFrames(s.inUs) + a - from, (b - a).toInt(), dbToGain(s.gainDb), fade, a - from)
     }
 
-    private fun read(src: Pcm, s: Sound, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade?, fadeFrame: Long) {
-        if (s.percent == 100) {
-            if (tmp.size < count * 2) tmp = ShortArray(count * 2)
-            return src.addTo(out, at, first, count, gain, tmp, fade, fadeFrame)
-        }
+    /** The files a sound is made of. The second one is taken away from the first. */
+    private fun layers(s: Sound): List<Pcm> {
+        val all = listOfNotNull(pcm(s.mediaId, s.part == Part.VOICE))
+        return if (s.part != Part.REST || all.isEmpty() || !isolated(s)) all else all + listOfNotNull(pcm(s.mediaId, true))
+    }
+
+    private fun raw(src: List<Pcm>, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade? = null, fadeFrame: Long = 0) {
+        if (tmp.size < count * 2) tmp = ShortArray(count * 2)
+        src.forEachIndexed { i, p -> p.addTo(out, at, first, count, if (i == 0) gain else -gain, tmp, fade, fadeFrame) }
+    }
+
+    /** [first] and [fadeFrame] count frames at the speed of the sound. */
+    private fun read(src: List<Pcm>, s: Sound, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade?, fadeFrame: Long) {
+        if (s.percent == 100) return raw(src, out, at, first, count, gain, fade, fadeFrame)
         if (wide.size < count * 2) wide = FloatArray(count * 2)
-        src.addTo(out, at, first, count, gain, wide, speeds.getOrPut(s.percent) { Resampler(s.percent, 100) }, fade, fadeFrame)
+        fun add(gain: Float) {
+            for (i in 0 until count) {
+                val k = if (fade == null || fade.none) gain else gain * fade.at((fadeFrame + i).toDouble())
+                out[(at + i) * 2] += wide[i * 2] * k
+                out[(at + i) * 2 + 1] += wide[i * 2 + 1] * k
+            }
+        }
+        if (s.keepPitch) {
+            stretchers.getOrPut(src to s.percent) { Stretcher(s.percent) { f, n, o -> o.fill(0f, 0, n * 2); raw(src, o, 0, f, n, 1f) } }.read(first, count, wide)
+            add(gain)
+        } else src.forEachIndexed { i, p ->
+            speeds.getOrPut(s.percent) { Resampler(s.percent, 100) }.read(p.data, p.frames, first, count, wide)
+            add(if (i == 0) gain else -gain)
+        }
     }
 
     fun loudness(s: Sound): Loudness {
         val meter = LoudnessMeter()
-        val src = pcm(s.mediaId, s.voiceOnly) ?: return meter.result()
+        val src = layers(s).ifEmpty { return meter.result() }
         val buf = FloatArray(RATE / 5)
         var f = usToFrames(s.inUs)
         val end = usToFrames(s.outUs)

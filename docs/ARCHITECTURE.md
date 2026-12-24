@@ -32,7 +32,9 @@ Each file is decoded once to 48 kHz stereo, 16 bit, and memory-mapped from then 
 sample by sample with gain and fades. The player, the exporter, the transcriber and the meters all call it.
 
 A song at another speed is read through the same windowed-sinc resampler that converts sample rates, so pitch and speed
-change together. Its in and out points count played time, not file time: at half speed, second 10 of the file is at 20.
+change together. With *Preserve pitch* a `Stretcher` reads it instead: windows of 50 ms are laid closer together or further
+apart, each moved by up to 15 ms to where its waves continue the last one (WSOLA). The search starts anew every 8 seconds at
+fixed places, so any part sounds the same wherever reading begins. Its in and out points count played time, not file time: at half speed, second 10 of the file is at 20.
 Trimming, sliding, splitting and fades therefore need no special case. Speeds are whole percents, which puts preview and
 export on exactly the same samples.
 
@@ -53,7 +55,7 @@ AAC encoders put two packets of silence in front of the sound. The exporter drop
 
 A text layer is handed to the painter as a track with one caption, so both share layout, styles and word reveals. Each
 one is painted once into a texture. Moving, fading and turning it during an animation only changes the rectangle the
-texture is drawn on. Blend modes other than Normal read a copy of the picture so far.
+texture is drawn on. The samples in the Style panel call the same `reveal` and `pose` functions as the renderer. Blend modes other than Normal read a copy of the picture so far.
 
 *Fit* tries every number of lines. For each it finds the breaks that make the lines most even, scales every line to the
 full width, and keeps the version that covers most of the area.
@@ -93,6 +95,9 @@ A word also keeps an end time. It is never shown; it serves to find pauses.
 MDX-NET models work on the spectrogram at 44.1 kHz, with the FFT size and the volume compensation UVR uses for each of
 them. Spleeter estimates voice and music and splits the spectrum by their ratio. The result is written next to the
 original, part by part with short cross-fades, so a longer trim only has to process what is missing.
+
+What is left without the voice is not stored. The mixer adds the original and subtracts the voice, sample by sample. Until
+the voice in all of a clip is known, it plays the original.
 
 ## Tests
 

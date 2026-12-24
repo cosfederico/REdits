@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -79,12 +80,12 @@ fun StylePanel(e: Editor) {
     val some = e.words.isNotEmpty()
     val tabs = Tab.entries.filter { !some || it.word }
     val tab = chosen.takeIf { it in tabs } ?: Tab.LOOK
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxHeight(), Arrangement.spacedBy(6.dp)) {
         WordPicker(e)
         Segments(tabs, tab, { it.label }, { chosen = it }) { t, tint -> Text(t.label, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
-        // Every page has the same height and its own place to return to
+        // Every page starts at its top
         key(tab) {
-            Column(Modifier.height(240.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 when (tab) {
                     Tab.TEMPLATES -> Templates(e, e.style)
                     Tab.TEXT -> TextPage(e, e.style, some)

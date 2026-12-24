@@ -637,7 +637,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                     block(l, q, top, r.clipH, d, Tone.Raised) { _, _ ->
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, top, r.clipH, d, e.zoom, thumbs, a) }
-                        val wave = e.waves[if (c.voiceOnly) "${c.mediaId}/voice" else c.mediaId] ?: e.waves[c.mediaId]
+                        val wave = e.wave(c)
                         if (wave != null && !c.muted && !(over?.muted ?: p.videoMuted)) wave(wave, c, s, l, q, top + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px)
                         m?.scenes?.forEach { t ->
                             if (t > c.inUs && t < c.outUs) {
@@ -677,7 +677,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                 val m = media[a.mediaId]
                 val on = a.id == e.audio?.id
                 block(l, q, top, r.laneH, d, Color(0xFF0E3A33)) { left, w ->
-                    (e.waves[if (a.voiceOnly) "${a.mediaId}/voice" else a.mediaId] ?: e.waves[a.mediaId])?.let { wave(it, a, a.startUs, l, q, top + 2 * d, r.laneH - 4 * d, d, e.zoom, Tone.Audio.copy(alpha = if (a.muted) .25f else .8f), ::px) }
+                    e.wave(a)?.let { wave(it, a, a.startUs, l, q, top + 2 * d, r.laneH - 4 * d, d, e.zoom, Tone.Audio.copy(alpha = if (a.muted) .25f else .8f), ::px) }
                     if (m != null) a.beatTimes(m).forEach { t -> px(t.toDouble()).let { x -> if (x in 0f..size.width) drawCircle(Color.White, 2.2f * d, Offset(x, top + r.laneH - 5 * d)) } }
                     label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }

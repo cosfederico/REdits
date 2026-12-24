@@ -94,13 +94,13 @@ cut → caption → add music → level → export
       detected, and land on the timeline ready to cut to. Your own audio files work too.
     </td>
     <td valign="top">
-      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only and the choice of UVR model" width="100%">
+      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only, background only and the choice of UVR model" width="100%">
       <h3>Voice out of the music</h3>
-      Pull the voice out of a clip with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included. It can
-      process only the part you use, and it keeps working in the background.
+      Split a clip into voice and background with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included,
+      and play either one. It can process only the part you use.
     </td>
     <td valign="top">
-      <img src="docs/images/snap.webp" alt="Snap panel with the search range drawn on the timeline and the message 3 captions snapped" width="100%">
+      <img src="docs/images/snap.webp" alt="Snap panel with the search range drawn on the timeline and the message 1 caption snapped" width="100%">
       <h3>Snapping you can see</h3>
       Cuts inside your footage and transients in the song become markers. The playhead, clips and songs catch on them, and
       so do beats inside a song you are moving.
@@ -166,21 +166,33 @@ cut → caption → add music → level → export
       has its own place, length and row.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/speed.webp" alt="Speed panel at 0.75 times, with preserve pitch and keep length on" width="100%">
+      <h3>Slowed songs</h3>
+      Set the speed from 0.5× to 2×. Pitch goes with it, or stays with <em>Preserve pitch</em>. Beats and waveform follow,
+      and the song stays where it is on the timeline.
+    </td>
+    <td valign="top">
+      <img src="docs/images/single.webp" alt="One word of a caption selected in the Style panel and coloured pink" width="100%">
+      <h3>Single words</h3>
+      Give a word its own font, colour or marker background. It keeps them when you change the rest.
+    </td>
+    <td valign="top">
+      <img src="docs/images/link.webp" alt="Sheet with a pasted link, the video it leads to and a choice of qualities" width="100%">
+      <h3>Videos from links</h3>
+      Paste a link from YouTube, Instagram, TikTok or another site yt-dlp knows, and pick a quality. The file goes to your
+      Downloads folder, and a project if you want one.
+    </td>
+  </tr>
 </table>
 
 The timeline moves in frames. Buttons step one frame back or forward, trims land on frame boundaries, and the
 playhead stays where you left it when you select or resize something. You can change the frame rate of a project at any
 time, between 23.976 and 60 fps, and everything keeps its place.
 
-There is more that has no picture here yet:
-
-- **Text that fits.** Justify a caption or a text between two edges, or let every line grow until it fills the area you
-  draw. Pull the area at its sides and the text follows.
-- **Single words.** Give a word its own font, colour or marker background. It keeps them when you change the rest.
-- **Slowed songs.** Set the speed from 0.5× to 2×. Pitch goes with it, beats and waveform follow, and the song stays
-  where it is on the timeline.
-- **Videos from links.** Paste a link from YouTube, Instagram, TikTok or another site yt-dlp knows, and pick a quality.
-  The file goes to your Downloads folder, and a project if you want one.
+Text can also fit itself to an area. Justify a caption or a text between two edges, or let every line grow until it fills
+the area you draw. Pull the area at its sides and the text follows.
 
 REdits has no transitions, speed changes for video, or photo tracks yet.
 

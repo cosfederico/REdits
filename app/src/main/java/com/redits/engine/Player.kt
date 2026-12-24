@@ -105,7 +105,7 @@ class Player(private val context: Context, @Volatile private var project: Projec
     }
 
     private fun soundLoop(s: Sound) {
-        val mixer = Mixer(Store::pcm)
+        val mixer = Mixer(Store::isolated, Store::pcm)
         val n = RATE / 50
         val buf = FloatArray(n * 2)
         var frame = s.startFrame

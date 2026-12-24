@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.redits.audio.Mixer
 import com.redits.audio.Pcm
 import com.redits.data.*
 import com.redits.ml.*
@@ -85,7 +86,7 @@ class ModelTest {
         try {
             inst.runOnMainSync {
                 e = Editor(app, Project(id = "test-voice-ui", name = "t", audio = listOf(AudioClip("a", m.id, 0, 6_000_000, 8_000_000))))
-                e.select(Sel.OfAudio("a")); e.voiceOnly()
+                e.select(Sel.OfAudio("a")); e.play(Part.VOICE)
             }
             until("cut") { voice().missing(Span(6_000_000, 8_000_000)).isEmpty() }
             assertEquals(1, voice().size); assertTrue("${voice()}", voice()[0].from > 5_000_000 && voice()[0].to < 9_000_000)
@@ -93,6 +94,15 @@ class ModelTest {
             inst.runOnMainSync { e.updateAudio { it.copy(inUs = 2_000_000) }; e.end() }
             until("extended") { voice().missing(Span(2_000_000, 8_000_000)).isEmpty() }
             assertTrue("${voice()}", voice()[0].from > 1_000_000)
+            until("idle again") { "voice:${m.id}" !in Jobs.running.value }
+            // What is left needs no run of its own
+            inst.runOnMainSync { e.play(Part.REST) }
+            assertTrue(Jobs.running.value.isEmpty())
+            until("waveform") { e.wave(e.audio!!).let { it != null && it === e.waves["${m.id}/rest"] } }
+            val sound = e.audio!!
+            fun mix(p: Part) = FloatArray(96_000).also { Mixer(Store::isolated, Store::pcm).mix(Project(name = "t", audio = listOf(sound.copy(stem = p))), 48_000, 48_000, it) }
+            val all = mix(Part.ALL); val one = mix(Part.VOICE); val rest = mix(Part.REST)
+            assertTrue(all.indices.all { kotlin.math.abs(all[it] - one[it] - rest[it]) < 1e-5 }); assertTrue(rest.any { it > .02f })
         } finally {
             inst.runOnMainSync { e.close(); Store.deleteProject("test-voice-ui") }
             Store.setSettings { before }

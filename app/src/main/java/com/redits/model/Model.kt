@@ -76,7 +76,9 @@ data class Adjust(
     val detail: Float = 0f,
 )
 
-/** What the audio of a clip plays: the full recording or the isolated voice. */
+/** What is heard of a recording: everything, its isolated voice, or what is left without the voice. */
+enum class Part { ALL, VOICE, REST }
+
 interface Sound {
     val id: String
     val mediaId: String
@@ -84,11 +86,15 @@ interface Sound {
     val outUs: Long
     val gainDb: Float
     val muted: Boolean
+    /** Only set by versions before 2.2; [stem] took over. */
     val voiceOnly: Boolean
+    val stem: Part
     val fadeInUs: Long
     val fadeOutUs: Long
-    /** 1 plays as recorded. Pitch goes with it, as on a record player. */
+    /** 1 plays as recorded. Pitch goes with it, as on a record player, unless [keepPitch] is set. */
     val speed: Float get() = 1f
+    val keepPitch: Boolean get() = false
+    val part: Part get() = if (voiceOnly) Part.VOICE else stem
     val durationUs: Long get() = outUs - inUs
 }
 
@@ -124,6 +130,7 @@ data class Clip(
     val blend: Blend = Blend.NORMAL,
     /** Only counts on overlay tracks; the clips of the main video follow one another. */
     override val startUs: Long = 0,
+    override val stem: Part = Part.ALL,
 ) : Sound, Timed {
     override val endUs: Long get() = startUs + durationUs
 }
@@ -150,6 +157,8 @@ data class AudioClip(
     override val speed: Float = 1f,
     /** Highest lane it may take, so that a copy stays in the one of its original. */
     val row: Int = 0,
+    override val stem: Part = Part.ALL,
+    override val keepPitch: Boolean = false,
 ) : Sound, Timed {
     override val endUs: Long get() = startUs + durationUs
 }
