@@ -147,12 +147,12 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         var cover by remember { mutableFloatStateOf(Store.settings.value.styleHeight) }
         val space = maxOf(LEAST_STYLE, total - 52.dp - TRANSPORT - 120.dp)
         // As it was when the panel opened: picking another caption meanwhile changes the rows
-        val covered = remember(styling) { maxOf((rows + Store.settings.value.timelineExtra).dp + TOOLS, 280.dp) }
+        val covered = remember(styling) { maxOf((rows + Store.settings.value.timelineExtra).dp + TOOLS, 330.dp) }
         val covering = (if (cover > 0) cover.dp else covered).coerceIn(LEAST_STYLE, space)
         val height by animateDpAsState(if (styling) 0.dp else tall, if (dragging) snap() else tween(SLIDE_MS))
         val size by rememberUpdatedState(if (styling) Triple(covering, LEAST_STYLE, space) else Triple(tall, 110.dp, most))
         val content by rememberUpdatedState(rows)
-        Transport(e, if (styling) "Resize panel" else "Resize timeline", Modifier.pointerInput(paneled, styling) {
+        val pull = Modifier.pointerInput(paneled, styling) {
             var at = 0.dp
             fun stop() { dragging = false; if (styling) Store.setSettings { it.copy(styleHeight = cover) } else if (!paneled) Store.setSettings { it.copy(timelineExtra = extra) } }
             detectVerticalDragGestures({ at = size.first; dragging = true }, ::stop, ::stop) { c, by ->
@@ -161,7 +161,8 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
                 val now = at.coerceIn(size.second, size.third).value
                 if (styling) cover = now else extra = now - content
             }
-        })
+        }
+        Transport(e, !styling, pull)
         // Slides behind the panel in full
         if (height > 0.dp) Box(Modifier.height(height).clipToBounds()) { Timeline(e, Modifier.wrapContentHeight(Alignment.Top, unbounded = true).height(maxOf(height, 96.dp)), ::addVideo) }
         Box(Modifier.onSizeChanged { bottom = it.height }) {
@@ -171,10 +172,13 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
             (if (bars) slideInVertically(tween(SLIDE_MS)) { it } else fadeIn(tween(SLIDE_MS / 2))) togetherWith
                 (if (bars) slideOutVertically(tween(SLIDE_MS)) { it } else fadeOut(tween(SLIDE_MS))) using SizeTransform { _, _ -> tween(SLIDE_MS) }
         }, label = "panel") { (p, kind) ->
-            if (p == null) Tools(e, kind, ::addVideo) { sheet = Sheet.MUSIC } else Column((if (p == Panel.STYLE) Modifier.height(covering) else Modifier).fillMaxWidth().background(Tone.Panel).padding(bottom = 12.dp)) {
-                Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (p == null) Tools(e, kind, ::addVideo) { sheet = Sheet.MUSIC } else Column((if (p == Panel.STYLE) Modifier.height(covering).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) else Modifier).fillMaxWidth().background(Tone.Panel).padding(bottom = if (p == Panel.STYLE) 0.dp else 12.dp)) {
+                if (p == Panel.STYLE) Box(pull.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp)) {
+                    Grip("Resize panel", Color.White, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+                    if (e.text == null && e.words.isEmpty()) Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) { SyncAll(e.project.captions.syncAll, e::setSync) }
+                    IconBtn(Icons.Rounded.Check, "Done", Modifier.align(Alignment.CenterEnd)) { focus.clearFocus(); e.open(null) }
+                } else Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    if (p == Panel.STYLE && e.text == null && e.words.isEmpty()) SyncAll(e.project.captions.syncAll, e::setSync)
                     e.track?.let { t -> if (p in listOf(Panel.CROP, Panel.ADJUST, Panel.BLEND) && e.project.clipsOf(t).size > 1) SyncAll(e.project.synced(t), e::setVideoSync) }
                     IconBtn(Icons.Rounded.Check, "Done") { focus.clearFocus(); e.open(null) }
                 }
@@ -212,11 +216,12 @@ private fun timecode(p: Project, us: Long): String {
 }
 
 @Composable
-private fun Transport(e: Editor, handle: String, modifier: Modifier) {
+private fun Transport(e: Editor, grip: Boolean, modifier: Modifier) {
     val at by e.player.position.collectAsState()
     val playing by e.player.playing.collectAsState()
     Column(modifier.fillMaxWidth().height(TRANSPORT)) {
-        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp).size(36.dp, 4.dp).background(Tone.Line, CircleShape).semantics { contentDescription = handle })
+        // The Style panel has its own
+        if (grip) Grip("Resize timeline", Tone.Line, Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp)) else Box(Modifier.height(9.dp))
         Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)

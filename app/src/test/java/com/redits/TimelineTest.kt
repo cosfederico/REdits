@@ -427,4 +427,46 @@ class TimelineTest {
         assertEquals(listOf(0L, 4 * S, 6 * S), m.filter { it.kind == MarkerKind.CUT }.map { it.us })
         assertNull(m.nearest(3 * S, S / 2))
     }
+
+    @Test fun highlightedWordsShareALookThatFollows() {
+        val t = CaptionTrack(syncAll = false, items = listOf(Caption("a", 0, S, words("a", "b", "c")), Caption("b", S, 2 * S, listOf(Word("x", "x", S, 2 * S)), CaptionStyle(size = 36f, font = "Anton"))))
+        fun look(q: CaptionTrack, i: Int, k: Int) = q.items[i].let { q.styleOf(it, it.words[k]) }
+        val on = t.mark(true) { it.id in setOf("w1", "x") }
+        assertEquals(CaptionStyle(), look(on, 0, 0)); assertNotEquals(CaptionStyle().color, look(on, 0, 1).color); assertEquals(CaptionStyle().color, look(on, 0, 2).color)
+        assertEquals("Anton", look(on, 1, 0).font)
+        // Twice as large and blue, next to whatever is around
+        val big = on.restyleHighlight(CaptionStyle()) { it.copy(size = 144f, color = 5) }
+        assertEquals(listOf(144f, 72f), listOf(look(big, 0, 1).size, look(big, 1, 0).size)); assertEquals(5, look(big, 1, 0).color)
+        val other = big.restyle(null, emptySet()) { it.copy(font = "Pacifico", size = 100f, color = 7) }
+        assertEquals("Pacifico" to 200f, look(other, 0, 1).let { it.font to it.size }); assertEquals(5, look(other, 0, 1).color)
+        assertEquals(t.items, big.mark(false).items)
+        // Yellow captions need another color
+        assertNotEquals(look(on, 0, 1).color, on.restyle(null, emptySet()) { it.copy(color = look(on, 0, 1).color) }.let { look(it, 0, 1).color })
+    }
+
+    @Test fun highlightAndOwnLookOfAWord() {
+        val t = CaptionTrack(items = listOf(Caption("a", 0, S, words("a", "b")))).restyle("a", setOf("w1")) { it.copy(color = 1, italic = true) }
+        fun look(q: CaptionTrack) = q.items[0].let { q.styleOf(it, it.words[1]) }
+        val on = t.mark(true)
+        assertNotEquals(1, look(on).color); assertTrue(look(on).italic)
+        assertEquals(CaptionStyle(italic = true), look(on.mark(false)))
+        // One highlighted word made larger still takes the color of the others
+        val own = on.restyle("a", setOf("w1")) { it.copy(size = 144f) }
+        assertEquals(9 to 144f, look(own.restyleHighlight(own.style) { it.copy(color = 9) }).let { it.color to it.size })
+        // It survives cutting, joining and typing
+        val c = on.split("a", 1).let { it.mergeWithNext(it.items[0].id) }; assertTrue(c.items[0].words.all { it.marked })
+        assertEquals(listOf(true, true), on.items[0].retext("a bee").words.map { it.marked })
+    }
+
+    @Test fun findAndReplace() {
+        val t = CaptionTrack(items = listOf(Caption("a", 0, S, words("No,", "I", "know")), Caption("b", S, 2 * S, words("NO", "way")))).mark(true) { it.text == "know" }
+        fun texts(q: Pair<CaptionTrack, Int>) = q.first.items.map { it.text } to q.second
+        assertEquals(listOf("Yes, I know", "Yes way") to 2, texts(t.replace(" no ", "Yes", true)))
+        assertEquals(3, t.replace("no", "x", false).second)
+        assertEquals(listOf("No, I'm sure $1", "NO way") to 1, texts(t.replace("i  know", "I'm sure $1", true)))
+        // Times stay, highlights too, and a caption without words goes away
+        val q = t.replace("no", "Yes", true).first; assertEquals(t.items[0].words.map { it.startUs to it.marked }, q.items[0].words.map { it.startUs to it.marked })
+        assertEquals(listOf("No, I know"), t.replace("no way", "", true).first.tidy().items.map { it.text })
+        assertEquals(t to 0, t.replace("  ", "x", true)); assertEquals(0, t.replace(".*", "x", false).second)
+    }
 }

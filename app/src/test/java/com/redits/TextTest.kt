@@ -141,4 +141,15 @@ class TextTest {
         assertEquals(listOf("t"), p.tidy().texts.map { it.id })
         assertEquals(p.texts, p.withClips(emptyList(), true).texts)
     }
+
+    @Test fun swearWordsAreMasked() {
+        fun mask(s: String) = s.split(" ").censored().joinToString(" ")
+        assertEquals("what the f***, S***! m***********", mask("what the fuck, Shit! motherfucker"))
+        assertEquals("che c****, s******. M**** sch***".replace("sch***", "S******"), mask("che cazzo, stronzo. Merda Scheiße"))
+        assertEquals("P**** D** e d** c***", mask("Porco Dio e dio cane"))
+        val fine = "Dio mio un porco con il cane, fagotto cocktail inculcare cazzuola fickle shitake Scunthorpe put class analysis"
+        assertEquals(fine, mask(fine))
+        val c = layer("a", 0, S, "oh fuck. ok").caption
+        assertEquals(listOf("Oh", "f***.", "Ok"), c.shown(true) { CaptionStyle(letters = Letters.SENTENCE) }); assertEquals("fuck.", c.shown { CaptionStyle() }[1])
+    }
 }

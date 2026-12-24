@@ -33,6 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 sealed interface Sel {
     data object None : Sel
@@ -52,6 +53,8 @@ sealed interface Sel {
 val Sel.ofCaptions: Boolean get() = this == Sel.Captions || this is Sel.OfCaption
 
 enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT, BLEND }
+/** Pages of the Style panel. [word] is false for what only makes sense for a text as a whole. */
+enum class Page(val label: String, val word: Boolean = true) { TEMPLATES("Templates"), TEXT("Text"), LOOK("Look"), HIGHLIGHT("Highlight", false), MOTION("Animate", false) }
 /** Smallest side of an area, as a fraction of the canvas. */
 const val MIN_AREA = 0.06f
 
@@ -65,6 +68,9 @@ class Editor(private val context: Context, saved: Project) {
     var sel by mutableStateOf<Sel>(Sel.None); private set
     var panel by mutableStateOf<Panel?>(null); private set
     var zoom by mutableFloatStateOf(60f)
+    var page by mutableStateOf(Page.TEXT)
+    /** Whether the list of captions highlights words instead of editing them. */
+    var marking by mutableStateOf(false)
     /** Pixel ratio the crop tool is locked to, null for free. */
     var cropRatio by mutableStateOf<Float?>(null)
     var version by mutableLongStateOf(0); private set
@@ -192,6 +198,7 @@ class Editor(private val context: Context, saved: Project) {
     }
 
     fun open(p: Panel?) {
+        if (p != panel) { page = Page.TEXT; marking = false }
         panel = p
         if (panel == Panel.LEVELS) measure()
         push()
@@ -430,6 +437,21 @@ class Editor(private val context: Context, saved: Project) {
         val k = (s.size * by).coerceIn(12f, 1500f) / s.size
         if (words.isNotEmpty()) s.copy(size = s.size * k)
         else s.copy(size = s.size * k, width = if (text != null || s.fit != TextFit.NONE) (s.width * k).coerceIn(MIN_AREA, areaLimit) else s.width, height = if (s.fit != TextFit.NONE) (s.height * k).coerceIn(MIN_AREA, areaLimit) else s.height)
+    }
+
+    /** How highlighted words look in the selected caption. */
+    val highlight: CaptionStyle get() = project.captions.lit(whole)
+    fun restyleHighlight(f: (CaptionStyle) -> CaptionStyle) = liveTrack { it.restyleHighlight(whole, f) }
+
+    /** Opens the look of highlighted words, at a moment that shows some. */
+    fun styleHighlight() {
+        val lit = project.captions.items.filter { c -> c.words.any { it.marked } }
+        val c = caption?.takeIf { it in lit } ?: lit.minByOrNull { abs(it.startUs - now) }
+        if (c != null) player.seek(project.toFrame(c.wordStart(c.words.indexOfLast { it.marked })))
+        // Without chosen words, those have a look of their own
+        (c ?: caption)?.let { select(Sel.OfCaption(it.id)) }
+        open(Panel.STYLE)
+        page = Page.HIGHLIGHT
     }
 
     /** Captions stay on the canvas, layers may hang over. */

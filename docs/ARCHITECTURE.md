@@ -63,6 +63,10 @@ full width, and keeps the version that covers most of the area.
 The style of a word is stored whole. When the style around it changes, `follow` compares the two: properties that were the
 same go along, the others stay.
 
+Highlighted words are only marked. The track keeps their look together with the one it was chosen next to, and `lit` puts the
+difference on top of whatever a caption looks like. Masking swear words happens in `shown`, like capitals and hidden
+punctuation, so the text itself never changes.
+
 ## Video downloads
 
 yt-dlp lists the streams, and `qualities` keeps the best one per resolution. H.264 comes first, because phones decode it
