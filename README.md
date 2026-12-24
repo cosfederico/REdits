@@ -80,10 +80,10 @@ cut → caption → add music → level → export
       exact spot where the word is spoken.
     </td>
     <td width="33%" valign="top">
-      <img src="docs/images/style.webp" alt="Caption style panel on the outline tab, with colours and thickness" width="100%">
+      <img src="docs/images/style.webp" alt="Style panel on the Look page, with colours and outline" width="100%">
       <h3>Captions in your style</h3>
-      Colour, outline and a shadow with opacity, blur, spread and offset. Style the whole track, one caption or a single
-      word, and save the look as a template.
+      Colour, gradient, outline, shadow and background, on one page. Style the whole track, one caption or a single word,
+      and save the look as a template.
     </td>
   </tr>
   <tr>
@@ -128,10 +128,10 @@ cut → caption → add music → level → export
   </tr>
   <tr>
     <td valign="top">
-      <img src="docs/images/font.webp" alt="Font picker with typefaces shown in their own design" width="100%">
+      <img src="docs/images/font.webp" alt="Style panel on the Text page, with typefaces shown in their own design" width="100%">
       <h3>24 fonts, plus yours</h3>
-      The styles you see on Instagram and TikTok are bundled, and you can import any TTF or OTF. Words can appear all at
-      once, one by one, with a fade, or build up the line.
+      The styles you see on Instagram and TikTok are bundled, and you can import any TTF or OTF. Size, capitals, spacing
+      and alignment are on the same page.
     </td>
     <td valign="top">
       <img src="docs/images/activity.webp" alt="Activity list with an export, voice isolation and a download, each with progress and time left" width="100%">
@@ -146,6 +146,26 @@ cut → caption → add music → level → export
       set by you.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/animate.webp" alt="Style panel on the Animate page, with every reveal playing on a sample text" width="100%">
+      <h3>Animations you see first</h3>
+      Words can appear all at once, one by one, with a fade, or build up the line. Texts come in, go out and loop. Every
+      choice plays on a sample in your font.
+    </td>
+    <td valign="top">
+      <img src="docs/images/overlay.webp" alt="Timeline with an overlay track above the main video, and the overlay clip selected in the preview" width="100%">
+      <h3>Videos over videos</h3>
+      Add overlay tracks with their own clips, each with its size, crop, opacity and blend mode. They snap to the cuts of
+      every other track and to the music.
+    </td>
+    <td valign="top">
+      <img src="docs/images/texts.webp" alt="Two texts over the video, one with a gradient and one with a background, each on its own row" width="100%">
+      <h3>Texts of their own</h3>
+      Put as many as you like over the video, in any order. They share all styles with the captions, each
+      has its own place, length and row.
+    </td>
+  </tr>
 </table>
 
 The timeline moves in frames. Buttons step one frame back or forward, trims land on frame boundaries, and the
@@ -154,10 +174,6 @@ time, between 23.976 and 60 fps, and everything keeps its place.
 
 There is more that has no picture here yet:
 
-- **Videos over videos.** Add overlay tracks with their own clips, each with its size, crop, opacity and blend mode. They
-  snap to the cuts of every other track and to the music.
-- **Texts of their own.** Put as many as you like over the video, in any order. They have the same styles as captions,
-  plus gradients, backgrounds, blend modes and animations.
 - **Text that fits.** Justify a caption or a text between two edges, or let every line grow until it fills the area you
   draw. Pull the area at its sides and the text follows.
 - **Single words.** Give a word its own font, colour or marker background. It keeps them when you change the rest.
