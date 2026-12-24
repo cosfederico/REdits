@@ -23,6 +23,7 @@ object Tone {
     val Text = Color.White
     val Dim = Color(0xFF9A9A9A)
     val Caption = Color(0xFF8E7BFF)
+    val Layer = Color(0xFF3F7BFF)
     val Audio = Color(0xFF1FC8A9)
     val Cut = Color(0xFFFF4668)
     val Scene = Color(0xFFFFC23D)

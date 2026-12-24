@@ -130,4 +130,60 @@ class DspTest {
         mixer.mix(p, 52_800, 100, out)
         assertTrue(out.all { it == 0f })
     }
+
+    /** A 1 kHz tone of 6 s, mapped like a decoded song. */
+    private fun tone(): Pcm {
+        val b = java.nio.ByteBuffer.allocate(RATE * 6 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until RATE * 6) { val v = (sin(2 * PI * 1000 * i / RATE) * 16000).toInt().toShort(); b.putShort(v).putShort(v) }
+        return Pcm(java.io.File.createTempFile("tone", ".pcm").apply { deleteOnExit(); writeBytes(b.array()) })
+    }
+
+    @Test fun pitchGoesWithSpeed() {
+        val pcm = tone()
+        for (v in listOf(.5f, .67f, .75f, 1f, 1.1f, 2f)) {
+            val a = AudioClip("a", "s", 0, 1_000_000, 3_000_000).at(v, 6_000_000, true)
+            val p = Project(name = "p", audio = listOf(a))
+            val out = FloatArray(RATE * 2)
+            Mixer { _, _ -> pcm }.mix(p, 0, RATE, out)
+            // An item starts on a whole sample of played time
+            val first = usToFrames(a.inUs)
+            for (i in 200 until 20_000) assertEquals("$v at $i", sin(2 * PI * 1000 * (first + i) * a.percent / 100.0 / RATE) * 16000 / 32768, out[i * 2].toDouble(), 4e-3)
+        }
+    }
+
+    @Test fun mutedVideoRowLeavesTheMusic() {
+        val pcm = tone()
+        fun peak(p: Project) = FloatArray(9600).also { Mixer { _, _ -> pcm }.mix(p, 4800, 4800, it) }.max()
+        val p = Project(name = "p", clips = listOf(Clip("a", "s", 0, 1_000_000)), audio = listOf(AudioClip("m", "s", 0, 0, 1_000_000)))
+        assertEquals(2 * peak(p.copy(audio = emptyList())), peak(p), .01f)
+        assertEquals(peak(p.copy(clips = emptyList())), peak(p.copy(videoMuted = true)), 0f)
+        assertEquals(0f, peak(p.copy(audio = emptyList(), videoMuted = true)), 0f)
+        // A video track sounds where its clip lies
+        val over = p.copy(clips = emptyList(), audio = emptyList(), overlays = listOf(VideoTrack("t", listOf(Clip("o", "s", 0, 1_000_000)))))
+        assertEquals(peak(p.copy(audio = emptyList())), peak(over), 0f)
+        assertEquals(0f, peak(over.copy(overlays = over.overlays.map { it.copy(muted = true) })), 0f)
+    }
+
+    /** The player asks for 960 frames at a time from anywhere, the exporter for 1024 from the start. */
+    @Test fun previewAndExportMixTheSameSamples() {
+        val pcm = tone()
+        val one = AudioClip("a", "s", 100_000, 500_000, 2_500_000, fadeInUs = 300_000, fadeOutUs = 300_000).at(.67f, 6_000_000, true)
+        val p = Project(name = "p", audio = listOf(one))
+        fun mix(q: Project, step: Int, from: Int = 0): FloatArray {
+            val m = Mixer { _, _ -> pcm }; val all = FloatArray(RATE * 5); var f = from
+            while (f < RATE * 5 / 2) { val n = minOf(step, RATE * 5 / 2 - f); val b = FloatArray(n * 2); m.mix(q, f.toLong(), n, b); b.copyInto(all, f * 2); f += n }
+            return all
+        }
+        val export = mix(p, 1024)
+        assertTrue(export.any { it > .4f })
+        assertArrayEquals(export, mix(p, 960), 0f)
+        val late = mix(p, 960, 48_123)
+        assertArrayEquals(export.copyOfRange(96_246, export.size), late.copyOfRange(96_246, late.size), 0f)
+        // A cut in the middle is not heard
+        val cut = mix(p.splitAudio("a", 1_000_000), 1024)
+        assertEquals(0.0, export.indices.maxOf { abs(export[it] - cut[it]) }.toDouble(), 2e-3)
+        // Loudness does not change with speed for a steady tone, apart from the weighting of its pitch
+        val m = Mixer { _, _ -> pcm }
+        assertEquals(m.loudness(one.copy(speed = 1f)).peakDb, m.loudness(one).peakDb, .3f)
+    }
 }

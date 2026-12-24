@@ -1,6 +1,7 @@
 package com.redits.caption
 
 import android.content.Context
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -47,6 +48,18 @@ object Fonts {
     fun all(): List<FontInfo> =
         dir.listFiles().orEmpty().sortedBy { it.name }.map { FontInfo(it.name, it.nameWithoutExtension, true) } + bundled
 
+    /** False for an imported font this phone does not have, as in a project made before the app was reinstalled. */
+    fun has(id: String) = bundled.any { it.id == id } || File(dir, File(id).name).isFile
+
+    private val variable = ConcurrentHashMap<String, Boolean>()
+
+    /** Whether the font has other weights. Imported ones are asked by measuring. */
+    fun bends(id: String): Boolean = bundled.find { it.id == id }?.variable ?: variable.getOrPut(id) {
+        fun width(w: Int) = Paint().apply { typeface = typeface(id, w); textSize = 100f }.measureText("Hamburgefonts")
+        width(400) != width(900)
+    }
+
+    /** A missing font shows as the default one. */
     fun typeface(id: String, weight: Int): Typeface = cache.getOrPut("$id:$weight") {
         val axis = "'wght' ${weight.coerceIn(100, 1000)}"
         val user = File(dir, File(id).name)
@@ -54,7 +67,7 @@ object Fonts {
             if (user.isFile) Typeface.Builder(user).setFontVariationSettings(axis).build()
             else Typeface.Builder(app.assets, "fonts/$id.ttf").setFontVariationSettings(axis).build()
         }.getOrNull()
-        face ?: Typeface.DEFAULT_BOLD
+        face ?: if (id == bundled[0].id) Typeface.DEFAULT_BOLD else Typeface.Builder(app.assets, "fonts/${bundled[0].id}.ttf").setFontVariationSettings(axis).build()
     }
 
     /** Copies a TTF/OTF into the app. Returns null when the file is not a usable font. */
@@ -66,6 +79,7 @@ object Fonts {
         val ok = runCatching { Typeface.Builder(file).build() }.getOrNull() != null
         if (!ok) { file.delete(); return null }
         cache.keys.removeAll { it.startsWith("${file.name}:") }
+        variable -= file.name
         return FontInfo(file.name, file.nameWithoutExtension, true)
     }
 }

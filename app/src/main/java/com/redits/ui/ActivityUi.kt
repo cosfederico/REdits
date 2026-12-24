@@ -74,7 +74,7 @@ private fun Activity(running: List<JobState>, ended: List<JobEnd>) = Column(Modi
         }
         items(ended, { "ended " + it.key }) { j ->
             Entry(j.key, j.title, line(j.detail, j.error.orEmpty()), if (j.error == null) Tone.Dim else Tone.Cut) {
-                Box(Modifier.size(44.dp), Alignment.Center) { if (j.error == null) Icon(Icons.Rounded.Check, "Done", Modifier.size(20.dp), tint = Tone.Audio) else Icon(Icons.Rounded.ErrorOutline, "Failed", Modifier.size(20.dp), tint = Tone.Cut) }
+                if (j.error == null) Box(Modifier.size(44.dp), Alignment.Center) { Icon(Icons.Rounded.Check, "Done", Modifier.size(20.dp), tint = Tone.Audio) } else IconBtn(Icons.Rounded.Refresh, "Retry", size = 20.dp, click = j.retry)
             }
         }
     }

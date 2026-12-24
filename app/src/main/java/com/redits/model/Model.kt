@@ -2,6 +2,7 @@ package com.redits.model
 
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 fun newId(): String = UUID.randomUUID().toString().take(12)
@@ -19,15 +20,25 @@ data class Project(
     val clips: List<Clip> = emptyList(),
     val audio: List<AudioClip> = emptyList(),
     val captions: CaptionTrack = CaptionTrack(),
+    /** Back to front. */
+    val texts: List<TextLayer> = emptyList(),
     val snap: SnapTo = SnapTo(),
+    /** Mutes the whole video row; what each clip has set itself stays. */
+    val videoMuted: Boolean = false,
+    /** Black instead of the video row, which can still be heard. */
+    val videoHidden: Boolean = false,
+    /** All clips of the main video share one look. */
+    val videoSync: Boolean = false,
+    /** Further video tracks, back to front. */
+    val overlays: List<VideoTrack> = emptyList(),
 ) {
     val clipsUs: Long get() = clips.sumOf { it.durationUs }
 
     /** End of everything that can be heard. */
-    val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0)
+    val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0, overlays.maxOfOrNull { t -> t.clips.maxOfOrNull { it.endUs } ?: 0 } ?: 0)
 
-    /** Whatever ends last decides the length: past the video, music and captions go on over black. */
-    val durationUs: Long get() = maxOf(soundUs, captions.items.maxOfOrNull { it.endUs } ?: 0)
+    /** Whatever ends last decides the length: past the video, music, captions and texts go on over black. */
+    val durationUs: Long get() = maxOf(soundUs, captions.items.maxOfOrNull { it.endUs } ?: 0, texts.maxOfOrNull { it.endUs } ?: 0)
 
     fun frameToUs(frame: Long): Long = (frame * 1_000_000.0 / fps).roundToLong()
 
@@ -41,7 +52,7 @@ data class Project(
     val frameUs: Long get() = frameToUs(1)
     val frameCount: Long get() = (durationUs * fps / 1_000_000.0).roundToLong().coerceAtLeast(1)
 
-    fun mediaIds(): Set<String> = clips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
+    fun mediaIds(): Set<String> = allClips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
 }
 
 @Serializable
@@ -76,8 +87,20 @@ interface Sound {
     val voiceOnly: Boolean
     val fadeInUs: Long
     val fadeOutUs: Long
+    /** 1 plays as recorded. Pitch goes with it, as on a record player. */
+    val speed: Float get() = 1f
     val durationUs: Long get() = outUs - inUs
 }
+
+/** Something with a place on the timeline. */
+interface Timed {
+    val startUs: Long
+    val endUs: Long
+    val span: Span get() = Span(startUs, endUs)
+}
+
+/** Where on the timeline the first moment of the file would be. */
+val <T> T.zeroUs: Long where T : Sound, T : Timed get() = startUs - inUs
 
 @Serializable
 data class Clip(
@@ -97,7 +120,13 @@ data class Clip(
     val y: Float = 0f,
     val rotation: Float = 0f,
     val adjust: Adjust = Adjust(),
-) : Sound
+    val opacity: Float = 1f,
+    val blend: Blend = Blend.NORMAL,
+    /** Only counts on overlay tracks; the clips of the main video follow one another. */
+    override val startUs: Long = 0,
+) : Sound, Timed {
+    override val endUs: Long get() = startUs + durationUs
+}
 
 enum class MarkerMode { OFF, PEAKS, BEATS }
 
@@ -105,7 +134,7 @@ enum class MarkerMode { OFF, PEAKS, BEATS }
 data class AudioClip(
     override val id: String = newId(),
     override val mediaId: String,
-    val startUs: Long,
+    override val startUs: Long,
     override val inUs: Long,
     override val outUs: Long,
     override val gainDb: Float = 0f,
@@ -117,8 +146,12 @@ data class AudioClip(
     /** 0 keeps only the strongest transients, 1 keeps all of them. */
     // Saved projects leave this out when it is 0.5, so new songs get their value from the settings instead
     val sensitivity: Float = 0.5f,
-) : Sound {
-    val endUs: Long get() = startUs + durationUs
+    /** [inUs] and [outUs] count played time: at half speed, second 10 of the file is at 20. So everything on the timeline fits as it is. */
+    override val speed: Float = 1f,
+    /** Highest lane it may take, so that a copy stays in the one of its original. */
+    val row: Int = 0,
+) : Sound, Timed {
+    override val endUs: Long get() = startUs + durationUs
 }
 
 enum class Reveal { ALL, WORD, FADE, CUT, ACCUMULATE }
@@ -137,6 +170,38 @@ data class Shadow(
 @Serializable
 data class Outline(val on: Boolean = false, val color: Int = 0xFF000000.toInt(), val width: Float = 8f)
 
+/** From the text color to [color]. 0 degrees runs left to right, 90 top to bottom. */
+@Serializable
+data class Gradient(val on: Boolean = false, val color: Int = 0xFFFF3D9A.toInt(), val angle: Float = 90f)
+
+/** Filled shape behind the text: one box, or one per line with [lines]. */
+@Serializable
+data class Backdrop(
+    val on: Boolean = false,
+    val color: Int = 0xFF000000.toInt(),
+    val opacity: Float = 0.7f,
+    val pad: Float = 18f,
+    val radius: Float = 18f,
+    val lines: Boolean = false,
+)
+
+/** How a text fills its area: as it comes, lines stretched to both edges, or every line as large as the area allows. */
+enum class TextFit { NONE, JUSTIFY, DYNAMIC }
+
+/** How capitals are shown. [SENTENCE] starts a phrase, and every sentence in it, with one. */
+enum class Letters { AS_TYPED, UPPER, LOWER, SENTENCE }
+
+/** [FULL] stretches the last line of a justified text too. */
+enum class Align { LEFT, CENTER, RIGHT, FULL }
+
+enum class Blend { NORMAL, MULTIPLY, SCREEN, OVERLAY, SOFT_LIGHT, ADD, DARKEN, LIGHTEN, DIFFERENCE }
+
+/** How a text comes in or goes away. Directions say where it moves to. */
+enum class Motion { NONE, FADE, UP, DOWN, LEFT, RIGHT, GROW, SHRINK, SPIN }
+
+/** What a text keeps doing while it is there. */
+enum class Idle { NONE, PULSE, FLOAT, SWING, SPIN }
+
 /** Lengths are pixels of a canvas whose short side is 1080. Positions are fractions of the canvas. */
 @Serializable
 data class CaptionStyle(
@@ -144,6 +209,7 @@ data class CaptionStyle(
     val weight: Int = 700,
     val size: Float = 72f,
     val color: Int = 0xFFFFFFFF.toInt(),
+    /** Only set by versions before 2.0; [letters] took over. */
     val uppercase: Boolean = false,
     val wordSpacing: Float = 0f,
     val letterSpacing: Float = 0f,
@@ -157,7 +223,29 @@ data class CaptionStyle(
     val outline: Outline = Outline(),
     val reveal: Reveal = Reveal.CUT,
     val fadeMs: Int = 180,
-)
+    val gradient: Gradient = Gradient(),
+    val backdrop: Backdrop = Backdrop(),
+    val opacity: Float = 1f,
+    val blend: Blend = Blend.NORMAL,
+    val enter: Motion = Motion.NONE,
+    val enterMs: Int = 400,
+    val leave: Motion = Motion.NONE,
+    val leaveMs: Int = 400,
+    val idle: Idle = Idle.NONE,
+    val fit: TextFit = TextFit.NONE,
+    val align: Align = Align.CENTER,
+    /** Height of the area as a fraction of the canvas, like [width]. Only a [fit] has one. */
+    val height: Float = 0.25f,
+    /** Heavier than [weight], also in fonts that come in one weight only. */
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strike: Boolean = false,
+    val letters: Letters = Letters.AS_TYPED,
+    val hidePunctuation: Boolean = false,
+) {
+    val capitals: Letters get() = if (uppercase) Letters.UPPER else letters
+}
 
 /** A null style follows the parent: word -> caption -> track. */
 @Serializable
@@ -167,16 +255,18 @@ data class Word(
     val startUs: Long,
     val endUs: Long,
     val style: CaptionStyle? = null,
+    /** Line breaks typed before this word. */
+    val breaks: Int = 0,
 )
 
 @Serializable
 data class Caption(
     val id: String = newId(),
-    val startUs: Long,
-    val endUs: Long,
+    override val startUs: Long,
+    override val endUs: Long,
     val words: List<Word>,
     val style: CaptionStyle? = null,
-) {
+) : Timed {
     val text: String get() = words.joinToString(" ") { it.text }
 }
 
@@ -184,6 +274,9 @@ data class Caption(
 data class CaptionTrack(
     val style: CaptionStyle = CaptionStyle(),
     val syncAll: Boolean = true,
+    /** Off lets every caption have its own place and area while the look stays common. */
+    val syncArea: Boolean = true,
+    val hidden: Boolean = false,
     val items: List<Caption> = emptyList(),
 ) {
     fun styleOf(c: Caption): CaptionStyle = c.style ?: style

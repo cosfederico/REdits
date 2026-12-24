@@ -7,9 +7,9 @@ One Gradle module, `app`, in Kotlin with Jetpack Compose. The packages under `co
 | `model` | Project data and the timeline logic, as pure functions without Android |
 | `audio` | FFT, resampler, transients and beats, loudness, the mixer |
 | `engine` | OpenGL renderer, video decoder, player, exporter |
-| `caption` | Fonts, layout and painting of captions |
+| `caption` | Fonts, layout and painting of captions and texts |
 | `ml` | Model downloads, voice isolation, speech recognition |
-| `music` | Song search, downloads, the preview player |
+| `music` | Song search, song and video downloads, the preview player |
 | `work` | Background jobs, their progress and the foreground service |
 | `data` | JSON storage, import, analysis of videos |
 | `ui` | Screens; the editor is in `ui/editor` |
@@ -20,6 +20,10 @@ Every position is stored in microseconds and becomes a frame number only when so
 rate of a project therefore moves nothing. The playhead rests on frame starts, and captions are judged at the middle of
 a frame, so each one appears on the frame nearest to its time.
 
+The clips of the main video follow one another without gaps. Clips on overlay tracks carry their own start, like songs. When
+clips change, captions stay on the footage they were spoken over. If several videos lie there, that is the main one, unless
+it is silent and another one is not (`Project.following`).
+
 A project lasts until its last clip, song or caption ends. Past the video the picture is black.
 
 ## Sound
@@ -27,17 +31,42 @@ A project lasts until its last clip, song or caption ends. Past the video the pi
 Each file is decoded once to 48 kHz stereo, 16 bit, and memory-mapped from then on. `Mixer` adds up clips and songs
 sample by sample with gain and fades. The player, the exporter, the transcriber and the meters all call it.
 
+A song at another speed is read through the same windowed-sinc resampler that converts sample rates, so pitch and speed
+change together. Its in and out points count played time, not file time: at half speed, second 10 of the file is at 20.
+Trimming, sliding, splitting and fades therefore need no special case. Speeds are whole percents, which puts preview and
+export on exactly the same samples.
+
 Loudness follows ITU-R BS.1770: K-weighting, 400 ms blocks, absolute gate at -70 LUFS and relative gate at -10 LU. Auto
 level brings every sound to the same loudness. When a peak would pass -1 dBFS on the way, it lowers the common target.
 
 ## Picture
 
 `FrameRenderer` draws a project at any time, on screen or into the encoder. It places the clip, applies brightness,
-contrast and saturation, then the unsharp mask and local detail, and puts the caption on top. The radius of the unsharp
+contrast and saturation, then the unsharp mask and local detail, and puts the texts and the caption on top. Overlay tracks come after the main video, back to front. A clip with a filter
+or a blend mode is drawn into a picture of its own first. Every track that shows something has a decoder. The radius of the unsharp
 mask scales with the output size, so a 480p proof looks like the 4K file.
 
 AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be
 43 ms late.
+
+## Texts
+
+A text layer is handed to the painter as a track with one caption, so both share layout, styles and word reveals. Each
+one is painted once into a texture. Moving, fading and turning it during an animation only changes the rectangle the
+texture is drawn on. Blend modes other than Normal read a copy of the picture so far.
+
+*Fit* tries every number of lines. For each it finds the breaks that make the lines most even, scales every line to the
+full width, and keeps the version that covers most of the area.
+
+The style of a word is stored whole. When the style around it changes, `follow` compares the two: properties that were the
+same go along, the others stay.
+
+## Video downloads
+
+yt-dlp lists the streams, and `qualities` keeps the best one per resolution. H.264 comes first, because phones decode it
+fastest. Above 1080p YouTube has only VP9 and AV1, so VP9 goes into WebM together with Opus. Picture and sound that come
+apart are joined with `MediaMuxer`, without ffmpeg and without encoding anything again. Encoder silence in front of the
+sound is dropped on the way.
 
 ## Cuts and beats
 
@@ -68,5 +97,6 @@ original, part by part with short cross-fades, so a longer trim only has to proc
 ## Tests
 
 The unit tests cover the timeline, the DSP and the parsing of model output. The device tests export real files and
-decode them again to compare flashes and clicks with their expected times, inject touches into the timeline, and run
-all voice models and five speech models.
+decode them again to compare flashes and clicks with their expected times, read back rendered texts pixel by pixel, join
+downloaded streams and measure their sync, inject touches into the timeline and the preview, and run all voice models and
+five speech models.

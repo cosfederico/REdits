@@ -3,6 +3,55 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.0.0] - 2026-12-24
+
+### Added
+- Overlay tracks: more videos over the main one, as many tracks as you like. Clips lie anywhere on their track and have their
+  own size, crop, opacity and one of nine blend modes, or share one look with *Sync all*. Moving and trimming them snaps to
+  the cuts of all other tracks, the cuts inside the footage and the music.
+- Video tracks can be selected. New videos go to the selected track, at the playhead for as long as there is room, or at its
+  end.
+- *Slide* for videos: another part of the footage in the same place. Captions spoken in it move along.
+- Texts independent of the captions. They overlap freely, each on its own row, and can be moved, resized, turned, split,
+  duplicated and put in front of or behind each other and the captions.
+- For captions and texts: gradients, backgrounds as a box or per line, opacity, nine blend modes, and animations in, out
+  and in a loop.
+- Text areas. Justify stretches the lines to both edges, Fit scales every line until the text fills the area. The area is
+  pulled at its sides in the preview. Captions share one area, or each has its own with *Sync area* off.
+- Styles for single words or groups of words: font, size, color, bold, italic, underline, strikethrough, outline, shadow
+  and background.
+- Capitals as typed, all, none, or at the start of the phrase, and a switch that hides punctuation.
+- Video downloads from links to YouTube, Instagram, TikTok and other sites, with a choice of quality, progress, cancel and
+  retry. The video is saved in Downloads, and the app offers to make a project of it.
+- Speed for songs from 0.5× to 2×, with the pitch going along. The song keeps its place, fades and cuts; beats and
+  waveform follow. With *Keep length* off the item gets longer or shorter instead.
+- An eye or a speaker left of every row of the timeline, to hide or mute it. Video with sound has both, so you can hide the
+  picture and keep the sound, or the other way round.
+- Retry for everything that failed, in the activity list.
+
+### Changed
+- *Text* is now *Edit Captions* and opens over the whole editor. Every line has buttons for Merge up, Merge down and
+  Delete, and Split is at the top. They are no longer among the tools of a selected caption.
+- *Add text* adds an independent text. *Add caption* puts a caption of up to two seconds at the playhead, if there is none
+  yet, and opens the keyboard. The words you type share its time evenly. It replaces *Add word*.
+- Captions snap to markers on both sides of their end, so snapping can also shorten them.
+- *Snap* is among the tools of every selected item and snaps that item or its whole track. Texts and songs snap at both
+  ends, clips at their end.
+- The captions have one menu with Generate, Style, Edit, Add caption, Snap and Delete. It opens from *Captions* or with a tap
+  on their track, which then is selected as a whole. Delete removes all of them, after a warning.
+- Hold any item of the timeline and let go for a menu with Duplicate and Delete. Copies follow in the same track.
+- New videos for the main track always go to its end. They used to go to the cut nearest to the playhead.
+- With nothing selected, *Split* cuts everything under the playhead.
+- Panels, tools and sheets slide in and out.
+- Changing the style of the captions no longer resets words with a style of their own, and styling a chosen word changes
+  only that word, also with *Sync all* on.
+- The player gets more room while you type or change a style.
+
+### Fixed
+- Changing the style of all captions closed the Style panel every time.
+- Letters could get lost when typing fast in the caption list.
+- With equal words in one caption, deleting one could take the timing of another.
+
 ## [1.6.4] - 2026-12-23
 
 ### Added

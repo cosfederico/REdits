@@ -7,15 +7,11 @@ import com.redits.data.Store
 import com.redits.data.decodeAudio
 import com.redits.data.findBeats
 import com.redits.data.probe
-import com.redits.ml.requireNetwork
 import com.redits.model.Song
 import com.redits.work.Jobs
 import com.redits.work.Lane
-import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -65,23 +61,9 @@ object Music {
 
     private class Hit(val url: String, val title: String, val seconds: Double)
 
-    private fun ready(context: Context) = YoutubeDL.getInstance().init(context.applicationContext)
-
-    /** YouTube changes often; an old yt-dlp is the usual reason downloads stop working. */
-    fun updateDownloader(context: Context) {
-        ready(context)
-        YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel._STABLE)
-        Store.setSettings { it.copy(downloaderUpdatedAt = System.currentTimeMillis()) }
-    }
-
-    fun downloaderVersion(context: Context): String? = runCatching { ready(context); YoutubeDL.getInstance().versionName(context.applicationContext) }.getOrNull()
-
     fun download(context: Context, s: Song) = Jobs.start(key(s), s.title, Lane.NET, s.artist) { progress ->
-        requireNetwork(context)
-        val set = Store.settings.value
-        if (set.updateDownloader && System.currentTimeMillis() - set.downloaderUpdatedAt > 3 * 86_400_000L) runCatching { updateDownloader(context) }
-        ready(context)
-        val best = find(s, set.musicSource)
+        YtDlp.prepare(context)
+        val best = find(s, Store.settings.value.musicSource)
         progress(0.05f)
         val id = id(s)
         val dir = Store.mediaDir(id)
@@ -92,7 +74,7 @@ object Music {
                 addOption("-f", "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=webm]/bestaudio")
                 addOption("-o", "${dir.path}/source.%(ext)s")
             }
-            execute(r, key(s)) { p -> progress(0.05f + p.coerceIn(0f, 100f) / 100 * 0.65f) }
+            YtDlp.run(r, key(s)) { p -> progress(0.05f + p.coerceIn(0f, 100f) / 100 * 0.65f) }
             val file = checkNotNull(dir.listFiles()?.firstOrNull { it.name.startsWith("source.") }) { "Download failed" }
             val m = probe(context, id, Uri.fromFile(file), s.title).copy(song = s.copy(addedAt = System.currentTimeMillis()))
             decodeAudio(context, m) { progress(0.7f + it * 0.2f) }
@@ -127,15 +109,6 @@ object Music {
         return id
     }
 
-    private suspend fun execute(r: YoutubeDLRequest, id: String, progress: (Float) -> Unit = {}): String = try {
-        runInterruptible { YoutubeDL.getInstance().execute(r, id) { p, _, _ -> progress(p) }.out }
-    } catch (e: CancellationException) {
-        YoutubeDL.getInstance().destroyProcessById(id)
-        throw e
-    } catch (e: YoutubeDL.CanceledException) {
-        throw CancellationException("Cancelled")
-    }
-
     private suspend fun find(s: Song, source: MusicSource): Hit {
         val q = "${s.artist} ${s.title}"
         val target = when (source) {
@@ -144,7 +117,7 @@ object Music {
             MusicSource.SOUNDCLOUD -> "scsearch8:$q"
         }
         val r = YoutubeDLRequest(target).apply { addOption("--flat-playlist"); addOption("--dump-json"); addOption("--playlist-end", 8) }
-        val hits = execute(r, "find:${s.trackId}").lineSequence().filter { it.startsWith("{") }.mapNotNull { line ->
+        val hits = YtDlp.run(r, "find:${s.trackId}").lineSequence().filter { it.startsWith("{") }.mapNotNull { line ->
             runCatching { JSONObject(line) }.getOrNull()?.let { o ->
                 val url = o.optString("webpage_url").ifEmpty { o.optString("url") }
                 if (url.isEmpty()) null else Hit(url, o.optString("title"), o.optDouble("duration", 0.0))

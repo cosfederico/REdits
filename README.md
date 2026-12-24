@@ -152,7 +152,21 @@ The timeline moves in frames. Buttons step one frame back or forward, trims land
 playhead stays where you left it when you select or resize something. You can change the frame rate of a project at any
 time, between 23.976 and 60 fps, and everything keeps its place.
 
-REdits has no transitions, speed changes, or photo and overlay tracks yet.
+There is more that has no picture here yet:
+
+- **Videos over videos.** Add overlay tracks with their own clips, each with its size, crop, opacity and blend mode. They
+  snap to the cuts of every other track and to the music.
+- **Texts of their own.** Put as many as you like over the video, in any order. They have the same styles as captions,
+  plus gradients, backgrounds, blend modes and animations.
+- **Text that fits.** Justify a caption or a text between two edges, or let every line grow until it fills the area you
+  draw. Pull the area at its sides and the text follows.
+- **Single words.** Give a word its own font, colour or marker background. It keeps them when you change the rest.
+- **Slowed songs.** Set the speed from 0.5× to 2×. Pitch goes with it, beats and waveform follow, and the song stays
+  where it is on the timeline.
+- **Videos from links.** Paste a link from YouTube, Instagram, TikTok or another site yt-dlp knows, and pick a quality.
+  The file goes to your Downloads folder, and a project if you want one.
+
+REdits has no transitions, speed changes for video, or photo tracks yet.
 
 ## Under the hood
 
@@ -233,10 +247,21 @@ things only:
 
 - song search, charts and previews, from Apple
 - song downloads, from YouTube, YouTube Music or SoundCloud, as you choose in Settings
+- video downloads, from the site of the link you paste
 - models, from Hugging Face and GitHub
 - updates of the bundled yt-dlp, from GitHub, which you can turn off
 
+Some sites only show videos to people who are logged in. REdits then opens the site's own login page. The app keeps the
+cookies the site sets, on the phone, and sends them to that site only. *Settings → Music → Log out* removes them.
+
 ## Troubleshooting
+
+<details>
+<summary><strong>A video asks for a login, or doesn't download</strong></summary>
+
+TikTok and Instagram decide by video and by network whether a visitor has to log in. Tap *Log in*, or try another network.
+YouTube doesn't allow logging in from inside an app, so private and age-restricted videos there won't work.
+</details>
 
 <details>
 <summary><strong>Songs stopped downloading</strong></summary>

@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +54,7 @@ import com.redits.work.Jobs
 import com.redits.work.Lane
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -62,11 +64,17 @@ fun fpsName(v: Double) = if (abs(v - v.roundToInt()) < .001) "${v.roundToInt()} 
 
 private val Canvases = listOf(Triple("9:16", 1080, 1920), Triple("16:9", 1920, 1080), Triple("1:1", 1080, 1080), Triple("4:5", 1080, 1350), Triple("3:4", 1080, 1440), Triple("4:3", 1440, 1080), Triple("21:9", 2520, 1080))
 
+/** What the content is given runs an action, once, and lets the sheet slide away. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(close: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(
-    close, sheetState = rememberModalBottomSheetState(true), containerColor = Tone.Panel, scrimColor = Color.Black.copy(alpha = .7f), content = { content() },
-)
+fun Sheet(close: () -> Unit, content: @Composable (hide: (() -> Unit) -> Unit) -> Unit) {
+    val state = rememberModalBottomSheetState(true)
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    ModalBottomSheet(close, sheetState = state, containerColor = Tone.Panel, scrimColor = Color.Black.copy(alpha = .7f)) {
+        content { act -> if (!leaving) { leaving = true; act(); scope.launch { try { state.hide() } finally { close() } } } }
+    }
+}
 
 @Composable
 fun SizePicker(w: Int, h: Int, pick: (Int, Int) -> Unit) {
@@ -100,7 +108,7 @@ private fun NumberField(label: String, value: Int, modifier: Modifier, change: (
 }
 
 @Composable
-fun ProjectSheet(start: Project, action: String, close: () -> Unit, done: (Project) -> Unit) = Sheet(close) {
+fun ProjectSheet(start: Project, action: String, close: () -> Unit, done: (Project) -> Unit) = Sheet(close) { hide ->
     var name by rememberSaveable { mutableStateOf(start.name) }
     var w by rememberSaveable { mutableIntStateOf(start.width) }
     var h by rememberSaveable { mutableIntStateOf(start.height) }
@@ -110,7 +118,7 @@ fun ProjectSheet(start: Project, action: String, close: () -> Unit, done: (Proje
         SizePicker(w, h) { a, b -> w = a; h = b }
         Chips(FrameRates.map { it to fpsName(it) }, FrameRates.minBy { abs(it - fps) }) { fps = it }
         // Encoders need even sizes
-        Pill(action, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { done(start.copy(name = name.trim().ifEmpty { start.name }, width = w / 2 * 2, height = h / 2 * 2, fps = fps)) }
+        Pill(action, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { hide { done(start.copy(name = name.trim().ifEmpty { start.name }, width = w / 2 * 2, height = h / 2 * 2, fps = fps)) } }
     }
 }
 

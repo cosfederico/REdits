@@ -16,13 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,19 +56,23 @@ import kotlinx.coroutines.withContext
 fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
     val projects by Store.projects.collectAsState()
     var create by remember { mutableStateOf(false) }
+    var download by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<Project?>(null) }
     var delete by remember { mutableStateOf<Project?>(null) }
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("REdits", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            IconBtn(Icons.Rounded.Download, "Download video", Modifier.padding(end = 8.dp).background(Tone.Raised, CircleShape), size = 20.dp) { download = true }
             Pill("New project", icon = Icons.Rounded.Add) { create = true }
             ActivityButton(Modifier.padding(start = 8.dp))
         }
+        VideoDownloads()
         if (projects.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(Icons.Rounded.Movie, null, Modifier.fillMaxWidth(.2f).aspectRatio(1f), tint = Tone.Line) }
         LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             items(projects, { it.id }) { p -> Card(p, { open(p.id) }, { rename = p }, { delete = p }) }
         }
     }
+    if (download) DownloadSheet { download = false }
     if (create) {
         val s by Store.settings.collectAsState()
         ProjectSheet(Project(name = "Project ${projects.size + 1}", width = s.width, height = s.height, fps = s.fps), "Create", { create = false }) { create = false; Store.save(it); open(it.id) }
@@ -96,11 +103,11 @@ private fun Card(p: Project, open: () -> Unit, rename: () -> Unit, delete: () ->
             }
             Box {
                 IconBtn(Icons.Rounded.MoreVert, "More", size = 20.dp) { menu = true }
-                DropdownMenu(menu, { menu = false }, containerColor = Tone.Raised) {
-                    DropdownMenuItem({ Text("Rename") }, { menu = false; rename() })
-                    DropdownMenuItem({ Text("Duplicate") }, { menu = false; System.currentTimeMillis().let { t -> Store.save(p.copy(id = newId(), name = "${p.name} copy", createdAt = t, modifiedAt = t)) } })
-                    DropdownMenuItem({ Text("Delete", color = Tone.Cut) }, { menu = false; delete() })
-                }
+                PopupMenu(menu, { menu = false }, listOf(
+                    MenuItem("Rename", Icons.Rounded.Edit, click = rename),
+                    MenuItem("Duplicate", Icons.Rounded.ContentCopy) { System.currentTimeMillis().let { t -> Store.save(p.copy(id = newId(), name = "${p.name} copy", createdAt = t, modifiedAt = t)) } },
+                    MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = delete),
+                ))
             }
         }
     }

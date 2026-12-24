@@ -12,8 +12,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,8 +36,8 @@ import com.redits.data.VideoFormat
 import com.redits.data.rescanCuts
 import com.redits.ml.Model
 import com.redits.ml.Models
-import com.redits.music.Music
 import com.redits.music.SongPlayer
+import com.redits.music.YtDlp
 import com.redits.ui.editor.Languages
 import com.redits.work.Jobs
 import com.redits.work.Lane
@@ -93,9 +91,11 @@ fun SettingsScreen(modifier: Modifier) {
         val here = LocalConfiguration.current.locales[0]
         Choice("Catalog", listOf("" to "Auto") + listOf("IT", "US", "GB", "FR", "DE", "ES", "BR", "JP", "KR").map { it to Locale.Builder().setRegion(it).build().getDisplayCountry(here) }, s.country) { v -> set { it.copy(country = v) } }
         SwitchRow("Keep yt-dlp updated", s.updateDownloader) { v -> set { it.copy(updateDownloader = v) } }
-        val version by produceState("", s.downloaderUpdatedAt) { value = withContext(Dispatchers.IO) { Music.downloaderVersion(context) }.orEmpty() }
+        val version by produceState("", s.downloaderUpdatedAt) { value = withContext(Dispatchers.IO) { YtDlp.version(context) }.orEmpty() }
         val updating = jobs["ytdlp"] != null
-        Item("yt-dlp", if (updating) "…" else version.ifEmpty { "Update" }) { Jobs.start("ytdlp", "yt-dlp", Lane.NET) { Music.updateDownloader(context.applicationContext) } }
+        Item("yt-dlp", if (updating) "…" else version.ifEmpty { "Update" }) { Jobs.start("ytdlp", "yt-dlp", Lane.NET) { YtDlp.update(context.applicationContext) } }
+
+        if (s.logins.isNotEmpty()) Item("Log out", s.logins.joinToString()) { YtDlp.logOut() }
 
         Heading("Export")
         Choice("Format", VideoFormat.entries.map { it to it.label }, s.format) { v -> set { it.copy(format = v) } }
@@ -125,7 +125,7 @@ private fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, 
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Column {
             Text(options.find { it.first == value }?.second ?: "$value", color = Tone.Dim, style = MaterialTheme.typography.bodyMedium)
-            DropdownMenu(open, { open = false }, containerColor = Tone.Raised) { options.forEach { (v, n) -> DropdownMenuItem({ Text(n) }, { open = false; pick(v) }) } }
+            PopupMenu(open, { open = false }, options.map { (v, n) -> MenuItem(n) { pick(v) } })
         }
     }
 }

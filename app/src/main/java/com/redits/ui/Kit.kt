@@ -1,5 +1,6 @@
 package com.redits.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
@@ -26,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +59,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -136,6 +144,28 @@ fun <T> Chips(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modi
     Scroller(modifier) { items.forEach { (v, name) -> Chip(name, v == value, if (v == value) Modifier.bringIntoViewRequester(chosen) else Modifier, icon = icon(v)) { pick(v) } } }
 }
 
+/** A few exclusive choices, each drawn by [show]. */
+@Composable
+fun <T> Segments(items: List<T>, value: T, name: (T) -> String, pick: (T) -> Unit, show: @Composable (T, Color) -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Tone.Raised).padding(3.dp),
+) {
+    items.forEach { v ->
+        Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(if (v == value) Color.White else Color.Transparent).selectable(v == value, role = Role.RadioButton) { pick(v) }.semantics { contentDescription = name(v) }, Alignment.Center) {
+            show(v, if (v == value) Color.Black else Color.White)
+        }
+    }
+}
+
+/** Icons that are on or off independently: icon, name, state. */
+@Composable
+fun Marks(items: List<Triple<ImageVector, String, Boolean>>, flip: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp)) {
+    items.forEachIndexed { i, (icon, name, on) ->
+        Box(Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Tone.Raised).toggleable(on, role = Role.Checkbox) { flip(i) }, Alignment.Center) {
+            Icon(icon, name, Modifier.size(22.dp), tint = if (on) Color.Black else Color.White)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Bar(label: String, value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier, knob: Dp, done: () -> Unit, change: (Float) -> Unit) = Slider(
@@ -157,9 +187,10 @@ fun SlideRow(
 }
 
 @Composable
-fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, change: (Boolean) -> Unit) = Row(
+fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, mark: String? = null, change: (Boolean) -> Unit) = Row(
     modifier.fillMaxWidth().clickable(role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
+    if (mark != null) Text(mark, Modifier.width(36.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     Toggle(on, change)
 }
@@ -244,6 +275,21 @@ fun FetchButton(job: JobState?, ready: Boolean, download: ImageVector, delete: I
     else -> IconBtn(download, "Download", click = get)
 }
 
+/** One line of a [PopupMenu]. */
+class MenuItem(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val click: () -> Unit)
+
+/** The one popup menu of the app, next to whatever it is placed in. */
+@Composable
+fun PopupMenu(open: Boolean, close: () -> Unit, items: List<MenuItem>) = DropdownMenu(open, close, shape = RoundedCornerShape(16.dp), containerColor = Tone.Raised, border = BorderStroke(1.dp, Tone.Line)) {
+    items.forEach { m ->
+        val tint = if (m.danger) Tone.Cut else Color.White
+        DropdownMenuItem(
+            { Text(m.label, color = tint, style = MaterialTheme.typography.labelLarge) }, { close(); m.click() }, Modifier.height(44.dp),
+            leadingIcon = m.icon?.let { { Icon(it, null, Modifier.size(20.dp), tint) } }, contentPadding = PaddingValues(horizontal = 16.dp),
+        )
+    }
+}
+
 /** Short message floating over other things. */
 @Composable
 fun Bubble(text: String, modifier: Modifier = Modifier, busy: Boolean = false) = Row(
@@ -263,6 +309,15 @@ val Magnet: ImageVector by lazy {
         fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd,
     ).build()
 }
+
+private fun lines(name: String, path: String) = lazy {
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
+}
+
+/** An arrow leaving the open side of a line of text, towards the one it is joined with. */
+val MergeUp by lines("MergeUp", "M12,15V4 M8,8l4,-4l4,4 M4,13v5a2,2 0 0 0 2,2h12a2,2 0 0 0 2,-2v-5")
+val MergeDown by lines("MergeDown", "M12,9v11 M8,16l4,4l4,-4 M4,11V6a2,2 0 0 1 2,-2h12a2,2 0 0 1 2,2v5")
+val SplitText by lines("SplitText", "M8,4H6a2,2 0 0 0 -2,2v12a2,2 0 0 0 2,2h2 M16,4h2a2,2 0 0 1 2,2v12a2,2 0 0 1 -2,2h-2 M12,3v3 M12,10.5v3 M12,18v3")
 
 fun clock(us: Long): String { val s = us / 1_000_000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 

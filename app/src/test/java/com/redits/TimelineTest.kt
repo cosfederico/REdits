@@ -3,6 +3,7 @@ package com.redits
 import com.redits.model.*
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.abs
 
 private const val S = 1_000_000L
 
@@ -92,6 +93,35 @@ class TimelineTest {
         assertEquals(0L, a.slide(-100 * S, 8 * S).inUs)
     }
 
+    @Test fun speedChangesWhatIsHeardButNotWhere() {
+        // Seconds 2 to 10 of a 12 s song, from second 1 of the timeline
+        val a = AudioClip("a", "s", S, 2 * S, 10 * S, fadeInUs = S, fadeOutUs = S / 2)
+        val m = Media("s", "", "", false, 12 * S, beats = listOf(S, 2 * S, 3 * S, 5 * S))
+        val half = a.at(.5f, m.durationUs, true)
+        assertEquals(listOf(S, 9 * S, S, S / 2), listOf(half.startUs, half.endUs, half.fadeInUs, half.fadeOutUs))
+        assertEquals(Span(2 * S, 6 * S), half.heard)
+        // The beats spread out from the start of the item
+        fun beats(c: AudioClip) = c.copy(markers = MarkerMode.BEATS).beatTimes(m)
+        assertEquals(listOf(S, 2 * S, 4 * S), beats(a)); assertEquals(listOf(S, 3 * S, 7 * S), beats(half))
+        // Twice as fast there are only 5 s of song left
+        val fast = a.at(2f, m.durationUs, true)
+        assertEquals(6 * S, fast.endUs); assertEquals(Span(2 * S, 12 * S), fast.heard)
+        assertEquals(a, half.at(1f, m.durationUs, true))
+        // The other way the same part is heard and the item changes its length
+        val free = a.at(.5f, m.durationUs, false)
+        assertEquals(17 * S, free.endUs); assertEquals(a.heard, free.heard); assertEquals(5 * S, a.at(2f, m.durationUs, false).endUs)
+        for (v in 50..200) a.at(v / 100f, m.durationUs, true).let { assertEquals(v, it.percent); assertEquals(S, it.startUs); assertTrue(it.heard.to <= m.durationUs && abs(it.heard.from - 2 * S) <= 2) }
+    }
+
+    @Test fun splitsAndSlidesWorkAtAnySpeed() {
+        val a = AudioClip("a", "s", S, 2 * S, 10 * S, fadeInUs = S, fadeOutUs = S).at(.67f, 12 * S, true)
+        val (x, y) = two.copy(audio = listOf(a)).splitAudio("a", 4 * S).audio
+        assertEquals(x.endUs, y.startUs); assertEquals(x.outUs, y.inUs); assertEquals(x.heard.to, y.heard.from); assertEquals(a.endUs, y.endUs)
+        assertEquals(.67f to .67f, x.speed to y.speed)
+        val slid = a.slide(100 * S, a.fromFile(12 * S))
+        assertEquals(a.startUs to a.endUs, slid.startUs to slid.endUs); assertEquals(12.0, slid.heard.to / 1e6, 1e-4)
+    }
+
     @Test fun revealStyles() {
         val c = Caption(startUs = 0, endUs = 2 * S, words = words("hello", "this", "is"))
         fun at(r: Reveal, us: Long) = c.reveal(us, CaptionStyle(reveal = r, fadeMs = 200)).toList()
@@ -144,12 +174,76 @@ class TimelineTest {
         assertEquals(t.items[2], t.snapEnds(marks(3 * S - 50_000, 6 * S + 50_000), 200_000, 33_333, "b").items[2])
     }
 
-    @Test fun snappedEndSparesTheLastWordAndTheNextCaption() {
-        val t = CaptionTrack(items = listOf(phrase("a", S, S + 900_000, 2 * S), phrase("b", 2 * S + 150_000, 3 * S, 3 * S)))
-        assertEquals(S + 900_000..2 * S + 150_000, t.reach(0, S, 33_333))
-        // The nearest marker is inside the word, so the one behind it is taken
-        assertEquals(2 * S + 140_000, t.landing(0, marks(S + 890_000, 2 * S + 140_000, 2 * S + 160_000), S, 33_333))
-        assertNull(t.landing(0, marks(S + 890_000, 2 * S + 160_000), S, 33_333))
+    @Test fun endsSnapToBothSides() {
+        val t = CaptionTrack(items = listOf(phrase("a", S, 2 * S, 2 * S), phrase("b", 3 * S, 4 * S, 4 * S)))
+        assertEquals(2 * S - 200_000..2 * S + 200_000, t.reach(0, 200_000, 33_333))
+        // The nearer one wins, also when the caption gets shorter
+        val cut = t.snapEnds(marks(2 * S - 140_000, 2 * S + 150_000), 200_000, 33_333).items[0]
+        assertEquals(2 * S - 140_000, cut.endUs); assertEquals(cut.endUs, cut.words.last().endUs)
+        // Not over the next caption, and the last word still shows
+        assertEquals(S + MIN_CAPTION_US..3 * S, t.reach(0, 3 * S, 33_333))
+        assertNull(t.landing(0, marks(S + 70_000, 3 * S + 10_000), 3 * S, 33_333))
+    }
+
+    @Test fun rowsSnapAtBothEndsWithoutOverlap() {
+        val m = marks(S, 2 * S, 3 * S, 4 * S)
+        fun snap(range: Long, only: Int?, vararg s: Pair<Long, Long>) = m.snapRow(s.map { Span(it.first, it.second) }, range, 33_333, only).first.map { it.from to it.to }
+        assertEquals(listOf(S to 2 * S), snap(200_000, null, S - 100_000 to 2 * S + 100_000))
+        // Too far away
+        assertEquals(listOf(S - 300_000 to 2 * S), snap(200_000, null, S - 300_000 to 2 * S + 100_000))
+        // Ends that touch stay together, both ways
+        assertEquals(listOf(S to 2 * S, 2 * S to 3 * S), snap(200_000, null, S to 2 * S + 100_000, 2 * S + 100_000 to 3 * S))
+        assertEquals(listOf(S to 2 * S, 2 * S to 3 * S), snap(200_000, null, S to 2 * S - 100_000, 2 * S - 100_000 to 3 * S))
+        // On its own an item keeps off its neighbours
+        assertEquals(listOf(S to 2 * S - 100_000, 2 * S - 100_000 to 3 * S), snap(200_000, 0, S to 2 * S - 100_000, 2 * S - 100_000 to 3 * S))
+        // Never shorter than a frame
+        assertTrue(snap(900_000, null, S + 10_000 to S + 60_000).single().let { (a, b) -> b - a >= 33_333 })
+    }
+
+    @Test fun songsAndClipsSnapWithinTheirMedia() {
+        val media = mapOf("v" to Media("v", "", "v", true, 10 * S, scenes = listOf(3 * S)), "s" to Media("s", "", "s", false, 4 * S, beats = listOf(S, 2 * S + 100_000, 3 * S)))
+        val p = Project(name = "p", clips = listOf(Clip("a", "v", 0, 2 * S), Clip("b", "v", 5 * S, 6 * S)),
+            audio = listOf(AudioClip("x", "s", 50_000, 50_000, 3 * S + 100_000, markers = MarkerMode.BEATS)))
+        // To the start of the video, and to its end; what is heard does not move
+        val song = p.snapSongs("x", false, media, 200_000).first.audio.single()
+        assertEquals(listOf(0L, 0L, 3 * S), listOf(song.startUs, song.inUs, song.outUs))
+        // There is nothing in the file before its start
+        assertEquals(50_000L, p.copy(audio = p.audio.map { it.copy(inUs = 0, outUs = 3 * S) }).snapSongs("x", false, media, 200_000).first.audio.single().startUs)
+        // The first clip goes to the beat at 2.1 s, which moves the second one; that then goes to the beat at 3 s
+        val all = p.snapClips(null, media, 200_000, true).first
+        assertEquals(listOf(2 * S + 100_000, 5 * S + 900_000), all.clips.map { it.outUs })
+        assertEquals(listOf(2 * S + 100_000, 6 * S), p.snapClips("a", media, 200_000, true).first.clips.map { it.outUs })
+        // A cut in the footage behind the end counts too
+        assertEquals(3 * S, p.copy(clips = listOf(Clip("a", "v", 0, 3 * S - 100_000)), audio = emptyList()).snapClips("a", media, 200_000, true).first.clips[0].outUs)
+    }
+
+    @Test fun splitAllCutsEverythingUnderThePlayhead() {
+        val w = listOf(Word("w1", "a", S, 2 * S), Word("w2", "b", 2 * S, 3 * S))
+        val p = Project(name = "p", clips = listOf(Clip("a", "v", 0, 5 * S)), audio = listOf(AudioClip("x", "s", 0, 0, 5 * S), AudioClip("y", "s", 0, 0, S)),
+            captions = CaptionTrack(items = listOf(Caption("c", S, 3 * S, w))), texts = listOf(TextLayer("t", S, 4 * S, w), TextLayer("u", 3 * S, 4 * S, w)))
+        val q = p.splitAll(2 * S + 200_000)
+        assertEquals(listOf(2, 3, 2, 3), listOf(q.clips.size, q.audio.size, q.captions.items.size, q.texts.size))
+        assertEquals(2 * S + 200_000, q.clips[0].outUs)
+        // The word stays whole
+        assertEquals(2 * S, q.captions.items[0].endUs)
+        assertEquals(p, p.splitAll(5 * S))
+    }
+
+    @Test fun newCaptionTakesTheGapAtThePlayhead() {
+        val p = Project(name = "p", clips = listOf(Clip(mediaId = "m", inUs = 0, outUs = 10 * S)), captions = CaptionTrack(items = listOf(phrase("a", S, 2 * S, 2 * S), phrase("b", 5 * S, 6 * S, 6 * S))))
+        assertNull(p.captionRoom(S)); assertNull(p.captionRoom(2 * S - 1))
+        assertEquals(Span(2 * S, 4 * S), p.captionRoom(2 * S))
+        assertEquals(Span(4 * S, 5 * S), p.captionRoom(4 * S))
+        // Nothing past the end of the video
+        assertEquals(Span(9 * S, 10 * S), p.captionRoom(9 * S)); assertNull(p.captionRoom(10 * S))
+    }
+
+    @Test fun typedWordsShareTheTimeEvenly() {
+        val new = Caption(startUs = S, endUs = 3 * S, words = listOf(Word(text = "Text", startUs = S, endUs = 3 * S)))
+        val typed = "one two  three four".indices.fold(new) { c, i -> c.retext("one two  three four".take(i + 1)) }
+        assertEquals(listOf("one", "two", "three", "four"), typed.words.map { it.text })
+        assertEquals(listOf(S, S + S / 2, 2 * S, 2 * S + S / 2), typed.words.map { it.startUs })
+        assertEquals(3 * S, typed.words.last().endUs)
     }
 
     @Test fun phrasesStayForAWhile() {
@@ -223,15 +317,88 @@ class TimelineTest {
     }
 
     @Test fun styleScopes() {
-        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")), caption("d", S, 2 * S)))
+        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b", "d")), caption("d", S, 2 * S)))
         val big: (CaptionStyle) -> CaptionStyle = { it.copy(size = 100f) }
-        assertEquals(100f, t.restyle("c", "w0", big).style.size)
+        val none = emptySet<String>()
+        assertEquals(100f, t.restyle("c", none, big).style.size)
         val solo = t.copy(syncAll = false)
-        val word = solo.restyle("c", "w0", big)
-        assertEquals(listOf(100f, 72f), word.items[0].let { c -> c.words.map { word.styleOf(c, it).size } })
-        val cap = solo.restyle("c", null, big)
+        val cap = solo.restyle("c", none, big)
         assertEquals(listOf(100f, 72f), cap.items.map { cap.styleOf(it).size })
-        assertEquals(t.items, word.unify(CaptionStyle()).items)
+        assertEquals(t.items, cap.unify(CaptionStyle()).items)
+        // Chosen words are always on their own, with sync too
+        for (q in listOf(t, solo)) {
+            val word = q.restyle("c", setOf("w0", "w2"), big)
+            assertEquals(q.style, word.style)
+            assertEquals(listOf(100f, 72f, 100f), word.items[0].let { c -> c.words.map { word.styleOf(c, it).size } })
+            assertEquals(t.items, word.restyle("c", setOf("w0", "w2")) { it.copy(size = 72f) }.items)
+        }
+    }
+
+    @Test fun wordsFollowExceptForTheirOwnLook() {
+        val t = CaptionTrack(items = listOf(Caption(id = "c", startUs = 0, endUs = S, words = words("a", "b")))).restyle("c", setOf("w1")) { it.copy(color = 1, italic = true, size = 144f) }
+        fun word(q: CaptionTrack) = q.items[0].let { q.styleOf(it, it.words[1]) }
+        val font = t.restyle(null, emptySet()) { it.copy(font = "Anton", color = 2, size = 36f, x = .3f) }
+        assertEquals("Anton", word(font).font); assertEquals(1, word(font).color); assertTrue(word(font).italic)
+        assertEquals(72f, word(font).size, 1e-3f); assertEquals(.3f, word(font).x, 1e-6f)
+        // Turning sync off and on leaves the highlight alone
+        assertEquals(1, word(font.copy(syncAll = false).unify(font.style)).color)
+        // A template does too
+        assertEquals(1, word(t.restyle(null, emptySet()) { CaptionStyle(font = "Pacifico", color = 9) }).color)
+        // Once the text looks the same there is nothing own left
+        assertNull(CaptionTrack(items = t.items).restyle("c", setOf("w1")) { CaptionStyle() }.items[0].words[1].style)
+    }
+
+    /** Every property has to be listed in follow, or words would lose it. */
+    @Test fun followKnowsEveryProperty() {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true }
+        val plain = CaptionStyle()
+        fun other(name: String, e: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement = when (e) {
+            is kotlinx.serialization.json.JsonObject -> kotlinx.serialization.json.JsonObject(e.mapValues { (k, v) -> other(k, v) })
+            is kotlinx.serialization.json.JsonPrimitive -> kotlinx.serialization.json.JsonPrimitive(e.content).let {
+                when {
+                    e.content == "true" || e.content == "false" -> kotlinx.serialization.json.JsonPrimitive(e.content != "true")
+                    !e.isString -> kotlinx.serialization.json.JsonPrimitive(if ('.' in e.content) e.content.toFloat() + 1 else e.content.toInt() + 1)
+                    else -> mapOf("reveal" to "WORD", "blend" to "ADD", "enter" to "UP", "leave" to "UP", "idle" to "SPIN", "fit" to "JUSTIFY", "align" to "LEFT", "letters" to "UPPER")[name].let { v -> kotlinx.serialization.json.JsonPrimitive(v ?: "Anton") }
+                }
+            }
+            else -> e
+        }
+        val fields = json.encodeToJsonElement(CaptionStyle.serializer(), plain) as kotlinx.serialization.json.JsonObject
+        val changed = json.decodeFromJsonElement(CaptionStyle.serializer(), other("", fields))
+        val after = json.encodeToJsonElement(CaptionStyle.serializer(), changed) as kotlinx.serialization.json.JsonObject
+        fields.keys.forEach { assertNotEquals(it, fields[it], after[it]) }
+        assertEquals(changed, plain.follow(plain, changed)); assertEquals(changed.copy(size = changed.size), changed.follow(plain, plain))
+    }
+
+    @Test fun cursorTellsEqualWordsApart() {
+        val c = Caption(startUs = 0, endUs = 2 * S, words = words("no", "no", "no").mapIndexed { i, w -> if (i == 1) w.copy(style = CaptionStyle(color = 1)) else w })
+        fun ids(q: Caption) = q.words.map { it.id }
+        assertEquals(listOf("w1", "w2"), ids(c.retext("no no", 0)))
+        assertEquals(listOf("w0", "w2"), ids(c.retext("no no", 3)))
+        assertEquals(listOf("w0", "w1"), ids(c.retext("no no", 5)))
+        // One more in front leaves the others as they are, with their times
+        val more = c.retext("no no no no", 2)
+        assertEquals(listOf("w0", "w1", "w2"), ids(more).drop(1)); assertEquals(c.words, more.words.drop(1).mapIndexed { i, w -> c.words[i].copy(startUs = w.startUs, endUs = w.endUs) })
+        assertEquals(more.words.map { it.startUs }.sorted(), more.words.map { it.startUs })
+        // Punctuation and emojis typed onto a word keep its look
+        assertEquals(1, c.retext("no no!🎉 no", 7).words[1].style?.color)
+    }
+
+    @Test fun areasAreSharedOrTheirOwn() {
+        val t = CaptionTrack(items = listOf(caption("a", 0, S), caption("b", S, 2 * S)))
+        val narrow: (CaptionStyle) -> CaptionStyle = { it.copy(width = .3f, y = .2f) }
+        assertEquals(listOf(.3f, .3f), t.area("a", narrow).let { q -> q.items.map { q.styleOf(it).width } })
+        val own = t.syncArea(false, t.style).area("a", narrow)
+        assertEquals(listOf(.3f, .84f), own.items.map { own.styleOf(it).width })
+        // The look stays common, and so does the area of each through it
+        val red = own.restyle("b", emptySet()) { it.copy(color = 1) }
+        assertEquals(listOf(.3f to 1, .84f to 1), red.items.map { red.styleOf(it).let { s -> s.width to s.color } })
+        assertEquals(listOf(.3f, .84f), red.unify(red.style).let { q -> q.items.map { q.styleOf(it).width } })
+        // Back together: the area of the selected one counts, nothing else changes
+        val same = red.syncArea(true, red.styleOf(red.items[0]))
+        assertEquals(listOf(null, null), same.items.map { it.style }); assertEquals(.3f to 1, same.style.width to same.style.color)
+        // With separate styles everything is separate
+        assertEquals(listOf(.3f, .84f), t.copy(syncAll = false).area("a", narrow).let { q -> q.items.map { q.styleOf(it).width } })
     }
 
     @Test fun crowdedMarkersLeaveRoom() {
