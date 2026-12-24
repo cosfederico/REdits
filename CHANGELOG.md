@@ -33,6 +33,7 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
   ends, clips at their end.
 - The captions have one menu with Generate, Style, Edit, Add caption, Snap and Delete. It opens from *Captions* or with a tap
   on their track, which then is selected as a whole. Delete removes all of them, after a warning.
+- Hold any item of the timeline and let go for a menu with Duplicate and Delete. Copies follow in the same track.
 - With nothing selected, *Split* cuts everything under the playhead.
 - Panels, tools and sheets slide in and out.
 - Changing the style of the captions no longer resets words with a style of their own, and styling a chosen word changes

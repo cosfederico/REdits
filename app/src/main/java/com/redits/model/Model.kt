@@ -128,6 +128,8 @@ data class AudioClip(
     val sensitivity: Float = 0.5f,
     /** [inUs] and [outUs] count played time: at half speed, second 10 of the file is at 20. So everything on the timeline fits as it is. */
     override val speed: Float = 1f,
+    /** Highest lane it may take, so that a copy stays in the one of its original. */
+    val row: Int = 0,
 ) : Sound {
     val endUs: Long get() = startUs + durationUs
 }

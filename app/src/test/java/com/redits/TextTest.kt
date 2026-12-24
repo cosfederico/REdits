@@ -56,6 +56,25 @@ class TextTest {
         assertEquals("far^", order(p.reorder("far", 1)).last())
     }
 
+    @Test fun copiesFollowInTheSameRow() {
+        // b lies in front of a, so a is in the second row
+        val p = Project(name = "p", texts = listOf(layer("a", 0, 4 * S), layer("b", 0, S)), audio = listOf(AudioClip("x", "s", 0, 0, 3 * S), AudioClip("y", "s", S, 0, 3 * S), AudioClip("z", "s", 5 * S, 0, S)))
+        val (two, t) = p.duplicate(p.texts[0]); assertEquals(4 * S to 8 * S, t.startUs to t.endUs)
+        val texts = two.texts; assertEquals(listOf("a", t.id, "b"), texts.map { it.id })
+        assertEquals(1, textRows(texts).getValue(t.id)); assertEquals(1, textRows(texts)["a"])
+        // Without the text in front there is no empty row
+        assertEquals(setOf(0), textRows(texts.take(2)).values.toSet())
+        // x ends at 3 s, but z leaves no room before 6 s
+        val lanes = lanes(p.audio); assertEquals(lanes["x"], lanes["z"])
+        assertEquals(6 * S, p.duplicate(p.audio[0]).second.startUs)
+        val (more, y) = p.duplicate(p.audio[1]); assertEquals(4 * S, y.startUs); assertEquals(lanes["y"], lanes(more.audio)[y.id])
+        fun cap(id: String, a: Long, b: Long) = Caption(id, a, b, listOf(Word("$id-w", "w", a, b)))
+        val q = p.copy(texts = emptyList(), captions = CaptionTrack(items = listOf(cap("c", 0, S), cap("d", S, 2 * S))))
+        val c = q.duplicate(q.captions.items[0])!!.second
+        assertEquals(2 * S to 3 * S, c.startUs to c.endUs); assertEquals(2 * S, c.words[0].startUs); assertNotEquals("c-w", c.words[0].id)
+        assertNull(q.copy(audio = q.audio.take(1).map { it.copy(outUs = 2 * S) }).duplicate(q.captions.items[0]))
+    }
+
     @Test fun rowsAreHiddenAndMutedAsAWhole() {
         val p = Project(name = "p", texts = listOf(layer("under", 0, 9 * S), layer("a", 0, S), layer("b", 2 * S, 3 * S)),
             audio = listOf(AudioClip("x", "s", 0, 0, S, muted = true), AudioClip("y", "s", S, 0, S), AudioClip("z", "s", 0, 0, 9 * S)))

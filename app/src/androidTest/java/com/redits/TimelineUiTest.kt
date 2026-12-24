@@ -374,6 +374,32 @@ class TimelineUiTest {
         assertEquals(3 * S to 5 * S, c.startUs to c.endUs); assertEquals(Panel.LINES, e.panel); assertEquals(c.id, e.fresh)
     }
 
+    @Test fun holdingAnItemOpensItsMenu() {
+        song(0, 2 * S)
+        scene.onActivity { e.select(Sel.None); e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; inst.waitForIdleSync()
+        fun hold(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); SystemClock.sleep(600); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(600); inst.waitForIdleSync() }
+        fun press(label: String) {
+            val n = generateSequence(listOfNotNull(ui.rootInActiveWindow)) { l -> l.flatMap { p -> (0 until p.childCount).mapNotNull(p::getChild) }.ifEmpty { null } }.flatten().first { it.text?.toString() == label }
+            val r = android.graphics.Rect().also(n::getBoundsInScreen); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400)
+        }
+        // Rows with nothing selected: captions, text, video, music. At rest a hold moves nothing
+        val before = e.project
+        for ((y, s) in listOf(captionY to Sel.OfCaption("c"), 73 * d to Sel.OfText("t"), 121 * d to Sel.OfClip("a"), 174 * d to Sel.OfAudio("m"))) {
+            fun size() = e.project.let { listOf(it.captions.items.size, it.texts.size, it.clips.size, it.audio.size).sum() }
+            scene.onActivity { e.select(Sel.None) }; inst.waitForIdleSync()
+            hold(x(S), y); assertEquals(s, e.sel); assertEquals(before, e.project.copy(modifiedAt = before.modifiedAt))
+            press("Duplicate"); assertEquals("$s", 6, size()); assertNotEquals(s, e.sel); assertEquals(s::class, e.sel::class)
+            scene.onActivity { e.undo(); e.select(Sel.None) }; inst.waitForIdleSync()
+            hold(x(S), y); press("Delete")
+            // The caption goes with the clip it was spoken over
+            assertEquals("$s", if (s is Sel.OfClip) 3 else 4, size())
+            scene.onActivity { e.undo() }
+        }
+        // The selected item too
+        scene.onActivity { e.select(Sel.OfText("t")) }; inst.waitForIdleSync()
+        hold(x(S), 73 * d); press("Delete"); assertTrue(e.project.texts.isEmpty())
+    }
+
     @Test fun captionsRowSelectsTheTrack() {
         // Right of the only caption, which ends at 2.5 s
         tap(x(2 * S + 9 * S / 10), captionY); assertEquals(Sel.Captions, e.sel)

@@ -21,6 +21,7 @@ import com.redits.ml.Models
 import com.redits.ml.Transcriber
 import com.redits.ml.VoiceIsolator
 import com.redits.model.*
+import com.redits.ui.clock
 import com.redits.work.Jobs
 import com.redits.work.Lane
 import kotlinx.coroutines.CoroutineScope
@@ -258,15 +259,23 @@ class Editor(private val context: Context, saved: Project) {
         }
     }
 
-    fun duplicate() = edit { p ->
-        clip?.let { c -> p.clips { l -> l.flatMap { if (it.id == c.id) listOf(it, it.copy(id = newId())) else listOf(it) } } }
-            ?: audio?.let { a -> p.copy(audio = p.audio + a.copy(id = newId(), startUs = a.endUs)) }
-            // In front of the original and a little off, or it would seem that nothing happened
-            ?: text?.let { t ->
-                val c = t.copy(id = newId(), style = t.style.copy(x = t.style.x + .04f, y = t.style.y + .04f))
-                sel = Sel.OfText(c.id)
-                p.copy(texts = p.texts.flatMap { if (it.id == t.id) listOf(it, c) else listOf(it) })
-            } ?: p
+    /** Puts a copy behind the selected item, in the same row, and selects it. */
+    fun duplicate() {
+        val p = project
+        val (from, at, new) = when (val s = sel) {
+            is Sel.OfClip -> {
+                val c = clip!!.copy(id = newId())
+                edit { it.clips { l -> l.flatMap { x -> if (x.id == s.id) listOf(x, c) else listOf(x) } } }
+                Triple(0L, 0L, Sel.OfClip(c.id))
+            }
+            is Sel.OfAudio -> audio!!.let { a -> val (q, c) = p.duplicate(a); edit { q }; Triple(a.endUs, c.startUs, Sel.OfAudio(c.id)) }
+            is Sel.OfText -> text!!.let { t -> val (q, c) = p.duplicate(t); edit { q }; Triple(t.endUs, c.startUs, Sel.OfText(c.id)) }
+            is Sel.OfCaption -> caption!!.let { o -> val (q, c) = p.duplicate(o) ?: return say("No room for a copy"); edit { q }; Triple(o.endUs, c.startUs, Sel.OfCaption(c.id)) }
+            Sel.Captions, Sel.None -> return
+        }
+        select(new)
+        // It may be far out of sight
+        if (at > from) say("Copied to ${clock(at)}")
     }
 
     fun delete() = edit { p ->

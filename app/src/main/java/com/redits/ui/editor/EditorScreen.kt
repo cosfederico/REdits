@@ -264,11 +264,11 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: () -> Unit, music:
             Sel.OfText::class -> {
                 val id = e.text?.id.orEmpty()
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
-                Tool(Icons.Rounded.Edit, "Edit text") { e.open(Panel.TEXT) }
-                Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
-                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
+                Tool(Icons.Rounded.Edit, "Edit") { e.open(Panel.TEXT) }
                 Tool(Icons.Rounded.FlipToFront, "Forward", enabled = e.project.let { it.reorder(id, 1) !== it }) { e.reorder(1) }
                 Tool(Icons.Rounded.FlipToBack, "Backward", enabled = e.project.let { it.reorder(id, -1) !== it }) { e.reorder(-1) }
+                Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
+                Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }

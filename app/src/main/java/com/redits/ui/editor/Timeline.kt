@@ -19,8 +19,14 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -240,6 +246,18 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         return e.project.toFrame(m?.us ?: us.toLong())
     }
 
+    /** Where an item was held and let go of again without moving. */
+    var menu by remember { mutableStateOf<Offset?>(null) }
+
+    /** True when the finger goes on to move. Otherwise this was a tap, or held long enough it opens the menu of the item. */
+    suspend fun AwaitPointerEventScope.moves(start: Offset, h: Hit): Boolean {
+        var moved = beyondSlop(start, HOLD_MS)
+        if (moved == null) { tick(true); if (beyondSlop(start) == true) moved = true }
+        if (moved == false) tap(h, e, add)
+        if (moved == null) { h.item?.let(e::select); menu = start }
+        return moved == true
+    }
+
     suspend fun AwaitPointerEventScope.drag(startX: Float, scroll: Boolean = true, move: (x: Float) -> Unit) {
         var x = startX
         var armed = false
@@ -347,7 +365,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                             release()
                             return@awaitEachGesture
                         }
-                        if (beyondSlop(start) == true) {
+                        if (moves(start, h)) {
                             val from = usAt(start.x)
                             val (beats, cuts) = marks.partition { it.kind == MarkerKind.BEAT }
                             fun times(q: AudioClip) = if (p0.snap.beats) media[q.mediaId]?.let(q::beatTimes).orEmpty() else emptyList()
@@ -367,9 +385,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                                 }
                             }
                             release()
-                            return@awaitEachGesture
                         }
-                        tap(h, e, add)
                         return@awaitEachGesture
                     }
 
@@ -380,8 +396,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         if (h.edge != 0) drag(start.x) { x ->
                             val t = snap((if (h.edge < 0) c.startUs else c.endUs) + usAt(x) - from, fixed)
                             e.liveTrack { track.place(if (h.edge < 0) c.copy(startUs = min(t, c.endUs - MIN_CAPTION_US)) else c.copy(endUs = max(t, c.startUs + MIN_CAPTION_US))) }
-                        } else if (beyondSlop(start) == true) drag(start.x) { x -> e.liveTrack { track.move(c, snap(c.startUs + usAt(x) - from, fixed)) } }
-                        else { tap(h, e, add); return@awaitEachGesture }
+                        } else if (moves(start, h)) drag(start.x) { x -> e.liveTrack { track.move(c, snap(c.startUs + usAt(x) - from, fixed)) } }
+                        else return@awaitEachGesture
                         release()
                         return@awaitEachGesture
                     }
@@ -392,13 +408,13 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         if (h.edge != 0) drag(start.x) { x ->
                             val to = snap((if (h.edge < 0) t.startUs else t.endUs) + usAt(x) - from, fixed)
                             e.updateText { if (h.edge < 0) t.copy(startUs = to.coerceIn(0, t.endUs - p0.frameUs)) else t.copy(endUs = max(to, t.startUs + p0.frameUs)) }
-                        } else if (beyondSlop(start) == true) drag(start.x) { x ->
+                        } else if (moves(start, h)) drag(start.x) { x ->
                             val free = t.startUs + (usAt(x) - from).toLong()
                             val ends = listOf(free, free + t.endUs - t.startUs)
                             val fit = stick(align(fixed, ends, 9) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), ends, 9))
                             val s = max(0L, if (fit != null) free + fit.shift else p0.toFrame(free))
                             e.updateText { t.copy(startUs = s, endUs = s + t.endUs - t.startUs) }
-                        } else { tap(h, e, add); return@awaitEachGesture }
+                        } else return@awaitEachGesture
                         release()
                         return@awaitEachGesture
                     }
@@ -415,7 +431,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                 }
 
                 // Everything else: tap, hold to reorder, two fingers to zoom, or scroll
-                val moved = beyondSlop(start, if (h is Hit.OnClip) 350 else Long.MAX_VALUE)
+                val moved = if (h.item != null && h !is Hit.OnClip) { if (!moves(start, h)) return@awaitEachGesture; true } else beyondSlop(start, if (h is Hit.OnClip) HOLD_MS else Long.MAX_VALUE)
                 if (moved == false) { tap(h, e, add); return@awaitEachGesture }
                 if (moved == null && h is Hit.OnClip) {
                     tick(true)
@@ -423,8 +439,10 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                     dragX = start.x
                     var to = p0.clips.indexOfFirst { it.id == h.id }
                     val others = p0.clips.filter { it.id != h.id }
+                    var away = false
                     drag(start.x) { x ->
                         dragX = x
+                        if (abs(x - start.x) > viewConfiguration.touchSlop) away = true
                         val t = usAt(x)
                         var s = 0L
                         var n = 0
@@ -432,7 +450,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
                         if (n != to) { tick(); to = n }
                         drop = h.id to n
                     }
-                    if (drop != null) e.moveClip(h.id, to)
+                    if (!away) menu = start else if (drop != null) e.moveClip(h.id, to)
                     drop = null
                     release()
                     return@awaitEachGesture
@@ -497,18 +515,18 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         ruler(p, r, d, e.zoom, from, to, ::px, texts)
 
         clipRect(top = r.ruler) {
-            // Where the rows go on to the left, with their switches
-            val start = px(0.0) - 4 * d
+            // The rows go on behind everything, also left of the start where their switches are
             val rowsAt = buildList {
                 if (r.captions) add(r.capTop to r.capH)
                 (textRows(p.texts).values.maxOrNull() ?: -1).let { n -> for (i in 0..n) add(r.text(i) to r.textH) }
                 if (p.clips.isNotEmpty()) add(r.clipTop to r.clipH)
                 (lanes(p.audio).values.maxOrNull() ?: -1).let { n -> for (i in 0..n) add(r.lane(i) to r.laneH) }
             }
-            if (start > 0) rowsAt.forEach { (y, h) -> drawRect(Tone.Panel, Offset(0f, y), Size(start, h)) }
+            rowsAt.forEach { (y, h) -> drawRect(Color(0xFF0D0D0D), Offset(0f, y), Size(size.width, h)) }
 
             // Captions
-            if (e.sel == Sel.Captions) drawRect(Color.White.copy(alpha = .16f), Offset(0f, r.capTop - 2 * d), Size(size.width, r.capH + 4 * d))
+            // Also with one caption selected, as most changes are for all of them
+            if (e.sel.ofCaptions) drawRect(Color.White.copy(alpha = .16f), Offset(0f, r.capTop - 2 * d), Size(size.width, r.capH + 4 * d))
             val sync = p.captions.syncAll
             p.captions.items.forEach { c ->
                 if (!seen(c.startUs, c.endUs)) return@forEach
@@ -625,6 +643,14 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
         drawLine(Color.White, Offset(size.width / 2, r.ruler - 4 * d), Offset(size.width / 2, size.height), 2 * d)
         stuck?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.ruler - 4 * d), Offset(x, size.height), 2 * d) }
     }
+    menu?.let { at ->
+        Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+            DropdownMenu(true, { menu = null }, containerColor = Tone.Raised) {
+                DropdownMenuItem({ Text("Duplicate") }, { menu = null; e.duplicate() }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) })
+                DropdownMenuItem({ Text("Delete", color = Tone.Cut) }, { menu = null; e.delete() }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Tone.Cut) })
+            }
+        }
+    }
     val p = e.project
     @Composable
     fun Switch(row: String, sees: Boolean, on: Boolean, top: (Rows) -> Float, tall: Int, change: (Project) -> Project) = IconBtn(
@@ -644,6 +670,17 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: () -> Unit) {
     }
     lanes(p.audio).entries.groupBy({ it.value }, { it.key }).forEach { (lane, ids) -> key(lane) { Switch("music ${lane + 1}", false, p.audio.any { it.id in ids && !it.muted }, { it.lane(lane) }, 38) { it.toggleLane(lane) } } }
     }
+}
+
+private const val HOLD_MS = 350L
+
+/** What a hit selects when it is on an item that can be copied and deleted. */
+private val Hit.item: Sel? get() = when (this) {
+    is Hit.OnClip -> Sel.OfClip(id)
+    is Hit.OnAudio -> Sel.OfAudio(id)
+    is Hit.OnCaption -> Sel.OfCaption(id)
+    is Hit.OnText -> Sel.OfText(id)
+    else -> null
 }
 
 private fun tap(h: Hit, e: Editor, add: () -> Unit) {

@@ -148,10 +148,41 @@ fun List<Span>.missing(s: Span): List<Span> = fold(listOf(s)) { left, c ->
 fun lanes(audio: List<AudioClip>): Map<String, Int> {
     val ends = mutableListOf<Long>()
     return audio.sortedBy { it.startUs }.associate { a ->
-        val lane = ends.indexOfFirst { it <= a.startUs }.takeIf { it >= 0 } ?: ends.size.also { ends += 0L }
+        val lane = generateSequence(a.row) { it + 1 }.first { (ends.getOrNull(it) ?: 0L) <= a.startUs }
+        while (ends.size <= lane) ends += 0L
         ends[lane] = a.endUs
         a.id to lane
-    }
+    }.packed()
+}
+
+// ---- Copies
+
+/** First moment from [us] on where [length] fits between the items of a row. */
+fun List<Span>.gap(us: Long, length: Long): Long = sortedBy { it.from }.fold(us) { at, s -> if (s.to > at && s.from < at + length) s.to else at }
+
+/** Puts a copy behind [t] in its row, at the first place where it fits. Both keep to that row from then on. */
+fun Project.duplicate(t: TextLayer): Pair<Project, TextLayer> {
+    val rows = textRows(texts)
+    val length = t.endUs - t.startUs
+    val at = texts.filter { rows[it.id] == rows[t.id] }.map { Span(it.startUs, it.endUs) }.gap(t.endUs, length)
+    val own = t.copy(row = rows.getValue(t.id))
+    val new = own.copy(id = newId(), startUs = at, endUs = at + length)
+    return copy(texts = texts.flatMap { if (it.id == t.id) listOf(own, new) else listOf(it) }) to new
+}
+
+fun Project.duplicate(a: AudioClip): Pair<Project, AudioClip> {
+    val lanes = lanes(audio)
+    val at = audio.filter { lanes[it.id] == lanes[a.id] }.map { Span(it.startUs, it.endUs) }.gap(a.endUs, a.durationUs)
+    val own = a.copy(row = lanes.getValue(a.id))
+    val new = own.copy(id = newId(), startUs = at)
+    return copy(audio = audio.map { if (it.id == a.id) own else it } + new) to new
+}
+
+/** Null when it would only fit past the end of the video. */
+fun Project.duplicate(c: Caption): Pair<Project, Caption>? {
+    val at = captions.items.map { Span(it.startUs, it.endUs) }.gap(c.endUs, c.endUs - c.startUs)
+    val new = c.shift(at - c.startUs).let { n -> n.copy(id = newId(), words = n.words.map { it.copy(id = newId()) }) }
+    return if (soundUs > 0 && new.endUs > soundUs) null else copy(captions = captions.copy(items = (captions.items + new).sortedBy { it.startUs })) to new
 }
 
 // ---- Markers

@@ -20,6 +20,8 @@ data class TextLayer(
     val hidden: Boolean = false,
     /** In front of the captions. In [Project.texts] these come last. */
     val above: Boolean = false,
+    /** Highest row it may take, so that a copy stays in the one of its original. */
+    val row: Int = 0,
 ) {
     val text: String get() = words.withIndex().joinToString("") { (i, w) -> (if (i == 0) "" else if (w.breaks > 0) "\n".repeat(w.breaks) else " ") + w.text }
 
@@ -59,11 +61,14 @@ fun textRows(texts: List<TextLayer>): Map<String, Int> {
     val rows = HashMap<String, Int>()
     var over = 0
     for (i in texts.indices.reversed()) {
-        val row = (i + 1..texts.lastIndex).filter { texts[it].meets(texts[i]) }.maxOfOrNull { rows.getValue(texts[it].id) + 1 } ?: 0
+        val row = max(texts[i].row, (i + 1..texts.lastIndex).filter { texts[it].meets(texts[i]) }.maxOfOrNull { rows.getValue(texts[it].id) + 1 } ?: 0)
         rows[texts[i].id] = if (texts[i].above) row.also { over = max(over, it + 1) } else max(row, over)
     }
-    return rows
+    return rows.packed()
 }
+
+/** The same order of rows without empty ones. */
+fun Map<String, Int>.packed(): Map<String, Int> = values.distinct().sorted().let { used -> mapValues { used.indexOf(it.value) } }
 
 /** Hides a whole row of texts, or shows it when nothing in it is visible. */
 fun Project.toggleTexts(row: Int): Project {
@@ -87,7 +92,7 @@ fun Project.reorder(id: String, by: Int): Project {
     val t = l.getOrNull(i) ?: return this
     val to = generateSequence(i + by) { it + by }.takeWhile { it in l.indices }.firstOrNull { l[it]?.meets(t) ?: captions.items.isNotEmpty() } ?: return this
     val new = l.toMutableList().apply { add(to, removeAt(i)) }
-    return copy(texts = new.mapIndexedNotNull { k, x -> x?.copy(above = k > new.indexOf(null)) })
+    return copy(texts = new.mapIndexedNotNull { k, x -> x?.copy(above = k > new.indexOf(null), row = if (x.id == id) 0 else x.row) })
 }
 
 /** The first half does not leave and the second one does not come in again, so the cut is invisible. */
