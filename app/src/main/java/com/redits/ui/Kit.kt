@@ -1,5 +1,6 @@
 package com.redits.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -28,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -269,6 +273,21 @@ fun FetchButton(job: JobState?, ready: Boolean, download: ImageVector, delete: I
     }
     ready -> IconBtn(delete, "Delete", tint = Tone.Dim, click = remove)
     else -> IconBtn(download, "Download", click = get)
+}
+
+/** One line of a [PopupMenu]. */
+class MenuItem(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val click: () -> Unit)
+
+/** The one popup menu of the app, next to whatever it is placed in. */
+@Composable
+fun PopupMenu(open: Boolean, close: () -> Unit, items: List<MenuItem>) = DropdownMenu(open, close, shape = RoundedCornerShape(16.dp), containerColor = Tone.Raised, border = BorderStroke(1.dp, Tone.Line)) {
+    items.forEach { m ->
+        val tint = if (m.danger) Tone.Cut else Color.White
+        DropdownMenuItem(
+            { Text(m.label, color = tint, style = MaterialTheme.typography.labelLarge) }, { close(); m.click() }, Modifier.height(44.dp),
+            leadingIcon = m.icon?.let { { Icon(it, null, Modifier.size(20.dp), tint) } }, contentPadding = PaddingValues(horizontal = 16.dp),
+        )
+    }
 }
 
 /** Short message floating over other things. */

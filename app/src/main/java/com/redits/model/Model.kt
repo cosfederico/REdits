@@ -27,11 +27,15 @@ data class Project(
     val videoMuted: Boolean = false,
     /** Black instead of the video row, which can still be heard. */
     val videoHidden: Boolean = false,
+    /** All clips of the main video share one look. */
+    val videoSync: Boolean = false,
+    /** Further video tracks, back to front. */
+    val overlays: List<VideoTrack> = emptyList(),
 ) {
     val clipsUs: Long get() = clips.sumOf { it.durationUs }
 
     /** End of everything that can be heard. */
-    val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0)
+    val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0, overlays.maxOfOrNull { t -> t.clips.maxOfOrNull { it.endUs } ?: 0 } ?: 0)
 
     /** Whatever ends last decides the length: past the video, music, captions and texts go on over black. */
     val durationUs: Long get() = maxOf(soundUs, captions.items.maxOfOrNull { it.endUs } ?: 0, texts.maxOfOrNull { it.endUs } ?: 0)
@@ -48,7 +52,7 @@ data class Project(
     val frameUs: Long get() = frameToUs(1)
     val frameCount: Long get() = (durationUs * fps / 1_000_000.0).roundToLong().coerceAtLeast(1)
 
-    fun mediaIds(): Set<String> = clips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
+    fun mediaIds(): Set<String> = allClips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
 }
 
 @Serializable
@@ -88,6 +92,16 @@ interface Sound {
     val durationUs: Long get() = outUs - inUs
 }
 
+/** Something with a place on the timeline. */
+interface Timed {
+    val startUs: Long
+    val endUs: Long
+    val span: Span get() = Span(startUs, endUs)
+}
+
+/** Where on the timeline the first moment of the file would be. */
+val <T> T.zeroUs: Long where T : Sound, T : Timed get() = startUs - inUs
+
 @Serializable
 data class Clip(
     override val id: String = newId(),
@@ -106,7 +120,13 @@ data class Clip(
     val y: Float = 0f,
     val rotation: Float = 0f,
     val adjust: Adjust = Adjust(),
-) : Sound
+    val opacity: Float = 1f,
+    val blend: Blend = Blend.NORMAL,
+    /** Only counts on overlay tracks; the clips of the main video follow one another. */
+    override val startUs: Long = 0,
+) : Sound, Timed {
+    override val endUs: Long get() = startUs + durationUs
+}
 
 enum class MarkerMode { OFF, PEAKS, BEATS }
 
@@ -114,7 +134,7 @@ enum class MarkerMode { OFF, PEAKS, BEATS }
 data class AudioClip(
     override val id: String = newId(),
     override val mediaId: String,
-    val startUs: Long,
+    override val startUs: Long,
     override val inUs: Long,
     override val outUs: Long,
     override val gainDb: Float = 0f,
@@ -130,8 +150,8 @@ data class AudioClip(
     override val speed: Float = 1f,
     /** Highest lane it may take, so that a copy stays in the one of its original. */
     val row: Int = 0,
-) : Sound {
-    val endUs: Long get() = startUs + durationUs
+) : Sound, Timed {
+    override val endUs: Long get() = startUs + durationUs
 }
 
 enum class Reveal { ALL, WORD, FADE, CUT, ACCUMULATE }
@@ -242,11 +262,11 @@ data class Word(
 @Serializable
 data class Caption(
     val id: String = newId(),
-    val startUs: Long,
-    val endUs: Long,
+    override val startUs: Long,
+    override val endUs: Long,
     val words: List<Word>,
     val style: CaptionStyle? = null,
-) {
+) : Timed {
     val text: String get() = words.joinToString(" ") { it.text }
 }
 

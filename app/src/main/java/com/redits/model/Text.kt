@@ -11,8 +11,8 @@ import kotlin.math.sin
 @Serializable
 data class TextLayer(
     val id: String = newId(),
-    val startUs: Long,
-    val endUs: Long,
+    override val startUs: Long,
+    override val endUs: Long,
     val words: List<Word>,
     val style: CaptionStyle = CaptionStyle(size = 110f, y = 0.5f, reveal = Reveal.ALL),
     /** Time from one word to the next when they are revealed one by one. */
@@ -22,7 +22,7 @@ data class TextLayer(
     val above: Boolean = false,
     /** Highest row it may take, so that a copy stays in the one of its original. */
     val row: Int = 0,
-) {
+) : Timed {
     val text: String get() = words.withIndex().joinToString("") { (i, w) -> (if (i == 0) "" else if (w.breaks > 0) "\n".repeat(w.breaks) else " ") + w.text }
 
     /** The same text as a caption, which is what gets laid out and painted. All words are there before the end. */

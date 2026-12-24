@@ -49,51 +49,23 @@ fun Project.splitAll(us: Long): Project {
     var p = splitClip(us)
     audio.forEach { p = p.splitAudio(it.id, us) }
     texts.forEach { p = p.splitText(it.id, us) }
+    overlays.forEach { t -> t.clips.forEach { p = p.splitOverlay(it.id, us) } }
     val c = captions.items.find { us > it.startUs && us < it.endUs } ?: return p
     val word = (1..c.words.lastIndex).minByOrNull { abs(c.wordStart(it) - us) } ?: return p
     return p.copy(captions = p.captions.split(c.id, word))
 }
 
-/** Replaces the clips and, when [follow] is set, keeps every caption on the footage it was spoken over. */
-fun Project.withClips(new: List<Clip>, follow: Boolean): Project {
-    if (!follow || captions.items.isEmpty()) return copy(clips = new)
-    val moved = captions.items.mapNotNull { c ->
-        if (c.startUs >= clipsUs) return@mapNotNull c
-        // Anchor on whatever part of the caption survives the edit
-        listOf(c.startUs, (c.startUs + c.endUs) / 2, c.endUs - 1).firstNotNullOfOrNull { land(it, clips, new) }?.let { l ->
-            val s = c.shift(l.shift)
-            val from = if (c.startUs >= l.old.first) maxOf(s.startUs, l.new.first) else maxOf(s.startUs, 0)
-            val to = if (c.endUs <= l.old.last + 1) minOf(s.endUs, l.new.last + 1) else s.endUs
-            val words = s.words.filter { it.endUs > from && it.startUs < to }
-            if (words.isEmpty() || to - from < MIN_CAPTION_US * 9 / 10) null else s.copy(startUs = from, endUs = to, words = words)
-        }
-    }
-    return copy(clips = new, captions = captions.copy(items = moved.sortedBy { it.startUs }.withoutOverlap()))
-}
-
-/** Where a moment of footage went: how far it moved and the clip's range before and after. */
-private class Landing(val shift: Long, val old: LongRange, val new: LongRange)
-
-private fun land(us: Long, old: List<Clip>, new: List<Clip>): Landing? {
-    var start = 0L
-    val clip = old.firstOrNull { c -> (us < start + c.durationUs).also { if (!it) start += c.durationUs } } ?: return null
-    val source = clip.inUs + us - start
-    var s = 0L
-    new.forEach { c ->
-        if (c.id == clip.id) return if (source !in c.inUs until c.outUs) null
-        else Landing(s + source - c.inUs - us, start until start + clip.durationUs, s until s + c.durationUs)
-        s += c.durationUs
-    }
-    return null
-}
+/** Replaces the clips of the main video and, when [follow] is set, keeps every caption on the footage it was spoken over. */
+fun Project.withClips(new: List<Clip>, follow: Boolean, media: Map<String, Media> = emptyMap()): Project = copy(clips = new).let { if (follow) following(it, media) else it }
 
 // ---- Audio
 
-/** Moves the song under a fixed cut: the in/out points stay on the timeline, the audible part changes. */
-fun AudioClip.slide(deltaUs: Long, mediaUs: Long): AudioClip {
-    val d = deltaUs.coerceIn(-inUs, (mediaUs - outUs).coerceAtLeast(-inUs))
-    return copy(inUs = inUs + d, outUs = outUs + d)
-}
+/** Moves a song or a video under a fixed cut: the in/out points stay on the timeline, what is heard or seen changes. */
+fun AudioClip.slide(deltaUs: Long, mediaUs: Long): AudioClip = slip(deltaUs, mediaUs).let { copy(inUs = inUs + it, outUs = outUs + it) }
+fun Clip.slide(deltaUs: Long, mediaUs: Long): Clip = slip(deltaUs, mediaUs).let { copy(inUs = inUs + it, outUs = outUs + it) }
+
+/** How far the audible part can really move in a file of [mediaUs]. */
+private fun Sound.slip(deltaUs: Long, mediaUs: Long): Long = deltaUs.coerceIn(-inUs, (mediaUs - outUs).coerceAtLeast(-inUs))
 
 /** Speed in whole percent, which keeps preview, export and markers on exactly the same samples. */
 val Sound.percent: Int get() = (speed * 100).roundToInt().coerceIn(MIN_SPEED, MAX_SPEED)
@@ -164,7 +136,7 @@ fun List<Span>.gap(us: Long, length: Long): Long = sortedBy { it.from }.fold(us)
 fun Project.duplicate(t: TextLayer): Pair<Project, TextLayer> {
     val rows = textRows(texts)
     val length = t.endUs - t.startUs
-    val at = texts.filter { rows[it.id] == rows[t.id] }.map { Span(it.startUs, it.endUs) }.gap(t.endUs, length)
+    val at = texts.filter { rows[it.id] == rows[t.id] }.map { it.span }.gap(t.endUs, length)
     val own = t.copy(row = rows.getValue(t.id))
     val new = own.copy(id = newId(), startUs = at, endUs = at + length)
     return copy(texts = texts.flatMap { if (it.id == t.id) listOf(own, new) else listOf(it) }) to new
@@ -172,7 +144,7 @@ fun Project.duplicate(t: TextLayer): Pair<Project, TextLayer> {
 
 fun Project.duplicate(a: AudioClip): Pair<Project, AudioClip> {
     val lanes = lanes(audio)
-    val at = audio.filter { lanes[it.id] == lanes[a.id] }.map { Span(it.startUs, it.endUs) }.gap(a.endUs, a.durationUs)
+    val at = audio.filter { lanes[it.id] == lanes[a.id] }.map { it.span }.gap(a.endUs, a.durationUs)
     val own = a.copy(row = lanes.getValue(a.id))
     val new = own.copy(id = newId(), startUs = at)
     return copy(audio = audio.map { if (it.id == a.id) own else it } + new) to new
@@ -180,7 +152,7 @@ fun Project.duplicate(a: AudioClip): Pair<Project, AudioClip> {
 
 /** Null when it would only fit past the end of the video. */
 fun Project.duplicate(c: Caption): Pair<Project, Caption>? {
-    val at = captions.items.map { Span(it.startUs, it.endUs) }.gap(c.endUs, c.endUs - c.startUs)
+    val at = captions.items.map { it.span }.gap(c.endUs, c.endUs - c.startUs)
     val new = c.shift(at - c.startUs).let { n -> n.copy(id = newId(), words = n.words.map { it.copy(id = newId()) }) }
     return if (soundUs > 0 && new.endUs > soundUs) null else copy(captions = captions.copy(items = (captions.items + new).sortedBy { it.startUs })) to new
 }
@@ -203,6 +175,10 @@ fun Project.markers(media: Map<String, Media>, to: SnapTo = snap): List<Marker> 
         start += c.durationUs
     }
     if (to.cuts && clips.isNotEmpty()) add(Marker(start, MarkerKind.CUT))
+    overlays.forEach { t -> t.clips.forEach { c ->
+        if (to.cuts) { add(Marker(c.startUs, MarkerKind.CUT)); add(Marker(c.endUs, MarkerKind.CUT)) }
+        if (to.scenes) media[c.mediaId]?.scenes?.forEach { if (it > c.inUs && it < c.outUs) add(Marker(c.startUs + it - c.inUs, MarkerKind.SCENE)) }
+    } }
     if (to.beats) audio.forEach { a -> media[a.mediaId]?.let { m -> a.beatTimes(m).forEach { add(Marker(it, MarkerKind.BEAT)) } } }
 }.sortedBy { it.us }
 
@@ -262,7 +238,7 @@ fun List<Marker>.snapRow(row: List<Span>, range: Long, min: Long, only: Int? = n
 fun Project.snapTexts(id: String, all: Boolean, media: Map<String, Media>, range: Long): Pair<Project, List<Edge>> {
     val rows = textRows(texts)
     val row = texts.filter { rows[it.id] == rows[id] }.sortedBy { it.startUs }
-    val (spans, edges) = markers(media).snapRow(row.map { Span(it.startUs, it.endUs) }, range, frameUs, if (all) null else row.indexOfFirst { it.id == id })
+    val (spans, edges) = markers(media).snapRow(row.map { it.span }, range, frameUs, if (all) null else row.indexOfFirst { it.id == id })
     val new = row.map { it.id }.zip(spans).toMap()
     return copy(texts = texts.map { t -> new[t.id]?.let { t.copy(startUs = it.from, endUs = it.to) } ?: t }) to edges
 }
@@ -272,18 +248,18 @@ fun Project.snapSongs(id: String, all: Boolean, media: Map<String, Media>, range
     val lanes = lanes(audio)
     val row = audio.filter { lanes[it.id] == lanes[id] }.sortedBy { it.startUs }
     // Beats of the row itself would always be in reach
-    val (spans, edges) = copy(audio = audio - row.toSet()).markers(media).snapRow(row.map { Span(it.startUs, it.endUs) }, range, frameUs, if (all) null else row.indexOfFirst { it.id == id }) { i ->
+    val (spans, edges) = copy(audio = audio - row.toSet()).markers(media).snapRow(row.map { it.span }, range, frameUs, if (all) null else row.indexOfFirst { it.id == id }) { i ->
         val a = row[i]
-        val zero = a.startUs - a.inUs
-        maxOf(0, zero)..zero + (media[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: a.outUs)
+        maxOf(0, a.zeroUs)..a.zeroUs + (media[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: a.outUs)
     }
     val new = row.map { it.id }.zip(spans).toMap()
     return copy(audio = audio.map { a -> new[a.id]?.let { a.copy(startUs = it.from, inUs = a.inUs + it.from - a.startUs, outUs = a.outUs + it.to - a.endUs) } ?: a }) to edges
 }
 
-/** Snaps the end of the clip [id], or of one clip after the other, to the music and to the cuts in its own footage. */
+/** Snaps the end of the clip [id] of the main video, or of one clip after the other, to the music, the other tracks and the cuts in its own footage. */
 fun Project.snapClips(id: String?, media: Map<String, Media>, range: Long, follow: Boolean): Pair<Project, List<Edge>> {
-    val beats = markers(media, snap.copy(cuts = false, scenes = false))
+    // What stays where it is when the clips move up
+    val fixed = copy(clips = emptyList()).markers(media)
     val edges = mutableListOf<Edge>()
     var p = this
     clips.forEachIndexed { i, c ->
@@ -291,9 +267,9 @@ fun Project.snapClips(id: String?, media: Map<String, Media>, range: Long, follo
         val zero = p.clipStart(i) - c.inUs
         val m = media[c.mediaId]
         val own = if (snap.scenes) m?.scenes.orEmpty().filter { it > c.inUs }.map { Marker(zero + it, MarkerKind.SCENE) } else emptyList()
-        val e = (beats + own).edge(zero + c.outUs, range, zero + c.inUs + frameUs, zero + (m?.durationUs ?: c.outUs)) ?: return@forEachIndexed
+        val e = (fixed + own).edge(zero + c.outUs, range, zero + c.inUs + frameUs, zero + (m?.durationUs ?: c.outUs)) ?: return@forEachIndexed
         edges += e
-        if (e.at != null) p = p.withClips(p.clips.map { if (it.id == c.id) it.copy(outUs = e.at - zero) else it }, follow)
+        if (e.at != null) p = p.withClips(p.clips.map { if (it.id == c.id) it.copy(outUs = e.at - zero) else it }, follow, media)
     }
     return p to edges
 }
@@ -415,7 +391,8 @@ fun Project.tidy(): Project {
     val short = frameUs * 9 / 10
     val c = clips.filter { it.durationUs >= short }
     val p = if (c.size == clips.size) this else withClips(c, true)
-    return p.copy(audio = p.audio.filter { it.durationUs >= short }, captions = p.captions.tidy(), texts = p.texts.filter { it.endUs - it.startUs >= short })
+    return p.copy(audio = p.audio.filter { it.durationUs >= short }, captions = p.captions.tidy(), texts = p.texts.filter { it.endUs - it.startUs >= short },
+        overlays = p.overlays.map { t -> t.copy(clips = t.clips.filter { it.durationUs >= short }) }.filter { it.clips.isNotEmpty() })
 }
 
 fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {

@@ -154,6 +154,8 @@ time, between 23.976 and 60 fps, and everything keeps its place.
 
 There is more that has no picture here yet:
 
+- **Videos over videos.** Add overlay tracks with their own clips, each with its size, crop, opacity and blend mode. They
+  snap to the cuts of every other track and to the music.
 - **Texts of their own.** Put as many as you like over the video, in any order. They have the same styles as captions,
   plus gradients, backgrounds, blend modes and animations.
 - **Text that fits.** Justify a caption or a text between two edges, or let every line grow until it fills the area you

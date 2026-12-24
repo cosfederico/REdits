@@ -48,15 +48,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.redits.audio.gainToDb
 import com.redits.caption.CaptionPainter
 import com.redits.data.Store
-import com.redits.model.Caption
-import com.redits.model.CaptionTrack
-import com.redits.model.TextFit
-import com.redits.model.TextLayer
-import com.redits.model.Clip
-import com.redits.model.Crop
+import com.redits.model.*
 import com.redits.engine.sizeOn
-import com.redits.model.Media
-import com.redits.model.clipIndexAt
 import com.redits.ui.Tone
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -117,6 +110,18 @@ private fun Touch(e: Editor) {
         over.map(::shown) + listOfNotNull(p.captions.items.takeIf { !p.captions.hidden }?.firstOrNull { t >= it.startUs && t < it.endUs }?.let { Shown(p.captions, it) }) + under.map(::shown)
     }
 
+    /** Frontmost overlay clip under a point. */
+    fun clipAt(o: Offset, size: IntSize): Clip? = e.project.let { p ->
+        p.placed().lastOrNull { q ->
+            val m = Store.media.value[q.clip.mediaId]
+            q.track != MAIN && position in q && p.overlays.none { it.id == q.track && it.hidden } && m != null && q.clip.let { c ->
+                val (w, h) = c.sizeOn(m, size.width.toFloat(), size.height.toFloat())
+                val at = (o - Offset(size.width * (.5f + c.x), size.height * (.5f + c.y))).turned(-c.rotation)
+                abs(at.x) < w / 2 && abs(at.y) < h / 2
+            }
+        }?.clip
+    }
+
     /** Box of a text (or of one word) around its centre, in view pixels. */
     fun frame(c: Shown, word: String?, size: IntSize): Triple<Offset, Size, Float> {
         val s = c.track.styleOf(c.caption)
@@ -171,6 +176,7 @@ private fun Touch(e: Editor) {
                     moved = true
                     e.player.pause()
                     if (cap != null && own == null) e.select(cap.select(null))
+                    else if (own == null && e.clip == null) clipAt(start, size)?.let { e.select(Sel.OfClip(it.id)) }
                 }
                 if (resize) {
                     // The opposite side stays where it is
@@ -217,7 +223,7 @@ private fun Touch(e: Editor) {
             e.end()
             if (!moved) {
                 when {
-                    cap == null -> e.select(Sel.None)
+                    cap == null -> e.select(clipAt(start, size)?.let { Sel.OfClip(it.id) } ?: Sel.None)
                     own?.caption?.id != cap.caption.id -> e.select(cap.select(null))
                     else -> {
                         // A second tap goes into the text and picks a word
@@ -237,7 +243,7 @@ private fun Touch(e: Editor) {
             val m = Store.media.value[k.mediaId] ?: return@let
             // At the end the last frame stays on screen
             val at = min(position, e.project.durationUs - 1)
-            if (at < e.project.clipsUs && e.project.clips.getOrNull(e.project.clipIndexAt(at))?.id == k.id) {
+            if (e.project.placed().any { it.clip.id == k.id && at in it }) {
                 val (w, h) = k.sizeOn(m, size.width, size.height)
                 val turned = Path().apply {
                     addRect(Rect(Offset(-w / 2, -h / 2), Size(w, h)))

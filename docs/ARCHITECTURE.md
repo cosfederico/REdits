@@ -20,6 +20,10 @@ Every position is stored in microseconds and becomes a frame number only when so
 rate of a project therefore moves nothing. The playhead rests on frame starts, and captions are judged at the middle of
 a frame, so each one appears on the frame nearest to its time.
 
+The clips of the main video follow one another without gaps. Clips on overlay tracks carry their own start, like songs. When
+clips change, captions stay on the footage they were spoken over. If several videos lie there, that is the main one, unless
+it is silent and another one is not (`Project.following`).
+
 A project lasts until its last clip, song or caption ends. Past the video the picture is black.
 
 ## Sound
@@ -38,7 +42,8 @@ level brings every sound to the same loudness. When a peak would pass -1 dBFS on
 ## Picture
 
 `FrameRenderer` draws a project at any time, on screen or into the encoder. It places the clip, applies brightness,
-contrast and saturation, then the unsharp mask and local detail, and puts the texts and the caption on top. The radius of the unsharp
+contrast and saturation, then the unsharp mask and local detail, and puts the texts and the caption on top. Overlay tracks come after the main video, back to front. A clip with a filter
+or a blend mode is drawn into a picture of its own first. Every track that shows something has a decoder. The radius of the unsharp
 mask scales with the output size, so a 480p proof looks like the 4K file.
 
 AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be

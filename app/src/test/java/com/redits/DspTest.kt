@@ -158,6 +158,10 @@ class DspTest {
         assertEquals(2 * peak(p.copy(audio = emptyList())), peak(p), .01f)
         assertEquals(peak(p.copy(clips = emptyList())), peak(p.copy(videoMuted = true)), 0f)
         assertEquals(0f, peak(p.copy(audio = emptyList(), videoMuted = true)), 0f)
+        // A video track sounds where its clip lies
+        val over = p.copy(clips = emptyList(), audio = emptyList(), overlays = listOf(VideoTrack("t", listOf(Clip("o", "s", 0, 1_000_000)))))
+        assertEquals(peak(p.copy(audio = emptyList())), peak(over), 0f)
+        assertEquals(0f, peak(over.copy(overlays = over.overlays.map { it.copy(muted = true) })), 0f)
     }
 
     /** The player asks for 960 frames at a time from anywhere, the exporter for 1024 from the start. */

@@ -12,8 +12,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,7 +125,7 @@ private fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, 
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Column {
             Text(options.find { it.first == value }?.second ?: "$value", color = Tone.Dim, style = MaterialTheme.typography.bodyMedium)
-            DropdownMenu(open, { open = false }, containerColor = Tone.Raised) { options.forEach { (v, n) -> DropdownMenuItem({ Text(n) }, { open = false; pick(v) }) } }
+            PopupMenu(open, { open = false }, options.map { (v, n) -> MenuItem(n) { pick(v) } })
         }
     }
 }

@@ -20,11 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -102,11 +103,11 @@ private fun Card(p: Project, open: () -> Unit, rename: () -> Unit, delete: () ->
             }
             Box {
                 IconBtn(Icons.Rounded.MoreVert, "More", size = 20.dp) { menu = true }
-                DropdownMenu(menu, { menu = false }, containerColor = Tone.Raised) {
-                    DropdownMenuItem({ Text("Rename") }, { menu = false; rename() })
-                    DropdownMenuItem({ Text("Duplicate") }, { menu = false; System.currentTimeMillis().let { t -> Store.save(p.copy(id = newId(), name = "${p.name} copy", createdAt = t, modifiedAt = t)) } })
-                    DropdownMenuItem({ Text("Delete", color = Tone.Cut) }, { menu = false; delete() })
-                }
+                PopupMenu(menu, { menu = false }, listOf(
+                    MenuItem("Rename", Icons.Rounded.Edit, click = rename),
+                    MenuItem("Duplicate", Icons.Rounded.ContentCopy) { System.currentTimeMillis().let { t -> Store.save(p.copy(id = newId(), name = "${p.name} copy", createdAt = t, modifiedAt = t)) } },
+                    MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = delete),
+                ))
             }
         }
     }

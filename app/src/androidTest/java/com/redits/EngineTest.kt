@@ -106,6 +106,16 @@ class EngineTest {
         assertEquals(2, c.size); assertEquals(1.0, c[0], .005); assertEquals(5.0, c[1], .005)
     }
 
+    /** Two decoders on the same file: second 1 of the main video, and second 5 in a clip over it that starts at 2 s. */
+    @Test fun overlayStaysInSync() {
+        val over = Clip(mediaId = media.id, inUs = 4_500_000, outUs = 5_500_000, startUs = 2_000_000, fill = true)
+        val out = export(Project(name = "t", width = 320, height = 240, clips = listOf(Clip(mediaId = media.id, inUs = 0, outUs = 4_000_000)), overlays = listOf(VideoTrack(clips = listOf(over)))))
+        val f = frames(Uri.parse(out.uri)); val c = clicks(out.id)
+        Log.i("EngineTest", "overlay frames ${f.size} flashes ${flashes(f)} clicks $c")
+        assertEquals(120, f.size); assertEquals(listOf(30, 75), flashes(f))
+        assertEquals(2, c.size); assertEquals(1.0, c[0], .005); assertEquals(2.5, c[1], .005)
+    }
+
     @Test fun reorderedClipsStayInSyncAtOtherRates() {
         val clips = listOf(Clip(mediaId = media.id, inUs = 4_000_000, outUs = 6_000_000, fill = true), Clip(mediaId = media.id, inUs = 500_000, outUs = 2_000_000, fill = true))
         for (fps in listOf(24.0, 60.0, 30000 / 1001.0)) {

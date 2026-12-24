@@ -1,11 +1,14 @@
 package com.redits
 
+import android.net.Uri
 import android.opengl.GLES30
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.redits.caption.CaptionPainter
+import com.redits.data.Store
+import com.redits.data.probe
 import com.redits.engine.Egl
 import com.redits.engine.FrameRenderer
 import com.redits.model.*
@@ -45,8 +48,8 @@ class RenderTest {
         fun small(k: Int) = FloatArray((w / k) * (h / k)) { i -> var s = 0; for (y in 0 until k) for (x in 0 until k) s += light(i % (w / k) * k + x, i / (w / k) * k + y); s / (k * k).toFloat() }
     }
 
-    private fun shot(p: Project, us: Long = 0, w: Int = 270, h: Int = 480): Shot {
-        frames.draw(p, emptyMap(), us, w, h)
+    private fun shot(p: Project, us: Long = 0, w: Int = 270, h: Int = 480, media: Map<String, Media> = emptyMap()): Shot {
+        frames.draw(p, media, us, w, h)
         val b = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.LITTLE_ENDIAN)
         GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, b)
         assertEquals(GLES30.GL_NO_ERROR, GLES30.glGetError())
@@ -92,6 +95,33 @@ class RenderTest {
         near(listOf(255, 0, 0), shot(project(a, b.copy(hidden = true))).at(.5f, .5f))
         val c = CaptionTrack(CaptionStyle(size = 400f, y = .5f), items = listOf(Caption("c", 0, S, listOf(Word("w", "MMM", 0, S)))))
         assertTrue(shot(project().copy(captions = c)).ink()[2] > 0); assertEquals(-1, shot(project().copy(captions = c.copy(hidden = true))).ink()[2])
+    }
+
+    @Test fun videosLieOverEachOther() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val f = Store.mediaFile("test-over", "sync.mp4")
+        inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) }
+        val m = probe(inst.targetContext, "test-over", Uri.fromFile(f), "o"); val media = mapOf(m.id to m)
+        try {
+            val main = Clip("a", m.id, 0, S, fill = true)
+            fun over(f: (Clip) -> Clip) = Project(name = "t", width = 1080, height = 1920, clips = listOf(main), overlays = listOf(VideoTrack("v", listOf(f(Clip("b", m.id, 2 * S + S / 2, 3 * S + S / 2, fill = true))))))
+            fun at(p: Project, x: Float = .5f, y: Float = .5f) = shot(p, S / 2, media = media).at(x, y)
+            val back = at(over { it }.copy(overlays = emptyList())); val front = at(over { it })
+            Log.i("RenderTest", "videos $back $front"); assertTrue(back.zip(front).any { (a, b) -> abs(a - b) > 40 })
+            fun mixed(f: (Int, Int) -> Double) = back.zip(front).map { (a, b) -> f(a, b).toInt().coerceIn(0, 255) }
+            near(mixed { a, b -> (a + b) / 2.0 }, at(over { it.copy(opacity = .5f) }), 4, "opacity")
+            near(mixed { a, b -> a * b / 255.0 }, at(over { it.copy(blend = Blend.MULTIPLY) }), 4, "multiply")
+            near(mixed { a, b -> a + b.toDouble() }, at(over { it.copy(blend = Blend.ADD) }), 4, "add")
+            near(mixed { a, b -> a + b / 2.0 }, at(over { it.copy(blend = Blend.ADD, opacity = .5f) }), 4, "half add")
+            // Smaller and cropped it only covers its own part, also with a blend mode or a filter
+            for (g in listOf<(Clip) -> Clip>({ it }, { it.copy(adjust = Adjust(sharpness = 1f, detail = .5f)) })) {
+                val small = over { c -> g(c.copy(scale = .5f, x = .25f, crop = Crop(right = .5f))) }
+                near(back, at(small, .1f), 3, "beside"); near(front, at(small, .75f), 6, "inside")
+            }
+            assertEquals(back, at(over { it }.let { p -> p.copy(overlays = p.overlays.map { it.copy(hidden = true) }) }))
+            // Without a main video it is on black
+            assertEquals(listOf(0, 0, 0), at(over { it.copy(scale = .3f) }.copy(videoHidden = true), .05f))
+        } finally { Store.deleteMedia("test-over") }
     }
 
     @Test fun textsCanCoverTheCaptions() {

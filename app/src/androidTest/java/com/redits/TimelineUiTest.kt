@@ -425,12 +425,60 @@ class TimelineUiTest {
         tap(x(S), 154 * d); assertEquals(Sel.OfClip("a"), e.sel)
     }
 
+    /** One second of the same footage from 1.5 s on, over the main video at 1 s. Its row is where the main one was. */
+    private fun overlay(f: (Clip) -> Clip = { it }) {
+        scene.onActivity { e.edit { it.copy(overlays = listOf(VideoTrack("v", listOf(f(Clip("o", "test-sync", 3 * S / 2, 5 * S / 2, startUs = S)))))) }; e.select(Sel.None) }
+        inst.waitForIdleSync(); SystemClock.sleep(200)
+    }
+    private val overY get() = if (e.caption == null) 88 * d else 121 * d
+
+    @Test fun videoTracksAreSelectedBesideTheirClips() {
+        overlay()
+        // Behind the button that adds a video
+        val free = x(13 * S / 4)
+        tap(free, overY); assertEquals(Sel.OfTrack("v"), e.sel); tap(free, overY); assertEquals(Sel.None, e.sel)
+        tap(x(3 * S / 2), overY); assertEquals(Sel.OfClip("o"), e.sel); tap(x(3 * S / 2), overY); assertEquals(Sel.OfTrack("v"), e.sel)
+        tap(x(S), overY + 63 * d); assertEquals(Sel.OfClip("a"), e.sel); assertEquals(MAIN, e.track)
+        // Eye and speaker of each row
+        tap(30 * d, overY - 15 * d); assertTrue(e.project.overlays[0].hidden); tap(30 * d, overY + 15 * d); assertTrue(e.project.overlays[0].muted)
+        tap(30 * d, overY + 48 * d); assertTrue(e.project.videoHidden); assertFalse(e.project.videoMuted)
+        scene.onActivity { repeat(3) { e.undo() }; e.select(Sel.OfTrack("v")); e.delete() }
+        assertTrue(e.project.overlays.isEmpty()); assertEquals(Sel.None, e.sel)
+    }
+
+    @Test fun overlayClipsMoveAndSnapToOtherTracks() {
+        overlay()
+        tap(x(3 * S / 2), overY)
+        // 4 dp short of the cut in the main footage at 2 s
+        drag(x(3 * S / 2), overY, x(3 * S / 2) + 56 * d)
+        val c = e.clip!!; assertEquals(2 * S, c.startUs); assertEquals(3 * S / 2, c.inUs)
+        // The end stops at the join of the main clips; its own footage stays
+        scene.onActivity { e.undo(); e.player.seek(3 * S / 2) }; inst.waitForIdleSync(); SystemClock.sleep(200)
+        drag(x(2 * S) + 6 * d, overY, x(3 * S) + 2 * d)
+        assertEquals(3 * S, e.clip!!.endUs); assertEquals(S, e.clip!!.startUs); assertEquals(7 * S / 2, e.clip!!.outUs)
+        // The start cannot go back further than its file or the start of the timeline
+        drag(x(S) - 6 * d, overY, x(0) - 40 * d)
+        assertEquals(0L, e.clip!!.startUs); assertEquals(S / 2, e.clip!!.inUs)
+        assertEquals(2, e.project.clips.size); assertEquals(6 * S, e.project.durationUs)
+    }
+
+    @Test fun slidingAVideoTakesItsCaptionsAlong() {
+        tap(x(2 * S + S / 4), clipY); assertEquals(Sel.OfClip("a"), e.sel)
+        scene.onActivity { e.changeClip("a") { it.copy(outUs = 5 * S / 2) }; e.end(); e.open(Panel.SLIDE) }; inst.waitForIdleSync()
+        drag(x(S), clipY, x(S) - 30 * d)
+        val c = e.project.clips[0]; val by = c.inUs
+        assertEquals(.5, by / 1e6, .1); assertEquals(5 * S / 2 + by, c.outUs)
+        assertEquals(listOf(S / 2 - by, 5 * S / 2 - by), e.project.captions.items[0].let { listOf(maxOf(0, it.startUs), it.endUs) })
+        assertEquals(Panel.SLIDE, e.panel)
+    }
+
     /** The whole screen, because its tools slide away after what they were for is gone. */
     @Test fun everythingCanBeSelectedAndDeselected() {
         song(0, 3 * S)
+        overlay()
         scene.onActivity { a -> e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))) }; a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }
         inst.waitForIdleSync(); SystemClock.sleep(400)
-        val all = listOf(Sel.OfText("t"), Sel.Captions, Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfAudio("m"))
+        val all = listOf(Sel.OfText("t"), Sel.Captions, Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfClip("o"), Sel.OfTrack("v"), Sel.OfTrack(MAIN), Sel.OfAudio("m"))
         for (s in all + all.reversed()) {
             for (next in listOf(Sel.None, s)) { scene.onActivity { e.select(next) }; SystemClock.sleep(120) }
             // With a panel open, and then without the thing it was for

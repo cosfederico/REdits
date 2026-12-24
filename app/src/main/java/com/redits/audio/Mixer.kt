@@ -67,6 +67,7 @@ class Mixer(private val pcm: (mediaId: String, voice: Boolean) -> Pcm?) {
             add(c, start, first, count, out)
             start += c.durationUs
         }
+        p.overlays.forEach { t -> if (!t.muted) t.clips.forEach { add(it, it.startUs, first, count, out) } }
         if (music) {
             val end = usToFrames(p.durationUs)
             val n = (end - first).coerceIn(0, count.toLong()).toInt()

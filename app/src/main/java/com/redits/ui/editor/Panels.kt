@@ -34,8 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -100,6 +98,7 @@ fun PanelBody(e: Editor, panel: Panel) = when (panel) {
     Panel.SNAP -> SnapPanel(e)
     Panel.CAPTIONS -> CaptionsPanel(e)
     Panel.STYLE -> StylePanel(e)
+    Panel.BLEND -> BlendPanel(e)
     Panel.TEXT -> LayerTextPanel(e)
     // A sheet of its own
     Panel.LINES -> Unit
@@ -139,7 +138,7 @@ private fun AdjustPanel(e: Editor) {
         SlideRow("Detail", a.detail, 0f..2f, pct(a.detail), done = e::end) { v -> set { it.copy(detail = v) } }
         Scroller(Modifier.padding(vertical = 6.dp)) {
             Chip("Reset", false) { set { Adjust() }; e.end() }
-            if (e.project.clips.size > 1) Chip("Apply to all", false) { e.edit { p -> p.copy(clips = p.clips.map { it.copy(adjust = a) }) } }
+            e.track?.let { t -> if (e.project.clipsOf(t).size > 1 && !e.project.synced(t)) Chip("Apply to all", false) { e.edit { p -> p.onTrack(t) { l -> l.map { it.copy(adjust = a) } } } } }
         }
     }
 }
@@ -216,9 +215,7 @@ private fun LufsPicker(value: Float, done: () -> Unit = {}, change: (Float) -> U
             Text("${value.roundToInt()} LUFS", style = MaterialTheme.typography.labelLarge, maxLines = 1)
             Icon(Icons.Rounded.UnfoldMore, "Target loudness", Modifier.size(18.dp), tint = Tone.Dim)
         }
-        DropdownMenu(open, { open = false }, containerColor = Tone.Raised) {
-            listOf(-8, -10, -12, -14, -16, -18, -20, -23).forEach { v -> DropdownMenuItem({ Text("$v LUFS") }, { open = false; set(v.toFloat()); end() }) }
-        }
+        PopupMenu(open, { open = false }, listOf(-8, -10, -12, -14, -16, -18, -20, -23).map { v -> MenuItem("$v LUFS") { set(v.toFloat()); end() } })
     }
 }
 
@@ -254,6 +251,11 @@ private fun BeatsPanel(e: Editor) {
 
 @Composable
 private fun SlidePanel(e: Editor) {
+    e.clip?.let { c ->
+        val length = Store.media.value[c.mediaId]?.durationUs ?: return
+        SlideRow("Video start", c.inUs / 1e6f, 0f..(length - c.durationUs).coerceAtLeast(1) / 1e6f, clock(c.inUs), done = e::end) { v -> e.changeClip(c.id) { it.slide((v * 1e6).toLong() - it.inUs, length) } }
+        return
+    }
     val a = e.audio ?: return
     val length = Store.media.value[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: return
     val room = (length - a.durationUs).coerceAtLeast(1)
@@ -268,6 +270,24 @@ private fun Level(l: Loudness, gainDb: Float) {
     Text("%.1f dB".format(peak), color = if (peak > 0) Tone.Cut else Tone.Dim, style = MaterialTheme.typography.labelSmall)
 }
 
+private fun clipName(p: Project, id: String): String? {
+    val t = p.trackOf(id) ?: return null
+    return (if (t == MAIN) "" else "Overlay ${p.overlays.indexOfFirst { it.id == t } + 1}, ") + "Clip ${p.clipsOf(t).indexOfFirst { it.id == id } + 1}"
+}
+
+@Composable
+private fun BlendPanel(e: Editor) {
+    val c = e.clip ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SlideRow("Opacity", c.opacity, 0f..1f, pct(c.opacity), done = e::end) { v -> e.updateClip { it.copy(opacity = v) } }
+        // Behind the main video there is nothing to blend with
+        if (e.track != MAIN) BlendChips(c.blend) { v -> e.updateClip { it.copy(blend = v) }; e.end() }
+    }
+}
+
+@Composable
+private fun BlendChips(value: Blend, pick: (Blend) -> Unit) = Chips(Blend.entries.map { it to it.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, value, pick = pick)
+
 @Composable
 private fun LevelsPanel(e: Editor) {
     val media by Store.media.collectAsState()
@@ -275,12 +295,12 @@ private fun LevelsPanel(e: Editor) {
     Column {
         Scroller(Modifier.padding(bottom = 6.dp)) { Pill("Auto level", icon = Icons.Rounded.AutoFixHigh) { e.autoLevel() }; LufsPicker(target) { v -> Store.setSettings { it.copy(targetLufs = v) } } }
         LazyColumn(Modifier.heightIn(max = 230.dp)) {
-            items(e.project.clips + e.project.audio, { it.id }) { s ->
+            items(e.project.allClips + e.project.audio, { it.id }) { s ->
                 Column(Modifier.padding(top = 8.dp)) {
                     val l = e.loudness[s.id]
                     Row(Modifier.padding(horizontal = 16.dp)) {
                         // The photo picker hides file names, so video clips go by their place
-                        Text(e.project.clips.indexOf(s).let { if (it >= 0) "Clip ${it + 1}" else media[s.mediaId]?.name.orEmpty() }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text(clipName(e.project, s.id) ?: media[s.mediaId]?.name.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         if (l != null && l.lufs > -70) Level(l, s.gainDb)
                     }
                     SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v, id = s.id) }
@@ -296,18 +316,18 @@ private fun SnapPanel(e: Editor) {
     val set by Store.settings.collectAsState()
     fun set(f: (SnapTo) -> SnapTo) = e.edit { it.copy(snap = f(it.snap)) }
     val captions = e.sel.ofCaptions
-    val clips = e.sel is Sel.OfClip
+    val clips = e.sel is Sel.OfClip || e.sel is Sel.OfTrack
+    val whole = e.sel == Sel.Captions || e.sel is Sel.OfTrack
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Scroller {
-            // The ends of clips are the clip cuts
-            if (!clips) Chip("Clip cuts", s.cuts, dot = Tone.Cut) { set { it.copy(cuts = !it.cuts) } }
+            Chip("Clip cuts", s.cuts, dot = Tone.Cut) { set { it.copy(cuts = !it.cuts) } }
             Chip("Video cuts", s.scenes, dot = Tone.Scene) { set { it.copy(scenes = !it.scenes) } }
             Chip("Music", s.beats, dot = Tone.Beat) { set { it.copy(beats = !it.beats) } }
         }
         SlideRow("Reach", set.snapWindowMs.toFloat(), 40f..1500f, "${set.snapWindowMs} ms") { v -> Store.setSettings { it.copy(snapWindowMs = v.roundToInt()) } }
         Scroller {
-            if (e.sel != Sel.Captions) Pill("Snap this", icon = Icons.Rounded.AutoFixHigh) { e.snap(false) }
-            Pill(if (captions) "Snap all captions" else if (clips) "Snap all clips" else "Snap whole track", icon = Icons.Rounded.AutoFixHigh.takeIf { e.sel == Sel.Captions }, filled = e.sel == Sel.Captions) { e.snap(true) }
+            if (!whole) Pill("Snap this", icon = Icons.Rounded.AutoFixHigh) { e.snap(false) }
+            Pill(if (captions) "Snap all captions" else if (clips) "Snap all clips" else "Snap whole track", icon = Icons.Rounded.AutoFixHigh.takeIf { whole }, filled = whole) { e.snap(true) }
         }
     }
 }
@@ -539,7 +559,7 @@ private fun StylePanel(e: Editor) {
                 }
                 Tab.BLEND -> {
                     SlideRow("Opacity", s.opacity, 0f..1f, pct(s.opacity), done = e::end) { v -> set { it.copy(opacity = v) } }
-                    Chips(Blend.entries.map { it to it.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, s.blend) { v -> set { it.copy(blend = v) }; e.end() }
+                    BlendChips(s.blend) { v -> set { it.copy(blend = v) }; e.end() }
                 }
                 Tab.ANIMATE -> {
                     Label("In"); Chips(motions, s.enter) { v -> set { it.copy(enter = v) }; e.end() }

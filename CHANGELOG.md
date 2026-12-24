@@ -3,9 +3,15 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
-## [2.0.0] - unreleased
+## [2.0.0] - 2026-12-24
 
 ### Added
+- Overlay tracks: more videos over the main one, as many tracks as you like. Clips lie anywhere on their track and have their
+  own size, crop, opacity and one of nine blend modes, or share one look with *Sync all*. Moving and trimming them snaps to
+  the cuts of all other tracks, the cuts inside the footage and the music.
+- Video tracks can be selected. New videos go to the selected track, at the playhead for as long as there is room, or at its
+  end.
+- *Slide* for videos: another part of the footage in the same place. Captions spoken in it move along.
 - Texts independent of the captions. They overlap freely, each on its own row, and can be moved, resized, turned, split,
   duplicated and put in front of or behind each other and the captions.
 - For captions and texts: gradients, backgrounds as a box or per line, opacity, nine blend modes, and animations in, out
@@ -34,6 +40,7 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - The captions have one menu with Generate, Style, Edit, Add caption, Snap and Delete. It opens from *Captions* or with a tap
   on their track, which then is selected as a whole. Delete removes all of them, after a warning.
 - Hold any item of the timeline and let go for a menu with Duplicate and Delete. Copies follow in the same track.
+- New videos for the main track always go to its end. They used to go to the cut nearest to the playhead.
 - With nothing selected, *Split* cuts everything under the playhead.
 - Panels, tools and sheets slide in and out.
 - Changing the style of the captions no longer resets words with a style of their own, and styling a chosen word changes

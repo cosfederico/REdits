@@ -38,6 +38,8 @@ sealed interface Sel {
     /** The captions as a whole. */
     data object Captions : Sel
     data class OfClip(val id: String) : Sel
+    /** A video track as a whole, [MAIN] or an overlay. */
+    data class OfTrack(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
     /** A text, or some of its words. */
     sealed interface OfWords : Sel { val id: String; val words: Set<String> }
@@ -48,7 +50,7 @@ sealed interface Sel {
 /** Shares the menu of the captions. */
 val Sel.ofCaptions: Boolean get() = this == Sel.Captions || this is Sel.OfCaption
 
-enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT }
+enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT, BLEND }
 /** Smallest side of an area, as a fraction of the canvas. */
 const val MIN_AREA = 0.06f
 
@@ -82,7 +84,9 @@ class Editor(private val context: Context, saved: Project) {
     private val tried = mutableSetOf<Pair<String, Span>>()
     private var voices = emptyMap<String, List<Span>>()
 
-    val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.clips.find { it.id == s.id } }
+    val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.allClips.find { it.id == s.id } }
+    /** The selected video track, or the one of the selected clip. */
+    val track: String? get() = (sel as? Sel.OfTrack)?.id ?: clip?.let { project.trackOf(it.id) }
     val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
     val caption: Caption? get() = (sel as? Sel.OfCaption)?.let { s -> project.captions.items.find { it.id == s.id } }
     val text: TextLayer? get() = (sel as? Sel.OfText)?.let { s -> project.texts.find { it.id == s.id } }
@@ -128,7 +132,8 @@ class Editor(private val context: Context, saved: Project) {
         project = p
         // Selections of removed things go away, and panels about them
         val some = p.captions.items.isNotEmpty()
-        if (sel != Sel.None && clip == null && audio == null && caption == null && text == null) {
+        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; else -> clip == null && audio == null && caption == null && text == null }
+        if (lost) {
             sel = if (some && sel.ofCaptions) Sel.Captions else Sel.None
             if (sel == Sel.None && panel !in listOf(Panel.LEVELS, Panel.CAPTIONS, Panel.LINES)) panel = null
         }
@@ -218,34 +223,37 @@ class Editor(private val context: Context, saved: Project) {
 
     // ---- Clips
 
-    fun addVideos(uris: List<Uri>) = scope.launch {
+    /** Adds videos to a track at the playhead, or without [track] to a new one in front of the others. */
+    fun addVideos(uris: List<Uri>, track: String?) = scope.launch {
         val new = withContext(Dispatchers.IO) {
             uris.mapNotNull { u -> runCatching { Importer.video(context, u) }.onFailure { Jobs.fail(it.message ?: "Cannot open video") }.getOrNull() }
         }
         if (new.isEmpty()) return@launch
-        val fill = Store.settings.value.fillFrame
-        edit { p ->
-            val at = if (p.clips.isEmpty()) 0 else {
-                val i = p.clipIndexAt(player.position.value)
-                if (player.position.value - p.clipStart(i) < p.clips[i].durationUs / 2) i else i + 1
-            }
-            val clips = new.map { Clip(mediaId = it.id, inUs = 0, outUs = it.durationUs, fill = fill) }
-            p.withClips(p.clips.take(at) + clips + p.clips.drop(at), Store.settings.value.captionsFollow)
-        }
+        // Smaller than the canvas, or it would look as if the main video was gone
+        val clips = new.map { m -> Clip(mediaId = m.id, inUs = 0, outUs = m.durationUs).let { if (track == MAIN) it.copy(fill = Store.settings.value.fillFrame) else it.copy(scale = .6f) } }
+        val at = if (track == null && now >= project.durationUs - project.frameUs) 0L else now
+        val over = track ?: VideoTrack().let { t -> edit { it.copy(overlays = it.overlays + t.copy(clips = emptyList())).addTo(t.id, clips, at) }; t.id }
+        if (track != null) edit { it.addTo(over, clips, at) } else select(Sel.OfClip(clips[0].id))
         refresh()
     }
 
-    private fun Project.clips(f: (List<Clip>) -> List<Clip>) = withClips(f(clips), Store.settings.value.captionsFollow)
+    /** Clips moved from this project to [new]; the captions go along if they should. */
+    private fun Project.follow(new: Project) = if (Store.settings.value.captionsFollow) following(new, Store.media.value) else new
+    private fun Project.clips(f: (List<Clip>) -> List<Clip>) = follow(copy(clips = f(clips)))
 
-    /** Works from the state before the drag, so captions cut off on the way return when dragging back. */
-    fun trimClip(id: String, inUs: Long, outUs: Long) {
+    /** Changes place or part of a clip. Works from the state before the drag, so captions cut off on the way return when dragging back. */
+    fun changeClip(id: String, f: (Clip) -> Clip) {
         val base = before ?: project
-        live { base.clips { l -> l.map { if (it.id == id) it.copy(inUs = inUs, outUs = outUs) else it } } }
+        live { base.trackOf(id)?.let { t -> base.follow(base.onTrack(t) { l -> l.map { if (it.id == id) f(it) else it } }) } ?: base }
     }
+    fun trimClip(id: String, inUs: Long, outUs: Long) = changeClip(id) { it.copy(inUs = inUs, outUs = outUs) }
 
+    fun setVideoSync(on: Boolean) { val t = track ?: return; edit { it.syncVideo(t, on, clip?.id) } }
+    fun reorderTrack(by: Int) { val t = track ?: return; edit { it.reorderTrack(t, by) } }
 
     fun moveClip(id: String, to: Int) = edit { p -> p.clips { l -> val c = l.first { it.id == id }; (l - c).toMutableList().apply { add(to.coerceIn(0, size), c) } } }
-    fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { p -> p.copy(clips = p.clips.map { if (it.id == id) f(it) else it }) } }
+    /** Changes the look of the selected clip, and of its whole track when that is synced. */
+    fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { it.restyleClip(id, f) } }
     fun updateAudio(f: (AudioClip) -> AudioClip) { val id = audio?.id ?: return; live { p -> p.copy(audio = p.audio.map { if (it.id == id) f(it) else it }) } }
 
     fun split() {
@@ -254,8 +262,8 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfAudio -> edit { it.splitAudio(s.id, t) }
             is Sel.OfCaption -> splitCaption()
             is Sel.OfText -> edit { it.splitText(s.id, t) }
-            is Sel.OfClip -> edit { it.splitClip(t) }
-            Sel.None, Sel.Captions -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit { new } }
+            is Sel.OfClip -> edit { if (track == MAIN) it.splitClip(t) else it.splitOverlay(s.id, t) }
+            Sel.None, Sel.Captions, is Sel.OfTrack -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit { new } }
         }
     }
 
@@ -264,14 +272,16 @@ class Editor(private val context: Context, saved: Project) {
         val p = project
         val (from, at, new) = when (val s = sel) {
             is Sel.OfClip -> {
-                val c = clip!!.copy(id = newId())
+                val old = clip!!
+                if (track != MAIN) p.duplicateOverlay(old).let { (q, c) -> edit { q }; Triple(old.endUs, c.startUs, Sel.OfClip(c.id)) } else {
+                val c = old.copy(id = newId())
                 edit { it.clips { l -> l.flatMap { x -> if (x.id == s.id) listOf(x, c) else listOf(x) } } }
-                Triple(0L, 0L, Sel.OfClip(c.id))
+                Triple(0L, 0L, Sel.OfClip(c.id)) }
             }
             is Sel.OfAudio -> audio!!.let { a -> val (q, c) = p.duplicate(a); edit { q }; Triple(a.endUs, c.startUs, Sel.OfAudio(c.id)) }
             is Sel.OfText -> text!!.let { t -> val (q, c) = p.duplicate(t); edit { q }; Triple(t.endUs, c.startUs, Sel.OfText(c.id)) }
             is Sel.OfCaption -> caption!!.let { o -> val (q, c) = p.duplicate(o) ?: return say("No room for a copy"); edit { q }; Triple(o.endUs, c.startUs, Sel.OfCaption(c.id)) }
-            Sel.Captions, Sel.None -> return
+            Sel.Captions, Sel.None, is Sel.OfTrack -> return
         }
         select(new)
         // It may be far out of sight
@@ -280,7 +290,8 @@ class Editor(private val context: Context, saved: Project) {
 
     fun delete() = edit { p ->
         when (val s = sel) {
-            is Sel.OfClip -> p.clips { l -> l.filter { it.id != s.id } }
+            is Sel.OfClip -> p.follow(p.onTrack(track!!) { l -> l.filter { it.id != s.id } })
+            is Sel.OfTrack -> p.follow(if (s.id == MAIN) p.copy(clips = emptyList()) else p.copy(overlays = p.overlays.filter { it.id != s.id }))
             is Sel.OfAudio -> p.copy(audio = p.audio.filter { it.id != s.id })
             is Sel.OfCaption -> p.copy(captions = p.captions.let { t ->
                 val c = caption
@@ -308,8 +319,7 @@ class Editor(private val context: Context, saved: Project) {
     fun addWhenReady(mediaId: String) { waiting += mediaId; scope.launch { refresh() } }
 
     fun setSound(gain: Float? = null, muted: Boolean? = null, voice: Boolean? = null, id: String? = sound?.id) = live { p ->
-        p.copy(
-            clips = p.clips.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it },
+        p.eachClip { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it }.copy(
             audio = p.audio.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = voice ?: it.voiceOnly) else it },
         )
     }
@@ -342,7 +352,7 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Longer trims can reach sound that was never isolated; that part is added on its own, once. */
     private fun extendVoice() {
-        (project.clips + project.audio).filter { it.voiceOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
+        (project.allClips + project.audio).filter { it.voiceOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
             val have = Store.media.value[id]?.voice ?: return@forEach
             val parts = l.flatMap { have.missing(it.heard) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
@@ -360,8 +370,7 @@ class Editor(private val context: Context, saved: Project) {
     fun fade(fadeIn: Long? = null, fadeOut: Long? = null) {
         val id = sound?.id ?: return
         live { p ->
-            p.copy(
-                clips = p.clips.map { if (it.id == id) it.copy(fadeInUs = fadeIn ?: it.fadeInUs, fadeOutUs = fadeOut ?: it.fadeOutUs) else it },
+            p.eachClip { if (it.id == id) it.copy(fadeInUs = fadeIn ?: it.fadeInUs, fadeOutUs = fadeOut ?: it.fadeOutUs) else it }.copy(
                 audio = p.audio.map { if (it.id == id) it.copy(fadeInUs = fadeIn ?: it.fadeInUs, fadeOutUs = fadeOut ?: it.fadeOutUs) else it },
             )
         }
@@ -369,7 +378,7 @@ class Editor(private val context: Context, saved: Project) {
 
     private suspend fun loud(p: Project): Map<String, Loudness> = withContext(Dispatchers.Default) {
         val mixer = Mixer(Store::pcm)
-        (p.clips + p.audio).associate { it.id to mixer.loudness(it) }
+        (p.allClips + p.audio).associate { it.id to mixer.loudness(it) }
     }
 
     fun measure() = scope.launch { loudness = loud(project) }
@@ -388,10 +397,10 @@ class Editor(private val context: Context, saved: Project) {
     fun autoLevel() = scope.launch {
         val p = project
         val l = loud(p)
-        val sounds = ((if (p.videoMuted) emptyList() else p.clips) + p.audio).filter { !it.muted }
+        val sounds = ((if (p.videoMuted) emptyList() else p.clips) + p.overlays.filter { !it.muted }.flatMap { it.clips } + p.audio).filter { !it.muted }
         val gains = sounds.map { it.id }.zip(levelGains(sounds.map { l.getValue(it.id) }, Store.settings.value.targetLufs)).toMap()
         fun <T : Sound> gain(s: T) = (gains[s.id] ?: s.gainDb).coerceIn(-60f, 24f)
-        edit { q -> q.copy(clips = q.clips.map { it.copy(gainDb = gain(it)) }, audio = q.audio.map { it.copy(gainDb = gain(it)) }) }
+        edit { q -> q.eachClip { it.copy(gainDb = gain(it)) }.copy(audio = q.audio.map { it.copy(gainDb = gain(it)) }) }
         loudness = l
     }
 
@@ -520,7 +529,8 @@ class Editor(private val context: Context, saved: Project) {
         val p = project
         val media = Store.media.value
         return when (val s = sel) {
-            is Sel.OfClip -> p.snapClips(s.id.takeIf { !all }, media, range, Store.settings.value.captionsFollow)
+            is Sel.OfClip -> track!!.let { t -> if (t == MAIN) p.snapClips(s.id.takeIf { !all }, media, range, Store.settings.value.captionsFollow) else p.snapOverlay(t, s.id.takeIf { !all }, media, range).let { (q, e) -> p.follow(q) to e } }
+            is Sel.OfTrack -> if (s.id == MAIN) p.snapClips(null, media, range, Store.settings.value.captionsFollow) else p.snapOverlay(s.id, null, media, range).let { (q, e) -> p.follow(q) to e }
             is Sel.OfAudio -> p.snapSongs(s.id, all, media, range)
             is Sel.OfText -> p.snapTexts(s.id, all, media, range)
             Sel.Captions, is Sel.OfCaption -> {
@@ -537,7 +547,7 @@ class Editor(private val context: Context, saved: Project) {
         val (new, edges) = snapped(all) ?: return
         val old = project
         val (name, moved) = when (sel) {
-            is Sel.OfClip -> "clip" to (new.clips - old.clips.toSet()).size
+            is Sel.OfClip, is Sel.OfTrack -> "clip" to (new.allClips - old.allClips.toSet()).size
             is Sel.OfAudio -> "song" to (new.audio - old.audio.toSet()).size
             is Sel.OfText -> "text" to (new.texts - old.texts.toSet()).size
             else -> "caption" to (new.captions.items - old.captions.items.toSet()).size
@@ -546,7 +556,7 @@ class Editor(private val context: Context, saved: Project) {
         say(when {
             moved == 1 -> "1 $name snapped"
             moved > 1 -> "$moved ${name}s snapped"
-            edges.isEmpty() -> "No gap after a phrase"
+            edges.isEmpty() && sel.ofCaptions -> "No gap after a phrase"
             edges.any { it.at != null } -> "Already snapped"
             else -> "Nothing in reach to snap to"
         })
@@ -558,7 +568,7 @@ class Editor(private val context: Context, saved: Project) {
         val m = Models.speech.firstOrNull { it.id == set.speechModel } ?: Models.speech[0]
         val heard = when (from) {
             Listen.VIDEO -> p.copy(audio = emptyList(), videoMuted = false)
-            Listen.MUSIC -> p.copy(clips = p.clips.map { it.copy(muted = true) })
+            Listen.MUSIC -> p.eachClip { it.copy(muted = true) }
             Listen.ALL -> p
         }
         Jobs.start("captions:${p.id}", "Captions", Lane.MODEL, p.name) { progress ->
