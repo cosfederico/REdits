@@ -106,13 +106,16 @@ fun PanelBody(e: Editor, panel: Panel) = when (panel) {
     Panel.BLEND -> BlendPanel(e)
     Panel.MASK -> MaskPanel(e)
     Panel.TEXT -> LayerTextPanel(e)
+    Panel.ANIMATE -> AnimatePanel(e)
+    Panel.TRANSITION -> TransitionPanel(e)
+    Panel.FRAME -> FramePanel(e)
     // A sheet of its own
     Panel.LINES -> Unit
 }
 
 @Composable
 private fun CropPanel(e: Editor) {
-    val c = e.clip ?: return
+    val c = e.clipNow ?: return
     val m = Store.media.value[c.mediaId] ?: return
     LaunchedEffect(c.id) { e.cropRatio = null }
     fun set(r: Float?, crop: Crop) { e.cropRatio = r; e.updateClip { it.copy(crop = crop) }; e.end() }
@@ -132,7 +135,7 @@ private fun CropPanel(e: Editor) {
 
 @Composable
 private fun AdjustPanel(e: Editor) {
-    val a = e.clip?.adjust ?: return
+    val a = e.clipNow?.adjust ?: return
     fun set(f: (Adjust) -> Adjust) = e.updateClip { it.copy(adjust = f(it.adjust)) }
     Column(Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState())) {
         SlideRow("Brightness", a.brightness, -1f..1f, pct(a.brightness), done = e::end) { v -> set { it.copy(brightness = v) } }
@@ -151,7 +154,7 @@ private fun AdjustPanel(e: Editor) {
 
 @Composable
 private fun VolumePanel(e: Editor) {
-    val s = e.sound ?: return
+    val s = e.soundNow ?: return
     val most = (s.durationUs / 1e6f).coerceIn(.1f, 10f)
     fun shown(us: Long) = if (us == 0L) "Off" else "%.1f s".format(us / 1e6)
     fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
@@ -282,7 +285,7 @@ private fun clipName(p: Project, id: String): String? {
 
 @Composable
 private fun BlendPanel(e: Editor) {
-    val c = e.clip ?: return
+    val c = e.clipNow ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SlideRow("Opacity", c.opacity, 0f..1f, pct(c.opacity), done = e::end) { v -> e.updateClip { it.copy(opacity = v) } }
         // Behind the main video there is nothing to blend with

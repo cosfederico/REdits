@@ -119,7 +119,7 @@ class EngineTest {
     @Test fun reorderedClipsStayInSyncAtOtherRates() {
         val clips = listOf(Clip(mediaId = media.id, inUs = 4_000_000, outUs = 6_000_000, fill = true), Clip(mediaId = media.id, inUs = 500_000, outUs = 2_000_000, fill = true))
         for (fps in listOf(24.0, 60.0, 30000 / 1001.0)) {
-            val out = export(Project(name = "t", width = 240, height = 320, fps = fps, clips = clips))
+            val out = export(Project(name = "t", width = 240, height = 320, fps = fps, clips = clips).upgraded())
             val f = frames(Uri.parse(out.uri)); val c = clicks(out.id)
             val white = flashes(f)
             Log.i("EngineTest", "fps $fps frames ${f.size} flashes $white clicks $c")

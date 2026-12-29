@@ -10,6 +10,7 @@ import com.redits.data.decodeAudio
 import com.redits.data.probe
 import com.redits.engine.VideoSource
 import com.redits.engine.Egl
+import com.redits.model.upgraded
 import com.redits.model.Media
 import com.redits.music.Videos
 import com.redits.music.reason
@@ -88,7 +89,7 @@ class DownloadTest {
         try {
             assertEquals(listOf(320, 240), listOf(p.width, p.height)); assertEquals(30000 / 1001.0, p.fps, 1e-6)
             assertEquals("My video", p.name); assertEquals(6.0, p.durationUs / 1e6, .05)
-            assertEquals(p, Store.project(p.id))
+            assertEquals(p.upgraded(), Store.project(p.id))
         } finally { Store.deleteProject(p.id) }
     }
 }

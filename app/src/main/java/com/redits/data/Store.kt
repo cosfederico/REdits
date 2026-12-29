@@ -14,6 +14,7 @@ import com.redits.model.Sound
 import com.redits.model.Template
 import com.redits.model.heard
 import com.redits.model.missing
+import com.redits.model.upgraded
 import com.redits.work.Jobs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,7 +107,7 @@ object Store {
         _templates.value = read(File(root, "templates.json"), ListSerializer(Template.serializer())) ?: starters
         _bookmarks.value = read(File(root, "bookmarks.json"), ListSerializer(Song.serializer())).orEmpty()
         _projects.value = dir("projects").listFiles().orEmpty().filter { it.extension == "json" }
-            .mapNotNull { read(it, Project.serializer()) }.sortedByDescending { it.modifiedAt }
+            .mapNotNull { read(it, Project.serializer())?.upgraded() }.sortedByDescending { it.modifiedAt }
         _media.value = dir("media").listFiles().orEmpty()
             .mapNotNull { read(File(it, "media.json"), Media.serializer()) }.associateBy { it.id }
     }
@@ -120,7 +121,8 @@ object Store {
     fun project(id: String) = _projects.value.find { it.id == id }
 
     @Synchronized
-    fun save(p: Project) {
+    fun save(project: Project) {
+        val p = project.upgraded()
         write(File(dir("projects"), "${p.id}.json"), Project.serializer(), p)
         _projects.update { l -> (l.filter { it.id != p.id } + p).sortedByDescending { it.modifiedAt } }
     }

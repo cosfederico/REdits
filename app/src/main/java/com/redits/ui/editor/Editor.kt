@@ -42,6 +42,8 @@ sealed interface Sel {
     data class OfClip(val id: String) : Sel
     /** A video track as a whole, [MAIN] or an overlay. */
     data class OfTrack(val id: String) : Sel
+    /** The cut between the clip [id] and the one before it. */
+    data class OfJoin(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
     /** A text, or some of its words. */
     sealed interface OfWords : Sel { val id: String; val words: Set<String> }
@@ -52,7 +54,7 @@ sealed interface Sel {
 /** Shares the menu of the captions. */
 val Sel.ofCaptions: Boolean get() = this == Sel.Captions || this is Sel.OfCaption
 
-enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT, BLEND, MASK }
+enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT, BLEND, MASK, ANIMATE, TRANSITION, FRAME }
 /** Pages of the Style panel. [word] is false for what only makes sense for a text as a whole. */
 enum class Page(val label: String, val word: Boolean = true) { TEMPLATES("Templates"), TEXT("Text"), LOOK("Look"), HIGHLIGHT("Highlight", false), MOTION("Animate", false) }
 /** Smallest side of an area, as a fraction of the canvas. */
@@ -93,10 +95,30 @@ class Editor(private val context: Context, saved: Project) {
     private val tried = mutableSetOf<Pair<String, Span>>()
     private var voices = emptyMap<String, List<Span>>()
 
+    /** Follows the playhead, for whatever has to be composed again when that moves. */
+    private var head by mutableLongStateOf(0)
+    /** Whether the keyframes of the selected item have rows of their own in the timeline. */
+    var unfolded by mutableStateOf(true)
+    /** The chosen keyframe: its property and its time. */
+    var key by mutableStateOf<Pair<String, Long>?>(null)
+
     val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.allClips.find { it.id == s.id } }
-    val mask: Mask? get() = clip?.masks?.let { l -> l.find { it.id == maskId } ?: l.lastOrNull() }
+    /** The selected items as they are at the playhead. */
+    val clipNow: Clip? get() = clip?.let { if (it.keys.isEmpty()) it else { head; it.at(spot(it)) } }
+    val textNow: TextLayer? get() = text?.let { if (it.keys.isEmpty()) it else { head; it.at(spot(it)) } }
+    val soundNow: Sound? get() = clipNow ?: audio?.let { if (it.keys.isEmpty()) it else { head; it.at(spot(it)) } }
+    /** The selected item when it is one that can have keyframes. */
+    val item: Keyed<*>? get() = clip ?: audio ?: text
+    /** Its properties that have some, as they are listed in the timeline. */
+    val keyed: List<Dial<*>> get() = item?.let { i -> i.dials.filter { it.id in i.keys } }.orEmpty()
+    /** The playhead, or the end of [t] next to it. */
+    fun spot(t: Timed): Long = now.coerceIn(t.startUs, t.endUs)
+    private val touch: Long get() = project.frameUs / 2
+    /** The clips on both sides of the selected cut. */
+    val join: Pair<Clip, Clip>? get() = (sel as? Sel.OfJoin)?.let { s -> project.trackOf(s.id)?.let(project::clipsOf)?.zipWithNext()?.find { (a, b) -> b.id == s.id && touches(a, b) } }
+    val mask: Mask? get() = clipNow?.masks?.let { l -> l.find { it.id == maskId } ?: l.lastOrNull() }
     /** The selected video track, or the one of the selected clip. */
-    val track: String? get() = (sel as? Sel.OfTrack)?.id ?: clip?.let { project.trackOf(it.id) }
+    val track: String? get() = (sel as? Sel.OfTrack)?.id ?: (clip ?: join?.second)?.let { project.trackOf(it.id) }
     val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
     val caption: Caption? get() = (sel as? Sel.OfCaption)?.let { s -> project.captions.items.find { it.id == s.id } }
     val text: TextLayer? get() = (sel as? Sel.OfText)?.let { s -> project.texts.find { it.id == s.id } }
@@ -106,7 +128,7 @@ class Editor(private val context: Context, saved: Project) {
     val word: Word? get() = words.singleOrNull()
     val sound: Sound? get() = clip ?: audio
     val now: Long get() = project.toFrame(player.position.value)
-    val style: CaptionStyle get() = words.firstOrNull().let { w -> text?.let { w?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> w?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style } }
+    val style: CaptionStyle get() = words.firstOrNull().let { w -> textNow?.let { w?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> w?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style } }
 
     init {
         current = this
@@ -115,6 +137,7 @@ class Editor(private val context: Context, saved: Project) {
         scope.launch { Store.media.collect { refresh() } }
         scope.launch { Jobs.running.collect { refresh() } }
         scope.launch { player.playing.collect { push() } }
+        scope.launch { player.position.collect { head = it } }
     }
 
     private suspend fun refresh() {
@@ -144,10 +167,10 @@ class Editor(private val context: Context, saved: Project) {
         project = p
         // Selections of removed things go away, and panels about them
         val some = p.captions.items.isNotEmpty()
-        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; else -> clip == null && audio == null && caption == null && text == null }
+        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; is Sel.OfJoin -> join == null; else -> clip == null && audio == null && caption == null && text == null }
         if (lost) {
             sel = if (some && sel.ofCaptions) Sel.Captions else Sel.None
-            if (sel == Sel.None && panel !in listOf(Panel.LEVELS, Panel.CAPTIONS, Panel.LINES)) panel = null
+            if (sel == Sel.None && panel !in listOf(Panel.LEVELS, Panel.CAPTIONS, Panel.LINES, Panel.FRAME)) panel = null
         }
         // They were just made in there
         if (some && sel == Sel.None && panel == Panel.CAPTIONS) sel = Sel.Captions
@@ -195,6 +218,7 @@ class Editor(private val context: Context, saved: Project) {
         if (s == sel) return
         val same = s::class == sel::class || s.ofCaptions && sel.ofCaptions
         sel = s
+        key = null
         // The text list selects the caption being typed in
         if (!same && !(panel == Panel.LINES && s.ofCaptions)) panel = null
         // There is no other part of an image to show
@@ -256,21 +280,53 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Clips moved from this project to [new]; the captions go along if they should. */
     private fun Project.follow(new: Project) = if (Store.settings.value.captionsFollow) following(new, Store.media.value) else new
-    private fun Project.clips(f: (List<Clip>) -> List<Clip>) = follow(copy(clips = f(clips)))
 
     /** Changes place or part of a clip. Works from the state before the drag, so captions cut off on the way return when dragging back. */
     fun changeClip(id: String, f: (Clip) -> Clip) {
         val base = before ?: project
         live { base.trackOf(id)?.let { t -> base.follow(base.onTrack(t) { l -> l.map { if (it.id == id) f(it) else it } }) } ?: base }
     }
-    fun trimClip(id: String, inUs: Long, outUs: Long) = changeClip(id) { it.copy(inUs = inUs, outUs = outUs) }
 
     fun setVideoSync(on: Boolean) { val t = track ?: return; edit { it.syncVideo(t, on, clip?.id) } }
     fun reorderTrack(by: Int) { val t = track ?: return; edit { it.reorderTrack(t, by) } }
 
-    fun moveClip(id: String, to: Int) = edit { p -> p.clips { l -> val c = l.first { it.id == id }; (l - c).toMutableList().apply { add(to.coerceIn(0, size), c) } } }
-    /** Changes the look of the selected clip, and of its whole track when that is synced. */
-    fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { it.restyleClip(id, f) } }
+    /** Like [changeClip], for a clip on its way to a place in any track. */
+    fun moveClip(id: String, to: String, us: Long) { val base = before ?: project; live { base.follow(base.moveClip(id, to, us)) } }
+    /** Puts the selected track at the place [to] from the back. Works from the state before the drag as well. */
+    fun moveTrack(id: String, to: Int) {
+        val base = before ?: project
+        val new = base.moveTrack(id, to)
+        live { new }
+        sel = Sel.OfTrack(new.tracks[to].id)
+    }
+    fun closeGaps() { val t = track ?: return; edit { it.follow(it.closeGaps(t)) } }
+
+    /** Changes the look of the selected clip, and of its whole track when that is synced. What has keyframes changes at the playhead. */
+    fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { p -> p.restyleClip(id) { it.tuned(spot(it), touch, f) } } }
+    /** Changes one clip and never the others of its track. */
+    fun updateOnly(id: String, f: (Clip) -> Clip) = live { p -> p.eachClip { if (it.id == id) f(it) else it } }
+
+    // ---- Keyframes
+
+    private interface Op { fun <T : Keyed<T>> on(t: T): T }
+    private fun rekey(op: Op) {
+        val base = before ?: project
+        val id = when (val s = sel) { is Sel.OfClip -> s.id; is Sel.OfAudio -> s.id; is Sel.OfText -> s.id; else -> return }
+        live { if (clip != null) base.restyleClip(id) { op.on(it) } else base.copy(audio = base.audio.map { if (it.id == id) op.on(it) else it }, texts = base.texts.map { if (it.id == id) op.on(it) else it }) }
+    }
+    /** Sets a keyframe at the playhead, or takes away the one there. */
+    fun toggleKey(id: String) { val i = item ?: return; val us = spot(i); rekey(object : Op { override fun <T : Keyed<T>> on(t: T) = t.toggleKey(id, us - i.originUs + t.originUs, touch) }); end() }
+    fun hasKey(id: String): Boolean { head; return item?.let { i -> i.keys[id]?.near(spot(i) - i.originUs, touch) } != null }
+    val keyNow: Key? get() = key?.let { (id, us) -> item?.keys?.get(id)?.find { it.us == us } }
+    fun deleteKey() { val (id, us) = key ?: return; rekey(object : Op { override fun <T : Keyed<T>> on(t: T) = if (t.keys[id].orEmpty().any { it.us == us }) t.toggleKey(id, us + t.originUs, 0) else t }); key = null; end() }
+    fun easeKey(ease: Ease) { val (id, us) = key ?: return; rekey(object : Op { override fun <T : Keyed<T>> on(t: T) = t.easeKey(id, us, ease) }); end() }
+    /** A step of dragging a keyframe that was at [from]. */
+    fun moveKey(id: String, from: Long, to: Long) { rekey(object : Op { override fun <T : Keyed<T>> on(t: T) = t.moveKey(id, from, to, touch) }); key = id to to }
+    /** Goes to the keyframe before (-1) or after (1) the playhead. */
+    fun skipKey(by: Int) {
+        val l = item?.keyTimes ?: return
+        (if (by > 0) l.firstOrNull { it > now + touch } else l.lastOrNull { it < now - touch })?.let { player.pause(); player.seek(it); key = null }
+    }
 
     /** In the middle of what shows of the clip, a little aside from the masks already there. */
     fun addMask(shape: MaskShape) {
@@ -284,7 +340,7 @@ class Editor(private val context: Context, saved: Project) {
         maskId = new.id
     }
     fun updateMask(f: (Mask) -> Mask) { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.map { if (it.id == id) f(it) else it }) } }
-    fun removeMask() { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.filter { it.id != id }) }; end() }
+    fun removeMask() { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.filter { it.id != id }, keys = c.keys.filterKeys { !it.startsWith(maskDial(id, "")) }) }; end() }
     fun reorderMask(by: Int) { val id = mask?.id ?: return; maskId = id; updateClip { it.copy(masks = it.masks.moved(id, by)) }; end() }
 
     fun updateAudio(f: (AudioClip) -> AudioClip) { val id = audio?.id ?: return; live { p -> p.copy(audio = p.audio.map { if (it.id == id) f(it) else it }) } }
@@ -295,8 +351,8 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfAudio -> edit { it.splitAudio(s.id, t) }
             is Sel.OfCaption -> splitCaption()
             is Sel.OfText -> edit { it.splitText(s.id, t) }
-            is Sel.OfClip -> edit { if (track == MAIN) it.splitClip(t) else it.splitOverlay(s.id, t) }
-            Sel.None, Sel.Captions, is Sel.OfTrack -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit { new } }
+            is Sel.OfClip -> edit { it.splitClip(s.id, t) }
+            Sel.None, Sel.Captions, is Sel.OfTrack, is Sel.OfJoin -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit { new } }
         }
     }
 
@@ -304,17 +360,11 @@ class Editor(private val context: Context, saved: Project) {
     fun duplicate() {
         val p = project
         val (from, at, new) = when (val s = sel) {
-            is Sel.OfClip -> {
-                val old = clip!!
-                if (track != MAIN) p.duplicateOverlay(old).let { (q, c) -> edit { q }; Triple(old.endUs, c.startUs, Sel.OfClip(c.id)) } else {
-                val c = old.copy(id = newId())
-                edit { it.clips { l -> l.flatMap { x -> if (x.id == s.id) listOf(x, c) else listOf(x) } } }
-                Triple(0L, 0L, Sel.OfClip(c.id)) }
-            }
+            is Sel.OfClip -> clip!!.let { old -> val (q, c) = p.duplicate(old); edit { q }; Triple(old.endUs, c.startUs, Sel.OfClip(c.id)) }
             is Sel.OfAudio -> audio!!.let { a -> val (q, c) = p.duplicate(a); edit { q }; Triple(a.endUs, c.startUs, Sel.OfAudio(c.id)) }
             is Sel.OfText -> text!!.let { t -> val (q, c) = p.duplicate(t); edit { q }; Triple(t.endUs, c.startUs, Sel.OfText(c.id)) }
             is Sel.OfCaption -> caption!!.let { o -> val (q, c) = p.duplicate(o) ?: return say("No room for a copy"); edit { q }; Triple(o.endUs, c.startUs, Sel.OfCaption(c.id)) }
-            Sel.Captions, Sel.None, is Sel.OfTrack -> return
+            Sel.Captions, Sel.None, is Sel.OfTrack, is Sel.OfJoin -> return
         }
         select(new)
         // It may be far out of sight
@@ -333,6 +383,7 @@ class Editor(private val context: Context, saved: Project) {
             })
             is Sel.OfText -> p.copy(texts = p.texts.filter { it.id != s.id })
             Sel.Captions -> p.copy(captions = p.captions.copy(items = emptyList()))
+            is Sel.OfJoin -> p.eachClip { if (it.id == s.id) it.copy(join = null) else it }
             Sel.None -> p
         }
     }
@@ -358,9 +409,16 @@ class Editor(private val context: Context, saved: Project) {
         Part.REST -> waves["${s.mediaId}/rest"].takeIf { Store.isolated(s) }
     } ?: waves[s.mediaId]
 
-    fun setSound(gain: Float? = null, muted: Boolean? = null, part: Part? = null, id: String? = sound?.id) = live { p ->
-        p.eachClip { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = part == null && it.voiceOnly, stem = part ?: it.stem) else it }.copy(
-            audio = p.audio.map { if (it.id == id) it.copy(gainDb = gain ?: it.gainDb, muted = muted ?: it.muted, voiceOnly = part == null && it.voiceOnly, stem = part ?: it.stem) else it },
+    /** With an [id] the volume changes as a whole, else at the playhead when it has keyframes. */
+    fun setSound(gain: Float? = null, muted: Boolean? = null, part: Part? = null, id: String? = null) = if (gain != null) live { p ->
+        val one = id ?: sound?.id
+        p.eachClip { c -> if (c.id != one) c else if (id != null) c.leveled(gain) else c.tuned(spot(c), touch) { it.copy(gainDb = gain) } }
+            .copy(audio = p.audio.map { a -> if (a.id != one) a else if (id != null) a.leveled(gain) else a.tuned(spot(a), touch) { it.copy(gainDb = gain) } })
+    } else flags(muted, part, id ?: sound?.id)
+
+    private fun flags(muted: Boolean?, part: Part?, id: String?) = live { p ->
+        p.eachClip { if (it.id == id) it.copy(muted = muted ?: it.muted, voiceOnly = part == null && it.voiceOnly, stem = part ?: it.stem) else it }.copy(
+            audio = p.audio.map { if (it.id == id) it.copy(muted = muted ?: it.muted, voiceOnly = part == null && it.voiceOnly, stem = part ?: it.stem) else it },
         )
     }
 
@@ -431,7 +489,7 @@ class Editor(private val context: Context, saved: Project) {
     /** Sets the volume of the selected sound to reach [lufs], or as close as its peaks allow. */
     fun levelTo(lufs: Float) {
         val l = loudness[sound?.id] ?: return
-        levelGains(listOf(l), lufs)[0]?.let { setSound(gain = it.coerceIn(-60f, 24f)) }
+        levelGains(listOf(l), lufs)[0]?.let { setSound(gain = it.coerceIn(-60f, 24f), id = sound?.id) }
     }
 
     fun autoLevel() = scope.launch {
@@ -440,7 +498,7 @@ class Editor(private val context: Context, saved: Project) {
         val sounds = ((if (p.videoMuted) emptyList() else p.clips) + p.overlays.filter { !it.muted }.flatMap { it.clips } + p.audio).filter { !it.muted }
         val gains = sounds.map { it.id }.zip(levelGains(sounds.map { l.getValue(it.id) }, Store.settings.value.targetLufs)).toMap()
         fun <T : Sound> gain(s: T) = (gains[s.id] ?: s.gainDb).coerceIn(-60f, 24f)
-        edit { q -> q.eachClip { it.copy(gainDb = gain(it)) }.copy(audio = q.audio.map { it.copy(gainDb = gain(it)) }) }
+        edit { q -> q.eachClip { it.leveled(gain(it)) }.copy(audio = q.audio.map { it.leveled(gain(it)) }) }
         loudness = l
     }
 
@@ -452,7 +510,7 @@ class Editor(private val context: Context, saved: Project) {
 
     fun restyle(f: (CaptionStyle) -> CaptionStyle) {
         val ids = words.map { it.id }.toSet()
-        if (text != null) return updateText { it.restyle(ids, f) }
+        if (text != null) return updateText { t -> if (ids.isEmpty()) t.tuned(spot(t), touch) { it.restyle(ids, f) } else t.restyle(ids, f) }
         liveTrack { it.restyle(caption?.id, ids, f) }
     }
 
@@ -482,13 +540,13 @@ class Editor(private val context: Context, saved: Project) {
     val areaLimit: Float get() = if (text != null) 3f else 1f
 
     /** Style of the selected text itself, whatever words are chosen in it. */
-    val whole: CaptionStyle get() = text?.style ?: project.captions.let { t -> caption?.let(t::styleOf) ?: t.style }
+    val whole: CaptionStyle get() = textNow?.style ?: project.captions.let { t -> caption?.let(t::styleOf) ?: t.style }
 
     /** Resizes the area around a new centre. It belongs to the text as a whole. */
     fun area(x: Float, y: Float, width: Float, height: Float) {
         val dx = x - whole.x; val dy = y - whole.y
         val f = { s: CaptionStyle -> s.copy(x = s.x + dx, y = s.y + dy, width = width.coerceIn(MIN_AREA, areaLimit), height = height.coerceIn(MIN_AREA, areaLimit)) }
-        if (text != null) updateText { it.restyle(emptySet(), f) } else liveTrack { it.area(caption?.id, f) }
+        if (text != null) updateText { t -> t.tuned(spot(t), touch) { it.restyle(emptySet(), f) } } else liveTrack { it.area(caption?.id, f) }
     }
 
     fun setSyncArea(on: Boolean) = track { t -> t.syncArea(on, caption?.let(t::styleOf) ?: t.style) }
@@ -584,8 +642,8 @@ class Editor(private val context: Context, saved: Project) {
         val p = project
         val media = Store.media.value
         return when (val s = sel) {
-            is Sel.OfClip -> track!!.let { t -> if (t == MAIN) p.snapClips(s.id.takeIf { !all }, media, range, Store.settings.value.captionsFollow) else p.snapOverlay(t, s.id.takeIf { !all }, media, range).let { (q, e) -> p.follow(q) to e } }
-            is Sel.OfTrack -> if (s.id == MAIN) p.snapClips(null, media, range, Store.settings.value.captionsFollow) else p.snapOverlay(s.id, null, media, range).let { (q, e) -> p.follow(q) to e }
+            is Sel.OfClip -> p.snapClips(track!!, s.id.takeIf { !all }, media, range).let { (q, e) -> p.follow(q) to e }
+            is Sel.OfTrack -> p.snapClips(s.id, null, media, range).let { (q, e) -> p.follow(q) to e }
             is Sel.OfAudio -> p.snapSongs(s.id, all, media, range)
             is Sel.OfText -> p.snapTexts(s.id, all, media, range)
             Sel.Captions, is Sel.OfCaption -> {
@@ -594,7 +652,7 @@ class Editor(private val context: Context, saved: Project) {
                 p.track { it.snapEnds(m, range, p.frameUs, only) } to
                     p.captions.items.indices.filter { only == null || p.captions.items[it].id == only }.mapNotNull { i -> p.captions.reach(i, range, p.frameUs)?.let { Edge(it, p.captions.landing(i, m, range, p.frameUs)) } }
             }
-            Sel.None -> null
+            Sel.None, is Sel.OfJoin -> null
         }
     }
 

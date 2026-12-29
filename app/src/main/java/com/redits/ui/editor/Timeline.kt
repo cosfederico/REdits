@@ -90,6 +90,11 @@ import kotlin.math.roundToInt
 private sealed interface Hit {
     data object Empty : Hit
     data class Add(val track: String) : Hit
+    /** The button on the cut before the clip [id]. */
+    data class OnJoin(val id: String) : Hit
+    /** A row of keyframes, and one in it. */
+    data object OnKeys : Hit
+    data class OnKey(val id: String, val us: Long) : Hit
     /** A row of videos, beside its clips. */
     data class OnTrack(val id: String) : Hit
     data class OnClip(val id: String, val edge: Int) : Hit
@@ -101,28 +106,41 @@ private sealed interface Hit {
     data class OnText(val id: String, val edge: Int) : Hit
 }
 
-/** Where rows sit, in pixels from the top. */
-private class Rows(d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, videos: Int, lanes: Int, scroll: Float) {
+/** Height of a row of keyframes, in dp. */
+const val KEY_ROW = 24
+
+/** Where rows sit, in pixels from the top. [keys] rows of keyframes unfold below the row whose top [open] finds. */
+private class Rows(private val d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, videos: Int, lanes: Int, scroll: Float, private val keys: Int = 0, open: (Rows) -> Pair<Float, Float> = { 0f to 0f }) {
     val ruler = 22 * d
     private val gap = 5 * d
-    private val first = ruler + 4 * d - scroll
     val textH = 28 * d
-    val capTop = first + over * (textH + gap)
     val capH = if (captions) 28 * d else 0f
-    val wordTop = capTop + capH + (if (captions) gap else 0f)
     val wordH = if (words) 28 * d else 0f
-    private val textTop = wordTop + wordH + (if (words) gap else 0f)
-    /** The first rows are those in front of the captions. */
-    fun text(i: Int) = if (i < over) first + i * (textH + gap) else textTop + (i - over) * (textH + gap)
     val clipH = 58 * d
-    val videoTop = text(texts)
-    /** Overlay tracks from the front one down, then the main video. */
-    fun video(i: Int) = videoTop + i * (clipH + gap)
-    val clipTop = video(videos)
-    val laneTop = clipTop + clipH + gap
     val laneH = 38 * d
-    fun lane(i: Int) = laneTop + i * (laneH + gap)
+    private val first = ruler + 4 * d - scroll
+    private val capAt = first + over * (textH + gap)
+    private val wordAt = capAt + capH + (if (captions) gap else 0f)
+    private val textAt = wordAt + wordH + (if (words) gap else 0f)
+    private fun textRow(i: Int) = if (i < over) first + i * (textH + gap) else textAt + (i - over) * (textH + gap)
+    private val videoAt = textRow(texts)
+    private val laneAt = videoAt + (videos + 1) * (clipH + gap)
+    private var split = Float.MAX_VALUE
+    private var tall = 0f
+    init { if (keys > 0) open(this).let { (top, h) -> tall = h; split = top } }
+    private fun below(y: Float) = if (y > split + 1) y + keys * KEY_ROW * d + gap else y
+
+    val capTop = below(capAt)
+    val wordTop = below(wordAt)
+    /** The first rows are those in front of the captions. */
+    fun text(i: Int) = below(textRow(i))
+    val videoTop = below(videoAt)
+    /** Overlay tracks from the front one down, then the main video. */
+    fun video(i: Int) = below(videoAt + i * (clipH + gap))
+    val clipTop = video(videos)
+    fun lane(i: Int) = below(laneAt + i * (laneH + gap))
     val bottom = lane(lanes) + scroll
+    fun key(i: Int) = split + tall + 3 * d + i * KEY_ROW * d
 }
 
 @Composable
@@ -139,8 +157,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
     // While something is dragged the view can be somewhere else than the playhead
     var held by remember { mutableStateOf<Double?>(null) }
     var down by remember { mutableFloatStateOf(0f) }
-    var drop by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var dragX by remember { mutableFloatStateOf(0f) }
+    /** The finger, while something is dragged. */
+    var fingerY by remember { mutableFloatStateOf(0f) }
     var fling by remember { mutableStateOf<Job?>(null) }
     var width by remember { mutableFloatStateOf(1f) }
     var height by remember { mutableFloatStateOf(1f) }
@@ -148,17 +166,26 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
     fun at(): Double = held ?: position.toDouble()
     fun px(us: Double) = (width / 2 + (us - at()) / 1e6 * e.zoom * d).toFloat()
     fun usAt(x: Float) = at() + (x - width / 2) / d / e.zoom * 1e6
-    fun rows(): Rows {
-        val p = e.project
+    fun rows(p: Project = e.project): Rows {
         val texts = textRows(p.texts)
-        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, p.overlays.size, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down)
+        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, p.overlays.size, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down, if (e.unfolded) e.keyed.size else 0) { r ->
+            e.text?.let { t -> r.text(texts[t.id] ?: 0) to r.textH } ?: e.audio?.let { a -> r.lane(lanes(p.audio)[a.id] ?: 0) to r.laneH } ?: (r.video(p.tracks.lastIndex - p.tracks.indexOfFirst { it.id == e.track }.coerceAtLeast(0)) to r.clipH)
+        }
     }
     /** Every video track with its clips and the top of its row, the main one last. */
     fun videoRows(p: Project, r: Rows): List<Triple<String, List<Placed>, Float>> {
         val all = p.placed().groupBy { it.track }
         return (p.overlays.map { it.id }.asReversed() + MAIN).mapIndexed { i, t -> Triple(t, all[t].orEmpty(), r.video(i)) }
     }
-    fun isMain(clip: String) = e.project.trackOf(clip) == MAIN
+    /** Place from the back of the video track at the height [y], one more than there are when it is over all of them. */
+    fun trackAt(y: Float, p: Project): Int {
+        val r = rows(p)
+        val last = p.tracks.lastIndex
+        if (y < r.video(0) - 6 * d) return last + 1
+        return last - ((0..last).lastOrNull { y >= r.video(it) } ?: 0)
+    }
+    /** The finger between the middles of these is on the button of a cut. */
+    fun joins(q: Placed, before: Placed?) = before != null && touches(before, q) && min(q.clip.durationUs, before.clip.durationUs) / 1e6 * e.zoom > 26
     var ticked by remember { mutableLongStateOf(0L) }
     fun tick(strong: Boolean = false) {
         // Racing past a row of beats should not turn into a buzz
@@ -202,6 +229,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
             p.captions.items.forEach { c -> edge(c.startUs, c.endUs, false)?.let { return Hit.OnCaption(c.id, 0) } }
             return Hit.OnCaptions
         }
+        if (e.unfolded) e.keyed.forEachIndexed { i, k ->
+            if (o.y !in r.key(i)..r.key(i) + KEY_ROW * d) return@forEachIndexed
+            val item = e.item!!
+            return item.keys.getValue(k.id).filter { it.us + item.originUs in item.startUs..item.endUs }.minByOrNull { abs(px((it.us + item.originUs).toDouble()) - o.x) }?.takeIf { abs(px((it.us + item.originUs).toDouble()) - o.x) < grab }?.let { Hit.OnKey(k.id, it.us) } ?: Hit.OnKeys
+        }
         val row = textRows(p.texts)
         p.texts.sortedBy { it.id != e.text?.id }.forEach { t ->
             val top = r.text(row.getValue(t.id))
@@ -209,6 +241,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
         }
         videoRows(p, r).forEach { (track, clips, top) ->
             if (o.y !in top..top + r.clipH) return@forEach
+            // The handles of a selected clip lie over the buttons next to it
+            clips.zipWithNext().find { (a, b) -> a.clip.id != e.clip?.id && b.clip.id != e.clip?.id && joins(b, a) && abs(o.x - px(b.startUs.toDouble())) < 11 * d && abs(o.y - top - r.clipH / 2) < 16 * d }?.let { return Hit.OnJoin(it.second.clip.id) }
             clips.find { it.clip.id == e.clip?.id }?.let { q -> edge(q.startUs, q.endUs, true)?.let { return Hit.OnClip(q.clip.id, it) } }
             clips.forEach { q -> edge(q.startUs, q.endUs, false)?.let { return Hit.OnClip(q.clip.id, 0) } }
             val x = px((clips.lastOrNull()?.endUs ?: 0L).toDouble())
@@ -266,7 +300,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
         return moved == true
     }
 
-    suspend fun AwaitPointerEventScope.drag(startX: Float, scroll: Boolean = true, move: (x: Float) -> Unit) {
+    suspend fun AwaitPointerEventScope.drag(startX: Float, scroll: Boolean = true, rowsToo: Boolean = false, move: (x: Float) -> Unit) {
         var x = startX
         var armed = false
         if (held == null) held = position.toDouble()
@@ -276,6 +310,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
             if (ev != null) {
                 val c = ev.changes.first()
                 x = c.position.x
+                fingerY = c.position.y
                 c.consume()
                 if (c.changedToUp() || !c.pressed) break
             }
@@ -284,7 +319,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
             if (x in zone..width - zone || x < min(startX, zone) - 12 * d || x > max(startX, width - zone) + 12 * d) armed = true
             val push = if (!scroll || !armed) 0f else if (x < zone) x - zone else if (x > width - zone) x - (width - zone) else 0f
             if (push != 0f) held = (held!! + push / d / e.zoom * 1e6 * 0.15).coerceIn(0.0, e.project.durationUs * 1.0 + 1e6)
-            if (ev != null || push != 0f) move(x)
+            // More tracks than fit scroll by when the finger is near the top or the bottom
+            val lift = if (!rowsToo) 0f else if (fingerY < rows().ruler) -4 * d else if (fingerY > height - 12 * d) 4 * d else 0f
+            val was = down
+            if (lift != 0f) down = (down + lift).coerceIn(0f, max(0f, rows().bottom - height))
+            if (ev != null || push != 0f || was != down) move(x)
             // Scrolling is the one thing that takes the playhead along
             if (push != 0f) e.player.seek(held!!.toLong())
         }
@@ -298,6 +337,30 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
             animate(0f, 1f) { k, _ -> held = from + (e.player.position.value - from) * k }
             held = null
         }
+    }
+
+    /** Takes a clip along, over the timeline and to other tracks. */
+    suspend fun AwaitPointerEventScope.carry(c: Clip, start: Offset) {
+        val p0 = e.project
+        val track = p0.trackOf(c.id)!!
+        val scenes = if (p0.snap.scenes) Store.media.value[c.mediaId]?.scenes.orEmpty() else emptyList()
+        val others = p0.onTrack(track) { it - c }.markers(Store.media.value)
+        val from = usAt(start.x)
+        val (beats, cuts) = others.partition { it.kind == MarkerKind.BEAT }
+        val head = listOf(Marker(at().toLong(), MarkerKind.CUT))
+        val above = newId()
+        var on = track
+        fingerY = start.y
+        drag(start.x, rowsToo = true) { x ->
+            val free = max(0L, c.startUs + (usAt(x) - from).toLong())
+            val ends = listOf(free, free + c.durationUs)
+            val inside = scenes.filter { it > c.inUs && it < c.outUs }.map { free + it - c.inUs }
+            val fit = stick(align(others, ends, 9) ?: align(head, ends, 9) ?: align(cuts, inside, 5) ?: align(head, inside, 5) ?: align(beats, inside, 3))
+            val to = p0.tracks.getOrNull(trackAt(fingerY, p0))?.id ?: above
+            if (to != on) { tick(); on = to }
+            e.moveClip(c.id, to, if (fit != null) free + fit.shift else p0.toFrame(free))
+        }
+        release()
     }
 
     LaunchedEffect(e) { e.player.playing.collect { if (it) { fling?.cancel(); held = null } } }
@@ -336,75 +399,39 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                         return@awaitEachGesture
                     }
 
-                    h is Hit.OnClip && h.id == e.clip?.id && !isMain(h.id) -> {
+                    h is Hit.OnClip && h.id == e.clip?.id -> {
                         val c = e.clip!!
+                        if (h.edge == 0) { if (moves(start, h)) carry(c, start); return@awaitEachGesture }
+                        val track = p0.trackOf(c.id)!!
+                        val all = p0.clipsOf(track)
+                        // Where two clips touch, a tap on the handle is for the cut
+                        val cut = all.zipWithNext().find { (a, b) -> touches(a, b) && (if (h.edge < 0) b else a).id == c.id }?.second
+                        if (cut != null && beyondSlop(start) != true) { tap(Hit.OnJoin(cut.id), e, add); return@awaitEachGesture }
                         val m = media[c.mediaId]
                         val zero = c.zeroUs
                         val scenes = if (p0.snap.scenes) m?.scenes.orEmpty() else emptyList()
-                        val track = p0.trackOf(c.id)!!
-                        val row = p0.clipsOf(track).filter { it.id != c.id }.map { it.span }
-                        val others = p0.onTrack(track) { it - c }.markers(media)
+                        val row = all.filter { it.id != c.id }.map { it.span }
                         val from = usAt(start.x)
-                        if (h.edge != 0) {
-                            // The footage stays, so its own cuts do as well
-                            val marks = (others + scenes.map { Marker(zero + it, MarkerKind.SCENE) }).sortedBy { it.us }
-                            val lo = maxOf(0L, zero, row.filter { it.to <= c.startUs }.maxOfOrNull { it.to } ?: 0L)
-                            val hi = min(zero + (m?.durationUs ?: c.outUs), row.filter { it.from >= c.endUs }.minOfOrNull { it.from } ?: Long.MAX_VALUE)
-                            drag(start.x) { x ->
-                                val t = snap((if (h.edge < 0) c.startUs else c.endUs) + usAt(x) - from, marks)
-                                e.changeClip(c.id) { if (h.edge < 0) t.coerceIn(lo, c.endUs - p0.frameUs).let { s -> c.copy(startUs = s, inUs = s - zero) } else c.copy(outUs = t.coerceIn(c.startUs + p0.frameUs, max(hi, c.startUs + p0.frameUs)) - zero) }
-                            }
-                        } else if (moves(start, h)) {
-                            val (beats, cuts) = others.partition { it.kind == MarkerKind.BEAT }
-                            val head = listOf(Marker(at().toLong(), MarkerKind.CUT))
-                            drag(start.x) { x ->
-                                val free = max(0L, c.startUs + (usAt(x) - from).toLong())
-                                val ends = listOf(free, free + c.durationUs)
-                                val inside = scenes.filter { it > c.inUs && it < c.outUs }.map { free + it - c.inUs }
-                                val fit = stick(align(others, ends, 9) ?: align(head, ends, 9) ?: align(cuts, inside, 5) ?: align(head, inside, 5) ?: align(beats, inside, 3))
-                                e.changeClip(c.id) { c.copy(startUs = row.nearest(if (fit != null) free + fit.shift else p0.toFrame(free), c.durationUs)) }
-                            }
-                        } else return@awaitEachGesture
+                        // The footage stays, so its own cuts do as well
+                        val marks = (p0.onTrack(track) { it - c }.markers(media) + scenes.map { Marker(zero + it, MarkerKind.SCENE) }).sortedBy { it.us }
+                        val lo = maxOf(0L, zero, row.filter { it.to <= c.startUs }.maxOfOrNull { it.to } ?: 0L)
+                        val hi = min(zero + (m?.durationUs ?: c.outUs), row.filter { it.from >= c.endUs }.minOfOrNull { it.from } ?: Long.MAX_VALUE)
+                        drag(start.x) { x ->
+                            val t = snap((if (h.edge < 0) c.startUs else c.endUs) + usAt(x) - from, marks)
+                            e.changeClip(c.id) { if (h.edge < 0) t.coerceIn(lo, c.endUs - p0.frameUs).let { s -> c.copy(startUs = s, inUs = s - zero) } else c.copy(outUs = t.coerceIn(c.startUs + p0.frameUs, max(hi, c.startUs + p0.frameUs)) - zero) }
+                        }
                         release()
                         return@awaitEachGesture
                     }
 
-                    h is Hit.OnClip && h.edge != 0 -> {
-                        // The other tracks and the music stay while the clips behind the edge move
-                        val still = p0.copy(clips = emptyList()).markers(media)
-                        val i = p0.clips.indexOfFirst { it.id == h.id }
-                        val c = p0.clips[i]
-                        val m = media[c.mediaId]
-                        val s = p0.clipStart(i)
-                        val length = m?.durationUs ?: c.outUs
-                        val view0 = position.toDouble()
-                        val grab = usAt(start.x) - if (h.edge < 0) s else s + c.durationUs
-                        held = view0
-                        if (h.edge < 0) {
-                            val scenes = m?.scenes.orEmpty().map { Marker(it, MarkerKind.SCENE) }
-                            // What moves along with the start: the cuts in the footage and the end of the clip
-                            val inside = (if (p0.snap.scenes) m?.scenes.orEmpty().filter { it < c.outUs } else emptyList()) + c.outUs
-                            drag(start.x, scroll = false) { x ->
-                                // The start is pinned on the timeline, so the view follows the finger instead
-                                val moved = (x - start.x) / d / e.zoom * 1e6
-                                val want = c.inUs + moved
-                                val near = if (p0.snap.on && p0.snap.scenes) scenes.nearest(want.toLong(), (9 / e.zoom * 1e6).toLong())?.us else null
-                                val fit = stick(if (near != null) Fit(0, s) else align(still, inside.filter { it > want }.map { s + it - want.toLong() }, 5))
-                                val out = c.outUs
-                                val to = (near ?: (out - p0.toFrame((out - want).toLong() + (fit?.shift ?: 0)))).coerceIn(0, out - p0.frameUs)
-                                held = view0 - (to - c.inUs)
-                                e.trimClip(c.id, to, out)
-                                // The picture under the playhead stays, unless the trim reaches it
-                                if (view0 >= s) e.player.seek(max(s, held!!.toLong()))
-                            }
-                        } else {
-                            val marks = (still + fixed.filter { it.us < s } +
-                                if (p0.snap.scenes) m?.scenes.orEmpty().filter { it > c.inUs }.map { Marker(s + it - c.inUs, MarkerKind.SCENE) } else emptyList()).sortedBy { it.us }
-                            drag(start.x) { x ->
-                                val end = snap(usAt(x) - grab, marks).coerceIn(s + p0.frameUs, s + length - c.inUs)
-                                e.trimClip(c.id, c.inUs, c.inUs + end - s)
-                            }
-                        }
+                    h is Hit.OnKey -> {
+                        val item = e.item!!
+                        if (beyondSlop(start) != true) { tap(h, e, add); return@awaitEachGesture }
+                        val from = usAt(start.x) - h.us - item.originUs
+                        // The other keyframes and the ends of the item pull as well, and what is inside it
+                        val own = item.keys.flatMap { (id, l) -> l.filter { id != h.id || it.us != h.us }.map { it.us + item.originUs } } + item.startUs + item.endUs
+                        val marks = (fixed + own.map { Marker(it, MarkerKind.CUT) }).sortedBy { it.us }
+                        drag(start.x) { x -> e.moveKey(h.id, h.us, snap(usAt(x) - from, marks).coerceIn(item.startUs, item.endUs) - item.originUs) }
                         release()
                         return@awaitEachGesture
                     }
@@ -468,7 +495,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                         val from = usAt(start.x)
                         if (h.edge != 0) drag(start.x) { x ->
                             val to = snap((if (h.edge < 0) t.startUs else t.endUs) + usAt(x) - from, fixed)
-                            e.updateText { if (h.edge < 0) t.copy(startUs = to.coerceIn(0, t.endUs - p0.frameUs)) else t.copy(endUs = max(to, t.startUs + p0.frameUs)) }
+                            e.updateText { if (h.edge < 0) t.from(to.coerceIn(0, t.endUs - p0.frameUs)) else t.copy(endUs = max(to, t.startUs + p0.frameUs)) }
                         } else if (moves(start, h)) drag(start.x) { x ->
                             val free = t.startUs + (usAt(x) - from).toLong()
                             val ends = listOf(free, free + t.endUs - t.startUs)
@@ -491,29 +518,21 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                     }
                 }
 
-                // Everything else: tap, hold to reorder, two fingers to zoom, or scroll
-                val moved = if (h.item != null && !(h is Hit.OnClip && isMain(h.id))) { if (!moves(start, h)) return@awaitEachGesture; true } else beyondSlop(start, if (h is Hit.OnClip) HOLD_MS else Long.MAX_VALUE)
+                // Everything else: tap, hold to move a clip or a track, two fingers to zoom, or scroll
+                val carried = (h as? Hit.OnClip)?.let { q -> p0.allClips.find { it.id == q.id } }
+                val moved = if (h.item != null && carried == null) { if (!moves(start, h)) return@awaitEachGesture; true } else beyondSlop(start, if (carried != null || h is Hit.OnTrack) HOLD_MS else Long.MAX_VALUE)
                 if (moved == false) { tap(h, e, add); return@awaitEachGesture }
-                if (moved == null && h is Hit.OnClip) {
+                if (moved == null) {
                     tick(true)
-                    e.select(Sel.OfClip(h.id))
-                    dragX = start.x
-                    var to = p0.clips.indexOfFirst { it.id == h.id }
-                    val others = p0.clips.filter { it.id != h.id }
-                    var away = false
-                    drag(start.x) { x ->
-                        dragX = x
-                        if (abs(x - start.x) > viewConfiguration.touchSlop) away = true
-                        val t = usAt(x)
-                        var s = 0L
-                        var n = 0
-                        p0.clips.forEach { c -> if (c.id != h.id && t > s + c.durationUs / 2) n = others.indexOf(c) + 1; s += c.durationUs }
-                        if (n != to) { tick(); to = n }
-                        drop = h.id to n
+                    e.select(if (carried != null) Sel.OfClip(carried.id) else Sel.OfTrack((h as Hit.OnTrack).id))
+                    if (beyondSlop(start) != true) { if (carried != null) menu = start }
+                    else if (carried != null) carry(carried, start)
+                    else {
+                        val id = (h as Hit.OnTrack).id
+                        var on = p0.tracks.indexOfFirst { it.id == id }
+                        drag(start.x, scroll = false, rowsToo = true) { trackAt(fingerY, p0).coerceAtMost(p0.tracks.lastIndex).let { to -> if (to != on) { tick(); on = to; e.moveTrack(id, to) } } }
+                        release()
                     }
-                    if (!away) menu = start else if (drop != null) e.moveClip(h.id, to)
-                    drop = null
-                    release()
                     return@awaitEachGesture
                 }
                 val speed = VelocityTracker()
@@ -619,6 +638,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                 val a = px(t.startUs.toDouble()); val b = px(t.endUs.toDouble())
                 val on = t.id == e.text?.id
                 block(a, b, top, r.textH, d, Tone.Layer.copy(alpha = (if (on) 1f else .6f) * if (t.hidden) .4f else 1f)) { l, w -> label(texts, t.text.replace('\n', ' '), l, top, w, r.textH, d, Color.White) }
+                diamonds(t, top + r.textH - 5 * d, d, ::px)
                 if (on) frame(a, b, top, r.textH, d)
             }
 
@@ -633,7 +653,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                 val s = placed.startUs; val end = placed.endUs
                 if (seen(s, end)) {
                     val l = px(s.toDouble()); val q = px(end.toDouble())
-                    val a = if (drop?.first == c.id || hidden) 0.35f else 1f
+                    val a = if (hidden) 0.35f else 1f
                     block(l, q, top, r.clipH, d, Tone.Raised) { _, _ ->
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, top, r.clipH, d, e.zoom, thumbs, a) }
@@ -647,9 +667,27 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                             }
                         }
                     }
-                    if (c.id == e.clip?.id) frame(l, q, top, r.clipH, d)
+                    fun veil(from: Float, to: Float) = drawPath(Path().apply { moveTo(from, top + r.clipH); lineTo(from, top); lineTo(to, top); close() }, Color.Black.copy(alpha = .6f))
+                    if (placed.from == null) c.enter?.let { veil(l, min(q, l + (it.us / 1e6 * e.zoom * d).toFloat())) }
+                    if (placed.to == null) c.leave?.let { veil(q, max(l, q - (it.us / 1e6 * e.zoom * d).toFloat())) }
+                    diamonds(c, top + r.clipH - 7 * d, d, ::px)
                 }
             }
+            // Over the clips on both of its sides
+            clips.zipWithNext().forEach { (a, b) ->
+                // The handles of a selected clip are there instead
+                if (!seen(b.startUs, b.startUs) || !joins(b, a) || e.clip?.id == a.clip.id || e.clip?.id == b.clip.id) return@forEach
+                val x = px(b.startUs.toDouble()); val y = top + r.clipH / 2
+                val on = b.clip.id == e.join?.second?.id
+                b.from?.let { j -> (j.halfUs / 1e6 * e.zoom * d).toFloat().let { w -> drawRect(Tone.Scene.copy(alpha = .28f), Offset(x - w, top), Size(2 * w, r.clipH)) } }
+                if (on) drawRect(Tone.Scene, Offset(x - 2 * d, top - 2 * d), Size(4 * d, r.clipH + 4 * d))
+                val s = 9 * d
+                drawRoundRect(Color.Black, Offset(x - s - d, y - s - d), Size(2 * s + 2 * d, 2 * s + 2 * d), CornerRadius(6 * d))
+                drawRoundRect(if (on) Tone.Scene else Color.White, Offset(x - s, y - s), Size(2 * s, 2 * s), CornerRadius(5 * d))
+                if (b.from == null) drawLine(Color.Black, Offset(x, y - 5 * d), Offset(x, y + 5 * d), 2 * d)
+                else drawPath(Path().apply { moveTo(x - 6 * d, y - 5 * d); lineTo(x, y); lineTo(x - 6 * d, y + 5 * d); close(); moveTo(x + 6 * d, y - 5 * d); lineTo(x, y); lineTo(x + 6 * d, y + 5 * d); close() }, Color.Black)
+            }
+            clips.find { it.clip.id == e.clip?.id }?.let { frame(px(it.startUs.toDouble()), px(it.endUs.toDouble()), top, r.clipH, d) }
             val plus = px((clips.lastOrNull()?.endUs ?: 0L).toDouble()) + 8 * d
             if (plus < size.width) {
                 drawRoundRect(Color.White, Offset(plus, top + r.clipH / 2 - 20 * d), Size(40 * d, 40 * d), CornerRadius(12 * d))
@@ -657,17 +695,6 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                 drawLine(Color.Black, o - Offset(8 * d, 0f), o + Offset(8 * d, 0f), 2.5f * d); drawLine(Color.Black, o - Offset(0f, 8 * d), o + Offset(0f, 8 * d), 2.5f * d)
             }
             }
-            drop?.let { (id, n) ->
-                val x = px(p.clips.filter { it.id != id }.take(n).let { l -> val i = p.clips.indexOfFirst { it.id == id }; l.sumOf { it.durationUs } + if (n > i) p.clips[i].durationUs else 0L }.toDouble())
-                drawLine(Color.White, Offset(x, r.clipTop - 4 * d), Offset(x, r.clipTop + r.clipH + 4 * d), 4 * d)
-                p.clips.find { it.id == id }?.let { c ->
-                    e.strips[c.mediaId]?.let { st ->
-                        val b = thumb(st, c.mediaId, (c.inUs / st.stepUs).toInt(), thumbs)
-                        drawImage(b, dstOffset = IntOffset((dragX - 28 * d).roundToInt(), (r.clipTop - 10 * d).roundToInt()), dstSize = IntSize((r.clipH * st.width / st.height).roundToInt(), r.clipH.roundToInt()))
-                    }
-                }
-            }
-
             // Music
             val lane = lanes(p.audio)
             p.audio.forEach { a ->
@@ -681,14 +708,29 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                     if (m != null) a.beatTimes(m).forEach { t -> px(t.toDouble()).let { x -> if (x in 0f..size.width) drawCircle(Color.White, 2.2f * d, Offset(x, top + r.laneH - 5 * d)) } }
                     label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (if (m?.deleted == true) "Not downloaded  ·  " else "") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }
+                diamonds(a, top + r.laneH / 2, d, ::px)
                 if (on) frame(l, q, top, r.laneH, d)
             }
 
-            // Where ends would look for something to snap to, and what they would take. Clips of the main video push each other along, so each is looked at on its own
+            // Keyframes of the selected item, a row for every property
+            if (e.unfolded) e.item?.let { item -> e.keyed.forEachIndexed { i, k ->
+                val top = r.key(i); val h = KEY_ROW * d; val y = top + h / 2
+                val l = px(item.startUs.toDouble()); val q = px(item.endUs.toDouble())
+                drawRect(Color(0xFF191919), Offset(l, top + d), Size(q - l, h - 2 * d))
+                val list = item.keys.getValue(k.id).filter { it.us + item.originUs in item.startUs..item.endUs }
+                if (list.isNotEmpty()) drawLine(Tone.Dim.copy(alpha = .5f), Offset(px((list.first().us + item.originUs).toDouble()), y), Offset(px((list.last().us + item.originUs).toDouble()), y), d)
+                // At the edge of the screen, where keyframes only pass by
+                val name = texts.measure(k.label, TextStyle(Tone.Dim, 11.sp, FontWeight.SemiBold), maxLines = 1)
+                drawRoundRect(Color.Black.copy(alpha = .75f), Offset(4 * d, top + 3 * d), Size(name.size.width + 10 * d, h - 6 * d), CornerRadius(5 * d))
+                drawText(name, topLeft = Offset(9 * d, top + (h - name.size.height) / 2))
+                list.forEach { a -> (e.key == k.id to a.us).let { on -> diamond(px((a.us + item.originUs).toDouble()), y, (if (on) 8 else 6) * d, if (on) Tone.Scene else Color.White, d) } }
+            } }
+
+            // Where ends would look for something to snap to, and what they would take
             if (e.panel == Panel.SNAP) {
                 val (top, h) = e.text?.let { r.text(textRows(p.texts).getValue(it.id)) to r.textH } ?: e.audio?.let { r.lane(lanes(p.audio).getValue(it.id)) to r.laneH } ?: e.track?.let { t -> videoRows(p, r).first { it.first == t }.third to r.clipH } ?: (r.capTop to r.capH)
                 val from = min(top, r.videoTop)
-                (if (e.track == MAIN) p.clips.filter { e.clip == null || it.id == e.clip?.id }.flatMap { p.snapClips(it.id, media, settings.snapWindowMs * 1000L, false).second } else e.snapped(true, settings.snapWindowMs * 1000L)?.second)?.filter { seen(it.area.first, it.area.last) }?.forEach { (area, at) ->
+                e.snapped(true, settings.snapWindowMs * 1000L)?.second?.filter { seen(it.area.first, it.area.last) }?.forEach { (area, at) ->
                     val l = px(area.first.toDouble()); val w = px(area.last.toDouble()) - l
                     drawRect(Tone.Scene.copy(alpha = .14f), Offset(l, from), Size(w, r.bottom - from))
                     drawRect(Tone.Scene.copy(alpha = .3f), Offset(l, top), Size(w, h))
@@ -755,6 +797,9 @@ private val Hit.item: Sel? get() = when (this) {
 private fun tap(h: Hit, e: Editor, add: (String) -> Unit) {
     when (h) {
         is Hit.Add -> add(h.track)
+        is Hit.OnJoin -> { e.select(Sel.OfJoin(h.id)); e.open(Panel.TRANSITION) }
+        Hit.OnKeys -> e.key = null
+        is Hit.OnKey -> { e.item?.let { e.player.seek(h.us + it.originUs) }; if (e.panel != Panel.ANIMATE) e.open(Panel.ANIMATE); e.key = h.id to h.us }
         is Hit.OnTrack -> e.select(Sel.OfTrack(h.id).takeIf { it != e.sel } ?: Sel.None)
         Hit.Empty -> e.select(Sel.None)
         is Hit.OnClip -> e.select(if (e.clip?.id == h.id) Sel.OfTrack(e.track!!) else Sel.OfClip(h.id))
@@ -807,6 +852,16 @@ private inline fun DrawScope.block(l: Float, q: Float, top: Float, h: Float, d: 
     clipPath(path) { content(max(rect.left, 0f), min(rect.right, size.width) - max(rect.left, 0f)) }
 }
 
+private fun DrawScope.diamond(x: Float, y: Float, s: Float, color: Color, d: Float) {
+    fun shape(k: Float) = Path().apply { moveTo(x - k, y); lineTo(x, y - k); lineTo(x + k, y); lineTo(x, y + k); close() }
+    drawPath(shape(s + 1.5f * d), Color.Black); drawPath(shape(s), color)
+}
+
+/** Small marks on an item where it has keyframes. */
+private fun DrawScope.diamonds(t: Keyed<*>, y: Float, d: Float, px: (Double) -> Float) {
+    if (t.keys.isNotEmpty()) t.keyTimes.forEach { us -> px(us.toDouble()).let { x -> if (x in 0f..size.width) diamond(x, y, 3.5f * d, Color.White, d) } }
+}
+
 /** White outline with grab bars for the selected element. */
 private fun DrawScope.frame(l: Float, q: Float, top: Float, h: Float, d: Float) {
     val bar = 14 * d
@@ -845,8 +900,8 @@ private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, top: Float, h
 
 private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: Float, top: Float, h: Float, d: Float, zoom: Float, color: Color, px: (Double) -> Float) {
     val step = 3 * d
-    val gain = dbToGain(s.gainDb)
-    val fade = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble())
+    val gain = if (VOLUME in s.keys) 1f else dbToGain(s.gainDb)
+    val fade = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble(), s.keys[VOLUME]?.let { k -> { t -> dbToGain(k.value(s.inUs + t.toLong(), 0)) } })
     val perPx = 1e6 / zoom / d
     val rate = WAVE_RATE * s.percent / 100.0
     val x0 = px(startUs.toDouble())

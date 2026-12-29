@@ -325,6 +325,9 @@ val Magnet: ImageVector by lazy {
     ).build()
 }
 
+/** A keyframe. */
+val Rhombus: ImageVector by lines("Rhombus", "M12 4 L20 12 L12 20 L4 12 Z")
+
 private fun lines(name: String, path: String) = lazy {
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
 }

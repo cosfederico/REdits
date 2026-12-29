@@ -4,7 +4,10 @@ import com.redits.model.Fade
 import com.redits.model.Part
 import com.redits.model.Project
 import com.redits.model.Sound
+import com.redits.model.VOLUME
 import com.redits.model.percent
+import com.redits.model.tracks
+import com.redits.model.value
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteOrder
@@ -56,12 +59,7 @@ class Mixer(private val isolated: (Sound) -> Boolean = { true }, private val pcm
 
     fun mix(p: Project, first: Long, count: Int, out: FloatArray, music: Boolean = true) {
         out.fill(0f, 0, count * 2)
-        var start = 0L
-        if (!p.videoMuted) p.clips.forEach { c ->
-            add(c, start, first, count, out)
-            start += c.durationUs
-        }
-        p.overlays.forEach { t -> if (!t.muted) t.clips.forEach { add(it, it.startUs, first, count, out) } }
+        p.tracks.forEach { t -> if (!t.muted) t.clips.forEach { add(it, it.startUs, first, count, out) } }
         if (music) {
             val end = usToFrames(p.durationUs)
             val n = (end - first).coerceIn(0, count.toLong()).toInt()
@@ -77,8 +75,8 @@ class Mixer(private val isolated: (Sound) -> Boolean = { true }, private val pcm
         val b = minOf(to, first + count)
         if (b <= a) return
         val src = layers(s).ifEmpty { return }
-        val fade = Fade((to - from).toDouble(), usToFrames(s.fadeInUs).toDouble(), usToFrames(s.fadeOutUs).toDouble())
-        read(src, s, out, (a - first).toInt(), usToFrames(s.inUs) + a - from, (b - a).toInt(), dbToGain(s.gainDb), fade, a - from)
+        val fade = Fade((to - from).toDouble(), usToFrames(s.fadeInUs).toDouble(), usToFrames(s.fadeOutUs).toDouble(), s.keys[VOLUME]?.let { k -> { t -> dbToGain(k.value(s.inUs + framesToUs(t.toLong()), 0)) } })
+        read(src, s, out, (a - first).toInt(), usToFrames(s.inUs) + a - from, (b - a).toInt(), if (VOLUME in s.keys) 1f else dbToGain(s.gainDb), fade, a - from)
     }
 
     /** The files a sound is made of. The second one is taken away from the first. */

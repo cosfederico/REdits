@@ -22,7 +22,16 @@ data class TextLayer(
     val above: Boolean = false,
     /** Highest row it may take, so that a copy stays in the one of its original. */
     val row: Int = 0,
-) : Timed {
+    /** Counted from the start of the text. */
+    override val keys: Map<String, List<Key>> = emptyMap(),
+) : Keyed<TextLayer> {
+    override val originUs: Long get() = startUs
+    override val dials: List<Dial<TextLayer>> get() = textDials
+    override fun with(keys: Map<String, List<Key>>) = copy(keys = keys)
+
+    /** Starts at [us] instead, and the keyframes stay where they are on the timeline. */
+    fun from(us: Long) = copy(startUs = us, keys = keys.shifted(startUs - us))
+
     val text: String get() = words.withIndex().joinToString("") { (i, w) -> (if (i == 0) "" else if (w.breaks > 0) "\n".repeat(w.breaks) else " ") + w.text }
 
     /** The same text as a caption, which is what gets laid out and painted. All words are there before the end. */
@@ -101,7 +110,7 @@ fun Project.splitText(id: String, us: Long): Project {
     if (us - t.startUs < frameUs * 9 / 10 || t.endUs - us < frameUs * 9 / 10) return this
     return copy(texts = texts.flatMap {
         if (it.id != id) listOf(it)
-        else listOf(t.copy(endUs = us, style = t.style.copy(leave = Motion.NONE)), t.copy(id = newId(), startUs = us, style = t.style.copy(enter = Motion.NONE, reveal = Reveal.ALL)))
+        else listOf(t.copy(endUs = us, style = t.style.copy(leave = Motion.NONE)), t.from(us).copy(id = newId(), style = t.style.copy(enter = Motion.NONE, reveal = Reveal.ALL)))
     })
 }
 

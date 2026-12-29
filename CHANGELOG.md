@@ -3,6 +3,27 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [3.0.0] - 2026-12-30
+
+### Added
+- Clips move to other tracks. Hold a clip and pull it up or down, also between the main video and overlays, or above all rows
+  for a track of its own. Tracks move the same way: hold a row beside its clips, or use *Forward* and *Backward*.
+- Keyframes for clips, texts and songs, under *Animate* and *Keyframes*: position, scale, rotation, opacity, crop, all
+  adjustments, masks, volume, and the colors and sizes of texts. Each property has its own row below the selected item, where
+  you can pull its keyframes. They snap to cuts, beats and each other, and each can ease in, ease out or both.
+- Ready-made moves under *Animate*: zoom in and out, and pan in four directions, with span, speed and duration. They follow the
+  length of the clip or end earlier, and can be turned into keyframes.
+- Transitions: crossfade, fade to black, fade to white and white flash. Tap the button between two clips, or choose
+  *Transition* for the start and the end of a single one.
+- *Frame* puts something around the whole picture: rounded corners, film, black bars, a polaroid or a viewfinder. Corners and
+  borders look the same in every format.
+- Hold a project in the list to select several, and export, archive or delete them together. A single one can be exported from
+  its menu too.
+
+### Changed
+- Clips of the main video can be anywhere, with gaps between them. Trimming or deleting one no longer moves the others; *Close
+  gaps* on the track brings them together. Projects made with older versions look as before.
+
 ## [2.4.0] - 2026-12-29
 
 ### Added

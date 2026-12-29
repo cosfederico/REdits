@@ -19,9 +19,17 @@ import com.redits.model.Media
 import com.redits.model.MAIN
 import com.redits.model.Placed
 import com.redits.model.Project
+import com.redits.model.Veil
+import com.redits.model.VideoFrame
+import com.redits.model.FrameKind
+import com.redits.model.at
 import com.redits.model.outline
 import com.redits.model.placed
 import com.redits.model.pose
+import com.redits.model.shownAt
+import com.redits.model.tracks
+import com.redits.model.veil
+import com.redits.model.weight
 import java.nio.FloatBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -88,12 +96,17 @@ class FrameRenderer(private val context: Context) {
     private val t3 = Target(); private val t4 = Target()
     private val quad = floats(16)
     private val full = floats(16).apply { put(floatArrayOf(-1f, -1f, 0f, 0f, 1f, -1f, 1f, 0f, -1f, 1f, 0f, 1f, 1f, 1f, 1f, 1f)) }
+    /** The same for a bitmap, whose first row is the top one. */
+    private val turned = floats(16).apply { put(floatArrayOf(-1f, -1f, 0f, 1f, 1f, -1f, 1f, 1f, -1f, 1f, 0f, 0f, 1f, 1f, 1f, 0f)) }
 
     /** A painted text stays on the GPU while it is on screen, so moving or fading it costs nothing. */
     private class Painting { val texture = newTexture(); var key: Any? = null; var area: CaptionPainter.Painted? = null }
 
     private val mixer = Program(MIX)
     private val behind = Target()
+    /** Two clips on their way from one to the other. */
+    private val pair = Target()
+    private val around = Painting()
     private val paintings = HashMap<String, Painting>()
     private var pixels: Bitmap? = null
 
@@ -104,44 +117,100 @@ class FrameRenderer(private val context: Context) {
     /** [uncropped] names a clip to show whole and without the other videos, for the crop tool. */
     fun draw(p: Project, media: Map<String, Media>, us: Long, w: Int, h: Int, output: Int = 0, uncropped: String? = null) {
         val all = p.placed()
-        val hidden = p.overlays.filter { it.hidden }.map { it.id } + if (p.videoHidden) listOf(MAIN) else emptyList()
-        val shown = all.filter { us in it && if (uncropped != null) it.clip.id == uncropped else it.track !in hidden }
+        val hidden = p.tracks.filter { it.hidden }.map { it.id }
+        val shown = all.filter { it.shows(us) && if (uncropped != null) it.clip.id == uncropped else it.track !in hidden }
         // The next one of every track gets its decoder a second early
-        val soon = all.filter { it.track !in hidden && it.startUs > us && it.startUs - us < 1_000_000 }.groupBy { it.track }.map { (_, l) -> l.minBy { it.startUs } }
+        val soon = all.filter { it.track !in hidden && it.startUs - it.leadUs > us && it.startUs - it.leadUs - us < 1_000_000 }.groupBy { it.track }.map { (_, l) -> l.minBy { it.startUs } }
         val keep = (shown + soon).map { it.clip.id }.toSet()
         // Sampling mid-frame picks the nearest source frame, so equal rates never stutter
-        val sources = shown.map { q -> media[q.clip.mediaId]?.let { m -> min(us - q.zeroUs + p.frameUs / 2, q.clip.outUs - 1).let { at -> open(q.clip, m, at, keep)?.also { it.show(at) } } } }
-        soon.forEach { n -> if (shown.none { it.track == n.track && continues(it, n) }) media[n.clip.mediaId]?.let { preload(n.clip, it, n.clip.inUs + p.frameUs / 2) } }
+        val sources = shown.map { q -> media[q.clip.mediaId]?.let { m -> (us - q.zeroUs + p.frameUs / 2).coerceIn(0, max(q.clip.outUs, min(q.clip.outUs + q.trailUs, m.durationUs)) - 1).let { at -> open(q.clip, m, at, keep)?.also { it.show(at) } } } }
+        soon.forEach { n -> if (n.leadUs > 0 || shown.none { it.track == n.track && continues(it, n) }) media[n.clip.mediaId]?.let { preload(n.clip, it, max(0, n.clip.inUs - n.leadUs) + p.frameUs / 2) } }
         if (shown.isNotEmpty() || soon.isNotEmpty()) trim(keep)
 
         glDisable(GL_BLEND)
         bindOutput(output, w, h)
         glClearColor(0f, 0f, 0f, 1f)
         glClear(GL_COLOR_BUFFER_BIT)
-        shown.zip(sources).forEach { (q, source) ->
-            if (source != null) video(if (q.clip.id == uncropped) q.clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL, masks = emptyList()) else q.clip, media.getValue(q.clip.mediaId), source, w, h, output)
+        shown.zip(sources).groupBy { it.first.track }.forEach { (track, l) ->
+            val parts = l.mapNotNull { (q, source) ->
+                val clip = q.clip.shownAt(us).let { if (track == MAIN) it.copy(blend = Blend.NORMAL) else it }
+                if (source == null) null
+                else if (uncropped != null) Part(clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL, masks = emptyList()), media.getValue(clip.mediaId), source, Veil())
+                else Part(clip, media.getValue(clip.mediaId), source, q.veil(us))
+            }
+            if (l.size == 2 && uncropped == null) cross(parts, l[1].first.weight(us), l[1].first.clip.id, w, h, output) else parts.forEach { video(it, w, h, output) }
         }
         (stencils.keys - shown.map { it.clip.id }.toSet()).forEach { stencils.remove(it)!!.target.delete() }
+        val framed = uncropped == null && p.frame.kind != FrameKind.NONE && p.frame.opacity > 0f
+        if (framed && !p.frame.above) frame(p.frame, w, h, output)
         texts(p, us, w, h, output)
+        if (framed && p.frame.above) frame(p.frame, w, h, output)
     }
 
-    private fun video(clip: Clip, m: Media, source: Source, w: Int, h: Int, output: Int) {
-        val a = clip.adjust
-        val filtered = a.sharpness > 0f || a.detail > 0f
+    private fun frame(f: VideoFrame, w: Int, h: Int, output: Int) {
+        val key = listOf(f.copy(opacity = 1f, above = false), w, h)
+        if (key != around.key) {
+            around.key = key
+            val b = FramePainter.paint(f, w, h)
+            glActiveTexture(GL_TEXTURE0)
+            glBindTexture(GL_TEXTURE_2D, around.texture)
+            GLUtils.texImage2D(GL_TEXTURE_2D, 0, b, 0)
+            b.recycle()
+        }
+        compose(around.texture, turned, f.opacity, Blend.NORMAL, w, h, output)
+    }
+
+    /** A clip as it is at one moment. */
+    private class Part(val clip: Clip, val media: Media, val source: Source, val veil: Veil)
+
+    /** Adds up both clips of a crossfade before they go over the picture, or it would show through halfway. */
+    private fun cross(parts: List<Part>, weight: Float, later: String, w: Int, h: Int, output: Int) {
+        pair.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
+        parts.forEach { q ->
+            val own = apart(q, w, h)
+            pair.bind(w, h)
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_ONE, GL_ONE)
+            copy.use()
+            copy.texture("tex", 0, own)
+            copy.set("alpha", q.clip.opacity * q.veil.alpha * if (q.clip.id == later) weight else 1 - weight)
+            copy.quad(full)
+            glDisable(GL_BLEND)
+        }
+        compose(pair.texture, full, 1f, parts.lastOrNull()?.clip?.blend ?: return, w, h, output)
+    }
+
+    private fun video(q: Part, w: Int, h: Int, output: Int) {
+        val alpha = q.clip.opacity * q.veil.alpha
         // Filters, masks and blend modes need the clip as a picture of its own
-        val apart = filtered || clip.blend != Blend.NORMAL || clip.masks.isNotEmpty()
-        val stencil = if (clip.masks.isEmpty()) null else stencil(clip, m, w, h)
-        if (apart) { base.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT) }
-        else { bindOutput(output, w, h); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) }
+        if (q.clip.adjust.let { it.sharpness > 0f || it.detail > 0f } || q.clip.blend != Blend.NORMAL || q.clip.masks.isNotEmpty()) return compose(apart(q, w, h), full, alpha, q.clip.blend, w, h, output)
+        bindOutput(output, w, h)
+        glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        fill(q, alpha, w, h)
+        glDisable(GL_BLEND)
+    }
+
+    /** Draws the clip into whatever is bound. */
+    private fun fill(q: Part, alpha: Float, w: Int, h: Int) {
+        val clip = q.clip; val m = q.media; val source = q.source
+        val a = clip.adjust
         place(clip, m, w, h)
         val program = if (m.isImage) still else picture
         program.use()
         program.texture("tex", 0, source.textureId, if (m.isImage) GL_TEXTURE_2D else OES)
         glUniformMatrix4fv(program.at("m"), 1, false, source.matrix, 0)
-        program.set("adjust", a.brightness, a.contrast, a.saturation, if (apart) 0f else 1 - clip.opacity)
+        program.set("adjust", a.brightness, a.contrast, a.saturation, 1 - alpha)
+        program.set("veil", 1 - q.veil.keep, q.veil.add)
         program.quad(quad)
-        glDisable(GL_BLEND)
-        if (!apart) return
+    }
+
+    /** Draws the clip with its filters and masks into a texture, which stays until the next one. */
+    private fun apart(q: Part, w: Int, h: Int): Int {
+        val a = q.clip.adjust
+        val stencil = if (q.clip.masks.isEmpty()) null else stencil(q.clip, q.media, w, h)
+        base.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
+        fill(q, 1f, w, h)
+        val filtered = a.sharpness > 0f || a.detail > 0f
         if (filtered) sharpen(a, w, h)
         val own = if (filtered) sharp else base
         if (stencil != null) {
@@ -154,7 +223,7 @@ class FrameRenderer(private val context: Context) {
             copy.quad(full)
             glDisable(GL_BLEND)
         }
-        compose(own.texture, full, clip.opacity, clip.blend, w, h, output)
+        return own.texture
     }
 
     /** Texture that tells how much of the clip shows at every place of the canvas. */
@@ -281,7 +350,7 @@ class FrameRenderer(private val context: Context) {
 
     private fun texts(p: Project, us: Long, w: Int, h: Int, output: Int) {
         val t = p.sample(us)
-        val (over, under) = p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.partition { it.above }
+        val (over, under) = p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.map { it.at(us) }.partition { it.above }
         val shown = under.map { it.id to it.track } + listOf(CAPTIONS to p.captions).filter { !p.captions.hidden } + over.map { it.id to it.track }
         shown.forEach { (id, track) -> text(id, track, t, w, h, output) }
         (paintings.keys - shown.map { it.first }.toSet()).forEach { glDeleteTextures(1, intArrayOf(paintings.remove(it)!!.texture), 0) }
@@ -348,14 +417,14 @@ class FrameRenderer(private val context: Context) {
         closeSources()
         opener.shutdown()
         listOf(picture, still, shape, blur, sharpen, copy, mixer).forEach { it.delete() }
-        listOf(base, sharp, t1, t2, t3, t4, behind).forEach { it.delete() }
+        listOf(base, sharp, t1, t2, t3, t4, behind, pair).forEach { it.delete() }
         stencils.values.forEach { it.target.delete() }
-        paintings.values.forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
+        (paintings.values + around).forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
     }
 
     companion object {
         private const val CAPTIONS = "captions"
-        private const val ADJUST = """uniform mat4 m; uniform vec4 adjust;
+        private const val ADJUST = """uniform mat4 m; uniform vec4 adjust; uniform vec2 veil;
 in vec2 uv; out vec4 color;
 void main() {
   vec4 t = read((m * vec4(uv, 0.0, 1.0)).xy);
@@ -363,7 +432,7 @@ void main() {
   c += adjust.x * 0.5;
   c = (c - 0.5) * (adjust.y > 0.0 ? 1.0 + adjust.y * 1.5 : 1.0 + adjust.y * 0.8) + 0.5;
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + adjust.z);
-  color = vec4(clamp(c, 0.0, 1.0), 1.0) * t.a * (1.0 - adjust.w);
+  color = vec4(clamp(clamp(c, 0.0, 1.0) * (1.0 - veil.x) + veil.y, 0.0, 1.0), 1.0) * t.a * (1.0 - adjust.w);
 }"""
         const val PICTURE = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require

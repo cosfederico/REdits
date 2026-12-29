@@ -14,7 +14,9 @@ class TimelineTest {
     private fun caption(id: String, from: Long, to: Long, text: String = id) =
         Caption(id = id, startUs = from, endUs = to, words = listOf(Word(text = text, startUs = from, endUs = to)))
 
-    private val two = Project(name = "p", clips = listOf(Clip("a", "m", 0, 4 * S), Clip("b", "m", 10 * S, 12 * S)))
+    private val two = Project(name = "p", clips = listOf(Clip("a", "m", 0, 4 * S), Clip("b", "m", 10 * S, 12 * S))).upgraded()
+    /** With these clips one after the other. */
+    private fun Project.laid(vararg c: Clip) = following(copy(clips = c.toList()).closeGaps(MAIN))
 
     @Test fun framesRoundTripAtEveryRate() {
         for (fps in listOf(24000 / 1001.0, 24.0, 25.0, 30000 / 1001.0, 30.0, 60000 / 1001.0, 60.0)) {
@@ -42,18 +44,18 @@ class TimelineTest {
     }
 
     @Test fun splitKeepsDuration() {
-        val p = two.splitClip(S)
+        val p = two.splitClip("a", S)
         assertEquals(listOf(S, 3 * S, 2 * S), p.clips.map { it.durationUs })
         assertEquals(two.durationUs, p.durationUs)
         assertEquals(3, p.clips.map { it.id }.toSet().size)
-        assertSame(two, two.splitClip(0))
+        assertSame(two, two.splitClip("a", 0))
     }
 
     @Test fun captionsFollowFootage() {
         val p = two.copy(captions = CaptionTrack(items = listOf(caption("x", S, 2 * S), caption("y", 4 * S, 5 * S))))
-        val trimmed = p.withClips(listOf(p.clips[0].copy(inUs = S / 2), p.clips[1]), true)
+        val trimmed = p.laid(p.clips[0].copy(inUs = S / 2), p.clips[1])
         assertEquals(listOf(S / 2, 7 * S / 2), trimmed.captions.items.map { it.startUs })
-        val swapped = p.withClips(p.clips.reversed(), true)
+        val swapped = p.laid(p.clips[1], p.clips[0])
         assertEquals(listOf("y" to 0L, "x" to 3 * S), swapped.captions.items.map { it.id to it.startUs })
         assertEquals(listOf("y"), p.withClips(p.clips.drop(1), true).captions.items.map { it.id })
         assertEquals(2, p.withClips(p.clips.drop(1), false).captions.items.size)
@@ -62,10 +64,10 @@ class TimelineTest {
     @Test fun trimmingCutsCaptionsAtTheEdge() {
         val c = Caption(id = "c", startUs = 0, endUs = 2 * S, words = words("a", "b", "c", "d"))
         val p = two.copy(captions = CaptionTrack(items = listOf(c)))
-        val left = p.withClips(listOf(p.clips[0].copy(inUs = 3 * S / 4), p.clips[1]), true).captions.items.single()
+        val left = p.laid(p.clips[0].copy(inUs = 3 * S / 4), p.clips[1]).captions.items.single()
         assertEquals(listOf(0L, 5 * S / 4), listOf(left.startUs, left.endUs))
         assertEquals("b c d", left.text)
-        val right = p.withClips(listOf(p.clips[0].copy(outUs = S), p.clips[1]), true).captions.items.single()
+        val right = p.laid(p.clips[0].copy(outUs = S), p.clips[1]).captions.items.single()
         assertEquals(S, right.endUs); assertEquals("a b", right.text)
     }
 
@@ -82,7 +84,7 @@ class TimelineTest {
         assertEquals(listOf(0f, .7071f, 1f, 1f, .7071f, 0f), listOf(0.0, 10.0, 20.0, 60.0, 80.0, 100.0).map { Math.round(f.at(it) * 10000) / 10000f })
         // Longer than the sound: both shrink and meet
         assertEquals(1f, Fade(100.0, 300.0, 100.0).at(75.0), 1e-3f)
-        val c = two.copy(clips = listOf(two.clips[0].copy(fadeInUs = 1, fadeOutUs = 2))).splitClip(S).clips
+        val c = two.copy(clips = listOf(two.clips[0].copy(fadeInUs = 1, fadeOutUs = 2))).splitClip("a", S).clips
         assertEquals(listOf(1L to 0L, 0L to 2L), c.map { it.fadeInUs to it.fadeOutUs })
     }
 
@@ -203,18 +205,18 @@ class TimelineTest {
     @Test fun songsAndClipsSnapWithinTheirMedia() {
         val media = mapOf("v" to Media("v", "", "v", true, 10 * S, scenes = listOf(3 * S)), "s" to Media("s", "", "s", false, 4 * S, beats = listOf(S, 2 * S + 100_000, 3 * S)))
         val p = Project(name = "p", clips = listOf(Clip("a", "v", 0, 2 * S), Clip("b", "v", 5 * S, 6 * S)),
-            audio = listOf(AudioClip("x", "s", 50_000, 50_000, 3 * S + 100_000, markers = MarkerMode.BEATS)))
+            audio = listOf(AudioClip("x", "s", 50_000, 50_000, 3 * S + 100_000, markers = MarkerMode.BEATS))).upgraded()
         // To the start of the video, and to its end; what is heard does not move
         val song = p.snapSongs("x", false, media, 200_000).first.audio.single()
         assertEquals(listOf(0L, 0L, 3 * S), listOf(song.startUs, song.inUs, song.outUs))
         // There is nothing in the file before its start
         assertEquals(50_000L, p.copy(audio = p.audio.map { it.copy(inUs = 0, outUs = 3 * S) }).snapSongs("x", false, media, 200_000).first.audio.single().startUs)
-        // The first clip goes to the beat at 2.1 s, which moves the second one; that then goes to the beat at 3 s
-        val all = p.snapClips(null, media, 200_000, true).first
-        assertEquals(listOf(2 * S + 100_000, 5 * S + 900_000), all.clips.map { it.outUs })
-        assertEquals(listOf(2 * S + 100_000, 6 * S), p.snapClips("a", media, 200_000, true).first.clips.map { it.outUs })
+        // The cut goes to the beat at 2.1 s and both clips with it, the end is there already
+        val all = p.snapClips(MAIN, null, media, 200_000).first
+        assertEquals(listOf(0L to 2 * S + 100_000, 2 * S + 100_000 to 3 * S), all.clips.map { it.startUs to it.endUs })
+        assertEquals(listOf(0L, 5 * S + 100_000), all.clips.map { it.inUs })
         // A cut in the footage behind the end counts too
-        assertEquals(3 * S, p.copy(clips = listOf(Clip("a", "v", 0, 3 * S - 100_000)), audio = emptyList()).snapClips("a", media, 200_000, true).first.clips[0].outUs)
+        assertEquals(3 * S, p.copy(clips = listOf(Clip("a", "v", 0, 3 * S - 100_000)), audio = emptyList()).snapClips(MAIN, "a", media, 200_000).first.clips[0].outUs)
     }
 
     @Test fun splitAllCutsEverythingUnderThePlayhead() {

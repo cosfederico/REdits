@@ -125,44 +125,52 @@ fun ProjectSheet(start: Project, action: String, close: () -> Unit, done: (Proje
 /** Finished files by project, for this run of the app. */
 private val exported = MutableStateFlow<Map<String, Uri>>(emptyMap())
 
+/** Several projects are exported with the same settings, one after the other. */
 @Composable
-fun ExportSheet(p: Project, close: () -> Unit) = Sheet(close) {
+fun ExportSheet(projects: List<Project>, close: () -> Unit) = Sheet(close) {
+    val p = projects[0]
     val context = LocalContext.current
     val set by Store.settings.collectAsState()
     val jobs by Jobs.running.collectAsState()
     val files by exported.collectAsState()
     var format by remember { mutableStateOf(set.format) }
     var side by remember { mutableIntStateOf(set.exportSide) }
-    val (w, h) = Exporter.size(p, side)
-    var mbps by remember(format, side) { mutableFloatStateOf(if (set.exportMbps > 0) set.exportMbps else Exporter.defaultMbps(format, w, h, p.fps)) }
+    val sizes = projects.map { Exporter.size(it, side) }
+    val (w, h) = sizes.maxBy { (w, h) -> w * h }
+    var mbps by remember(format, side) { mutableFloatStateOf(if (set.exportMbps > 0) set.exportMbps else Exporter.defaultMbps(format, w, h, projects.maxOf { it.fps })) }
     var kbps by remember { mutableIntStateOf(set.audioKbps) }
-    val spec = ExportSpec(format, w, h, mbps, kbps)
-    val formats = remember(w, h) { VideoFormat.entries.filter { Exporter.encoder(ExportSpec(it, w, h, 5f, 128)) != null } }
-    val key = "export:${p.id}"
-    val job = jobs[key]
+    val formats = remember(sizes) { VideoFormat.entries.filter { f -> sizes.distinct().all { (w, h) -> Exporter.encoder(ExportSpec(f, w, h, 5f, 128)) != null } } }
+    val running = projects.mapNotNull { jobs["export:${it.id}"] }
+    val finished = projects.count { it.id in files && "export:${it.id}" !in jobs }
+    val done = if (running.isEmpty()) 0f else (finished + running.sumOf { it.progress.toDouble() }.toFloat()) / (finished + running.size)
     Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp), Arrangement.spacedBy(14.dp)) {
-        Text("Export", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
-        if (job != null) {
-            Text("${(job.progress * 100).toInt()}%", Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp), style = MaterialTheme.typography.headlineMedium)
-            LinearProgressIndicator({ job.progress }, Modifier.fillMaxWidth().padding(16.dp), color = Color.White, trackColor = Tone.Line, drawStopIndicator = {})
-            Pill("Cancel", Modifier.fillMaxWidth().padding(horizontal = 16.dp), Icons.Rounded.Close, filled = false) { Jobs.cancel(key) }
+        Text(if (projects.size == 1) "Export" else "Export ${projects.size} projects", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
+        if (running.isNotEmpty()) {
+            Text("${(done * 100).toInt()}%", Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp), style = MaterialTheme.typography.headlineMedium)
+            LinearProgressIndicator({ done }, Modifier.fillMaxWidth().padding(16.dp), color = Color.White, trackColor = Tone.Line, drawStopIndicator = {})
+            Pill("Cancel", Modifier.fillMaxWidth().padding(horizontal = 16.dp), Icons.Rounded.Close, filled = false) { running.forEach { Jobs.cancel(it.key) } }
         } else {
             Chips(VideoFormat.entries.filter { it in formats || it == format }.map { it to it.label }, format) { format = it }
             Chips(listOf(0 to "Project", 480 to "480p", 720 to "720p", 1080 to "1080p", 1440 to "1440p", 2160 to "4K"), side) { side = it }
             SlideRow("Bitrate", mbps, 1f..100f, "%.0f Mbps".format(mbps)) { mbps = it.roundToInt().toFloat() }
             Chips(listOf(128, 192, 256, 320).map { it to "$it kbps" }, kbps) { kbps = it }
             Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(16.dp)) {
-                listOf("$w×$h", fpsName(p.fps), clock(p.durationUs), "~" + megabytes(((mbps * 1e6 + kbps * 1e3) / 8 * p.durationUs / 1e6).toLong())).forEach { Text(it, color = Tone.Dim, style = MaterialTheme.typography.labelMedium) }
+                val length = projects.sumOf { it.durationUs }
+                (if (projects.size == 1) listOf("$w×$h", fpsName(p.fps)) else emptyList<String>()).plus(listOf(clock(length), "~" + megabytes(((mbps * 1e6 + kbps * 1e3) / 8 * length / 1e6).toLong()))).forEach { Text(it, color = Tone.Dim, style = MaterialTheme.typography.labelMedium) }
             }
             val media by Store.media.collectAsState()
-            if (p.audio.any { !it.muted && media[it.mediaId]?.deleted == true }) Text("Songs that are not downloaded will be silent", Modifier.padding(horizontal = 16.dp), color = Tone.Scene, style = MaterialTheme.typography.bodyMedium)
-            val busy = p.mediaIds().any { "voice:$it" in jobs }
+            if (projects.flatMap { it.audio }.any { !it.muted && media[it.mediaId]?.deleted == true }) Text("Songs that are not downloaded will be silent", Modifier.padding(horizontal = 16.dp), color = Tone.Scene, style = MaterialTheme.typography.bodyMedium)
+            val busy = projects.flatMap { it.mediaIds() }.any { "voice:$it" in jobs }
             Pill(if (busy) "Isolating voice" else "Export", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = format in formats && !busy) {
-                exported.update { it - p.id }
+                exported.update { it - projects.map { p -> p.id }.toSet() }
                 val app = context.applicationContext
-                Jobs.start(key, p.name, Lane.EXPORT, "Export") { progress -> Exporter.run(app, p, spec, progress).let { u -> exported.update { it + (p.id to u) } } }
+                projects.zip(sizes).forEach { (p, size) ->
+                    val spec = ExportSpec(format, size.first, size.second, mbps, kbps)
+                    Jobs.start("export:${p.id}", p.name, Lane.EXPORT, "Export") { progress -> Exporter.run(app, p, spec, progress).let { u -> exported.update { it + (p.id to u) } } }
+                }
             }
-            files[p.id]?.let { u ->
+            if (projects.size > 1 && finished > 0) Text("$finished of ${projects.size} exported", Modifier.padding(horizontal = 16.dp), color = Tone.Dim, style = MaterialTheme.typography.bodyMedium)
+            if (projects.size == 1) files[p.id]?.let { u ->
                 Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
                     Pill("Open", Modifier.weight(1f), Icons.Rounded.PlayArrow, false) { view(context, u, Intent.ACTION_VIEW) }
                     Pill("Share", Modifier.weight(1f), Icons.Rounded.Share, false) { view(context, u, Intent.ACTION_SEND) }

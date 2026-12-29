@@ -132,7 +132,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         }
         val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
         val texts = (textRows(e.project.texts).values.maxOrNull() ?: -1) + 1
-        val rows = 22 + 72 + minOf(e.project.overlays.size, 2) * 63 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10
+        val rows = 22 + 72 + minOf(e.project.overlays.size, 2) * 63 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10 + if (e.unfolded && e.keyed.isNotEmpty()) minOf(e.keyed.size, 3) * KEY_ROW + 5 else 0
         // The player keeps at least 120 dp, unless the rows alone need the room
         val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
@@ -193,7 +193,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
     if (e.panel == Panel.LINES) LinesSheet(e)
     when (sheet) {
         Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> e.addWhenReady(m) }
-        Sheet.EXPORT -> { e.end(); ExportSheet(e.project) { sheet = null } }
+        Sheet.EXPORT -> { e.end(); ExportSheet(listOf(e.project)) { sheet = null } }
         Sheet.PROJECT -> ProjectSheet(e.project, "Done", { sheet = null }) { p -> e.edit { it.copy(name = p.name, width = p.width, height = p.height, fps = p.fps) } }
         null -> Unit
     }
@@ -207,7 +207,7 @@ private fun SyncAll(on: Boolean, change: (Boolean) -> Unit) {
 
 private val Panel.title get() = when (this) {
     Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.SPEED -> "Speed"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
-    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Generate"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"; Panel.BLEND -> "Blend"; Panel.MASK -> "Mask"
+    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Generate"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"; Panel.BLEND -> "Blend"; Panel.MASK -> "Mask"; Panel.ANIMATE -> "Animate"; Panel.TRANSITION -> "Transition"; Panel.FRAME -> "Frame"
 }
 
 private fun timecode(p: Project, us: Long): String {
@@ -272,7 +272,9 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
                     else Tool(Icons.Rounded.Download, "Download", badge = job) { Music.download(context.applicationContext, song) }
                 }
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
+                Tool(Rhombus, "Animate", on = e.clip?.move != null || e.item?.keys?.isNotEmpty() == true) { e.open(Panel.ANIMATE) }
                 if (kind == Sel.OfClip::class) {
+                    Tool(Icons.Rounded.AutoAwesomeMotion, "Transition", on = e.clip?.let { it.enter != null || it.leave != null } == true) { e.open(Panel.TRANSITION) }
                     if (media[s?.mediaId]?.isImage != true) Tool(Icons.Rounded.SwapHoriz, "Slide") { e.open(Panel.SLIDE) }
                     Tool(Icons.Rounded.Crop, "Crop") { e.open(Panel.CROP) }
                     Tool(Icons.Rounded.Vignette, "Mask", on = e.clip?.masks?.isNotEmpty() == true) { e.open(Panel.MASK) }
@@ -296,10 +298,10 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
                 Tool(Icons.Rounded.VideoLibrary, "Add media") { addMedia(t) }
                 Tool(Icons.Rounded.Sync, "Sync all", on = e.project.synced(t), enabled = some) { e.setVideoSync(!e.project.synced(t)) }
                 Tool(Magnet, "Snap", enabled = some) { e.open(Panel.SNAP) }
-                if (t != MAIN) {
-                    Tool(Icons.Rounded.FlipToFront, "Forward", enabled = e.project.let { it.reorderTrack(t, 1) !== it }) { e.reorderTrack(1) }
-                    Tool(Icons.Rounded.FlipToBack, "Backward", enabled = e.project.let { it.reorderTrack(t, -1) !== it }) { e.reorderTrack(-1) }
-                }
+                val at = e.project.tracks.indexOfFirst { it.id == t }
+                Tool(Icons.Rounded.FlipToFront, "Forward", enabled = at < e.project.tracks.lastIndex) { e.moveTrack(t, at + 1); e.end() }
+                Tool(Icons.Rounded.FlipToBack, "Backward", enabled = at > 0) { e.moveTrack(t, at - 1); e.end() }
+                Tool(Icons.Rounded.Compress, "Close gaps", enabled = e.project.let { it.closeGaps(t) != it }) { e.closeGaps() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete", enabled = some) { clear = true }
             }
             Sel.Captions::class, Sel.OfCaption::class -> {
@@ -314,12 +316,17 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
                 val id = e.text?.id.orEmpty()
                 Tool(Icons.Rounded.Style, "Style") { e.open(Panel.STYLE) }
                 Tool(Icons.Rounded.Edit, "Edit") { e.open(Panel.TEXT) }
+                Tool(Rhombus, "Keyframes", on = e.text?.keys?.isNotEmpty() == true) { e.open(Panel.ANIMATE) }
                 Tool(Icons.Rounded.FlipToFront, "Forward", enabled = e.project.let { it.reorder(id, 1) !== it }) { e.reorder(1) }
                 Tool(Icons.Rounded.FlipToBack, "Backward", enabled = e.project.let { it.reorder(id, -1) !== it }) { e.reorder(-1) }
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+            }
+            Sel.OfJoin::class -> {
+                Tool(Icons.Rounded.AutoAwesomeMotion, "Transition", on = e.join?.second?.join != null) { e.open(Panel.TRANSITION) }
+                Tool(Icons.Rounded.DeleteOutline, "Delete", enabled = e.join?.second?.join != null) { e.delete() }
             }
             else -> {
                 Tool(Icons.Rounded.VideoLibrary, "Media") { addMedia(MAIN) }
@@ -328,6 +335,7 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
                 Tool(Icons.Rounded.ClosedCaption, "Captions", badge = making) { if (e.project.captions.items.isEmpty()) e.open(Panel.CAPTIONS) else e.select(Sel.Captions) }
                 Tool(Icons.Rounded.TextFields, "Add text") { e.addText() }
                 Tool(Icons.Rounded.ContentCut, "Split", enabled = e.project.durationUs > 0) { e.split() }
+                Tool(Icons.Rounded.FilterFrames, "Frame", on = e.project.frame.kind != FrameKind.NONE) { e.open(Panel.FRAME) }
                 Tool(Icons.Rounded.Equalizer, "Levels", enabled = e.project.durationUs > 0) { e.open(Panel.LEVELS) }
             }
         }
