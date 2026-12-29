@@ -676,10 +676,10 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                 val l = px(a.startUs.toDouble()); val q = px(a.endUs.toDouble())
                 val m = media[a.mediaId]
                 val on = a.id == e.audio?.id
-                block(l, q, top, r.laneH, d, Color(0xFF0E3A33)) { left, w ->
+                block(l, q, top, r.laneH, d, if (m?.deleted == true) Tone.Line else Color(0xFF0E3A33)) { left, w ->
                     e.wave(a)?.let { wave(it, a, a.startUs, l, q, top + 2 * d, r.laneH - 4 * d, d, e.zoom, Tone.Audio.copy(alpha = if (a.muted) .25f else .8f), ::px) }
                     if (m != null) a.beatTimes(m).forEach { t -> px(t.toDouble()).let { x -> if (x in 0f..size.width) drawCircle(Color.White, 2.2f * d, Offset(x, top + r.laneH - 5 * d)) } }
-                    label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
+                    label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (if (m?.deleted == true) "Not downloaded  ·  " else "") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }
                 if (on) frame(l, q, top, r.laneH, d)
             }

@@ -82,15 +82,14 @@ object Music {
             Store.save(m)
             findBeats(id)
         } catch (e: Throwable) {
-            if (Store.media.value[id] == null) dir.deleteRecursively()
+            Store.dropFailed(id)
             throw e
         }
     }
 
-    /** Adds an audio file from the phone to the library and returns the id it will have there. */
-    fun import(context: Context, uri: Uri, name: String): String {
-        val id = "song-" + Integer.toHexString(uri.toString().hashCode())
-        if (Store.media.value[id] != null) return id
+    /** Adds an audio file from the phone to the library, or puts it in the place of the deleted song [id]. Returns the id it will have there. */
+    fun import(context: Context, uri: Uri, name: String, id: String = "song-" + Integer.toHexString(uri.toString().hashCode())): String {
+        if (Store.media.value[id]?.deleted == false) return id
         Jobs.start("song:$id", name, Lane.MEDIA) { progress ->
             val file = Store.mediaFile(id, "source")
             try {
@@ -102,7 +101,7 @@ object Music {
                 Store.save(m)
                 findBeats(id)
             } catch (e: Throwable) {
-                if (Store.media.value[id] == null) Store.mediaDir(id).deleteRecursively()
+                Store.dropFailed(id)
                 throw e
             }
         }

@@ -51,14 +51,27 @@ class StorageTest {
         assertNotNull(Strip.open(used.id)); assertNotNull(Store.pcm(used.id, false))
     }
 
-    @Test fun deletedSongLeavesProjects() {
-        Store.save(Media("test-song", "", "s", false, 5_000_000, song = Song("s", "s", "")))
+    @Test fun deletedSongKeepsItsPlaceInProjects() {
+        val beat = listOf(Peak(500_000, 1f))
+        Store.save(Media("test-song", "", "s", false, 5_000_000, peaks = beat, voiced = listOf(Span(0, 1_000_000)), song = Song("s", "s", "")))
+        Store.mediaFile("test-song", "audio.pcm").writeBytes(ByteArray(400)); assertNotNull(Store.pcm("test-song", false))
         val clip = Clip("c", "test-used", 0, 1_000_000)
         Store.save(Project(id = "test-b", name = "b", clips = listOf(clip), audio = listOf(AudioClip("x", "test-song", 0, 0, 1_000_000), AudioClip("y", "other", 0, 0, 1_000_000))))
         Store.deleteSongs(setOf("test-song"))
-        assertNull(Store.media.value["test-song"])
+        Store.init(app)
+        val left = Store.media.value.getValue("test-song")
+        assertTrue(left.deleted); assertTrue(left.voice.isEmpty()); assertEquals(beat, left.peaks); assertEquals(5_000_000, left.durationUs)
+        assertEquals(listOf("media.json"), Store.mediaDir("test-song").list()!!.toList()); assertNull(Store.pcm("test-song", false))
         val p = Store.project("test-b")!!
-        assertEquals(listOf("other"), p.audio.map { it.mediaId }); assertEquals(listOf(clip), p.clips)
+        assertEquals(listOf("test-song", "other"), p.audio.map { it.mediaId }); assertEquals(listOf(clip), p.clips)
+        // A file from the phone takes the place again
+        val f = File(app.cacheDir, "voice.ogg"); inst.context.assets.open("voice.ogg").use { i -> f.outputStream().use(i::copyTo) }
+        assertEquals("test-song", Music.import(app, Uri.fromFile(f), "s", "test-song"))
+        val end = SystemClock.uptimeMillis() + 20_000
+        while (Store.media.value.getValue("test-song").let { it.deleted || it.peaks == null }) { assertTrue("Timed out", SystemClock.uptimeMillis() < end); SystemClock.sleep(50) }
+        assertNotNull(Store.pcm("test-song", false))
+        // Nobody needs the place any more
+        Store.deleteSongs(setOf("test-song")); Store.deleteProject("test-b"); assertNull(Store.media.value["test-song"])
     }
 
     @Test fun phoneAudioJoinsLibraryAndBookmarks() {

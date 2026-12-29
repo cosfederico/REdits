@@ -186,6 +186,26 @@ cut → caption → add music → level → export
       Downloads folder, and a project if you want one.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/mask.webp" alt="Mask panel with a circle and a star, and the circle with its handles over the picture" width="100%">
+      <h3>Masks you can pull</h3>
+      Seven shapes with a soft edge, for videos and photos. Resize them in the picture or with sliders. Several can add up, cut
+      into each other or intersect, in the order you choose.
+    </td>
+    <td valign="top">
+      <img src="docs/images/photo.webp" alt="A photo between two clips of the main video, and another one selected on an overlay track" width="100%">
+      <h3>Photos next to videos</h3>
+      Put images on the main video or over it, and pull them as long as you need. Crop, masks, filters and blend modes work
+      as they do for videos.
+    </td>
+    <td valign="top">
+      <img src="docs/images/song.webp" alt="Timeline with a deleted song as a grey placeholder, and the Download tool below it" width="100%">
+      <h3>Songs you can get back</h3>
+      Delete songs to free space without losing your edit. Projects keep their place, cuts and beats, and one tap downloads
+      them again.
+    </td>
+  </tr>
 </table>
 
 The timeline moves in frames. Buttons step one frame back or forward, trims land on frame boundaries, and the
@@ -197,7 +217,7 @@ the area you draw. Pull the area at its sides and the text follows.
 
 The list of captions also finds and replaces words, and masks swear words in six languages while the text itself stays.
 
-REdits has no transitions, speed changes for video, or photo tracks yet.
+REdits has no transitions or speed changes for video yet.
 
 ## Under the hood
 
@@ -259,7 +279,7 @@ each click within 5 ms.
    open it on your phone. You need Android 10 or later and a 64-bit ARM processor.
 2. Android asks you to allow installs from your browser or file manager. The app isn't on the Play Store, so Play
    Protect may ask as well.
-3. Create a project, tap *Video*, and start cutting. Models download the first time you use them.
+3. Create a project, tap *Media*, and start cutting. Models download the first time you use them.
 
 REdits tells you when there is a new version, shows what changed, and downloads it if you want. You can also install the new
 APK over the old one yourself. Your projects stay either way.
@@ -319,7 +339,7 @@ system aren't supported.
 <details>
 <summary><strong>A clip turned black</strong></summary>
 
-Videos aren't copied into the app. If you delete or move the original file, the clip has nothing to show.
+Videos and photos aren't copied into the app. If you delete or move the original file, the clip has nothing to show.
 </details>
 
 ## Build from source

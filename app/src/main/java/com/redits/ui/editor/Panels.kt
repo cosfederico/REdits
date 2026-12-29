@@ -1,6 +1,7 @@
 package com.redits.ui.editor
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +57,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +65,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -99,6 +104,7 @@ fun PanelBody(e: Editor, panel: Panel) = when (panel) {
     Panel.CAPTIONS -> CaptionsPanel(e)
     Panel.STYLE -> StylePanel(e)
     Panel.BLEND -> BlendPanel(e)
+    Panel.MASK -> MaskPanel(e)
     Panel.TEXT -> LayerTextPanel(e)
     // A sheet of its own
     Panel.LINES -> Unit
@@ -284,6 +290,57 @@ private fun BlendPanel(e: Editor) {
     }
 }
 
+/** One choice with the outline of a mask. */
+@Composable
+private fun ShapeButton(a: Mask, name: String, on: Boolean, number: Int? = null, click: () -> Unit) = Row(
+    Modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Tone.Raised).selectable(on, role = Role.RadioButton, onClick = click).semantics { contentDescription = name }.padding(horizontal = 12.dp),
+    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+) {
+    val tint = if (on) Color.Black else Color.White
+    Canvas(Modifier.size(20.dp)) { drawPath(Path().apply { a.copy(width = 1f, height = 1f).outline().let { o -> for (i in o.indices step 2) (size.width * (.5f + o[i]) to size.height * (.5f + o[i + 1])).let { (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) } }; close() }, tint) }
+    if (number != null) Text("$number", color = tint, style = MaterialTheme.typography.labelLarge)
+}
+
+/** The masks of the clip in their order on top, below them the chosen one. */
+@Composable
+private fun MaskPanel(e: Editor) {
+    val c = e.clip ?: return
+    val a = e.mask
+    var menu by remember { mutableStateOf(false) }
+    fun set(f: (Mask) -> Mask) = e.updateMask(f)
+    if (a != null) Row(Modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Scroller(Modifier.weight(1f)) {
+            c.masks.forEachIndexed { i, m -> ShapeButton(m, "Mask ${i + 1}", m.id == a.id, i + 1) { e.maskId = m.id } }
+            IconBtn(Icons.Rounded.Add, "Add mask") { e.addMask(a.shape) }
+        }
+        if (c.masks.size > 1) Box {
+            IconBtn(Icons.Rounded.SwapVert, "Order", size = 22.dp) { menu = true }
+            PopupMenu(menu, { menu = false }, listOfNotNull(
+                MenuItem("Move earlier", Icons.Rounded.ChevronLeft) { e.reorderMask(-1) }.takeIf { a.id != c.masks.first().id },
+                MenuItem("Move later", Icons.Rounded.ChevronRight) { e.reorderMask(1) }.takeIf { a.id != c.masks.last().id },
+            ))
+        }
+        IconBtn(Icons.Rounded.DeleteOutline, "Delete mask", size = 22.dp) { e.removeMask() }
+    }
+    Column(Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState())) {
+        Scroller(Modifier.padding(vertical = 6.dp)) {
+            MaskShape.entries.forEach { s -> ShapeButton(Mask(shape = s), s.label, a?.shape == s) { if (a == null) e.addMask(s) else { set { it.copy(shape = s) }; e.end() } } }
+        }
+        if (a == null) return@Column
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            // A single mask has nothing to work with
+            if (c.masks.size > 1 || a.mode != MaskMode.ADD) Segments(MaskMode.entries, a.mode, { it.label }, { v -> set { it.copy(mode = v) }; e.end() }, Modifier.weight(1f)) { v, tint -> Text(v.label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
+            Chip("Invert", a.invert) { set { it.copy(invert = !it.invert) }; e.end() }
+        }
+        SlideRow("Size", a.size, MIN_MASK..2f, pct(a.size), done = e::end) { v -> set { it.scaled(v / it.size) } }
+        SlideRow("Feather", a.feather, 0f..1f, pct(a.feather), done = e::end) { v -> set { it.copy(feather = v) } }
+        SlideRow("Width", a.width, MIN_MASK..2f, pct(a.width), done = e::end) { v -> set { it.copy(width = v) } }
+        SlideRow("Height", a.height, MIN_MASK..2f, pct(a.height), done = e::end) { v -> set { it.copy(height = v) } }
+        SlideRow("Rotation", a.rotation, -180f..180f, "${a.rotation.roundToInt()}°", done = e::end) { v -> set { it.copy(rotation = if (v in -3f..3f) 0f else v) } }
+        if (a.shape == MaskShape.RECTANGLE) SlideRow("Corners", a.corners, 0f..1f, pct(a.corners), done = e::end) { v -> set { it.copy(corners = v) } }
+    }
+}
+
 @Composable
 fun BlendChips(value: Blend, pick: (Blend) -> Unit) = Chips(Blend.entries.map { it to it.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, value, pick = pick)
 
@@ -294,7 +351,7 @@ private fun LevelsPanel(e: Editor) {
     Column {
         Scroller(Modifier.padding(bottom = 6.dp)) { Pill("Auto level", icon = Icons.Rounded.AutoFixHigh) { e.autoLevel() }; LufsPicker(target) { v -> Store.setSettings { it.copy(targetLufs = v) } } }
         LazyColumn(Modifier.heightIn(max = 230.dp)) {
-            items(e.project.allClips + e.project.audio, { it.id }) { s ->
+            items(e.project.allClips.filter { media[it.mediaId]?.isImage != true } + e.project.audio, { it.id }) { s ->
                 Column(Modifier.padding(top = 8.dp)) {
                     val l = e.loudness[s.id]
                     Row(Modifier.padding(horizontal = 16.dp)) {

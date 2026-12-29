@@ -27,6 +27,8 @@ data class Project(
     val videoMuted: Boolean = false,
     /** Black instead of the video row, which can still be heard. */
     val videoHidden: Boolean = false,
+    /** Kept apart from the others on the start screen. */
+    val archived: Boolean = false,
     /** All clips of the main video share one look. */
     val videoSync: Boolean = false,
     /** Further video tracks, back to front. */
@@ -131,6 +133,8 @@ data class Clip(
     /** Only counts on overlay tracks; the clips of the main video follow one another. */
     override val startUs: Long = 0,
     override val stem: Part = Part.ALL,
+    /** Each works on what the ones before it left. */
+    val masks: List<Mask> = emptyList(),
 ) : Sound, Timed {
     override val endUs: Long get() = startUs + durationUs
 }
@@ -341,13 +345,20 @@ data class Media(
     /** Parts of voice.pcm that hold the isolated voice; the rest is still the original sound. */
     val voiced: List<Span> = emptyList(),
     val song: Song? = null,
+    /** Lasts [IMAGE_US], and its clips start in the middle of that. So both ends can be pulled as far as anybody wants. */
+    val isImage: Boolean = false,
 ) {
     /** Size as displayed, after container rotation. */
     val displayWidth: Int get() = if (rotation % 180 == 0) width else height
     val displayHeight: Int get() = if (rotation % 180 == 0) height else width
 
+    /** A song that was deleted while projects use it: they keep its place, and it can be downloaded again. */
+    val deleted: Boolean get() = song != null && !hasAudio
+
     val voice: List<Span> get() = if (hasVoice && voiced.isEmpty()) listOf(Span(0, durationUs)) else voiced
 }
+
+const val IMAGE_US = 86_400_000_000L
 
 @Serializable
 data class Song(

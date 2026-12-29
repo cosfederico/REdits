@@ -52,7 +52,7 @@ sealed interface Sel {
 /** Shares the menu of the captions. */
 val Sel.ofCaptions: Boolean get() = this == Sel.Captions || this is Sel.OfCaption
 
-enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT, BLEND }
+enum class Panel { CROP, ADJUST, VOLUME, SPEED, VOICE, BEATS, SLIDE, LEVELS, SNAP, CAPTIONS, LINES, STYLE, TEXT, BLEND, MASK }
 /** Pages of the Style panel. [word] is false for what only makes sense for a text as a whole. */
 enum class Page(val label: String, val word: Boolean = true) { TEMPLATES("Templates"), TEXT("Text"), LOOK("Look"), HIGHLIGHT("Highlight", false), MOTION("Animate", false) }
 /** Smallest side of an area, as a fraction of the canvas. */
@@ -73,6 +73,8 @@ class Editor(private val context: Context, saved: Project) {
     var marking by mutableStateOf(false)
     /** Pixel ratio the crop tool is locked to, null for free. */
     var cropRatio by mutableStateOf<Float?>(null)
+    /** The mask chosen in the panel. */
+    var maskId by mutableStateOf<String?>(null)
     var version by mutableLongStateOf(0); private set
     var canUndo by mutableStateOf(false); private set
     var canRedo by mutableStateOf(false); private set
@@ -92,6 +94,7 @@ class Editor(private val context: Context, saved: Project) {
     private var voices = emptyMap<String, List<Span>>()
 
     val clip: Clip? get() = (sel as? Sel.OfClip)?.let { s -> project.allClips.find { it.id == s.id } }
+    val mask: Mask? get() = clip?.masks?.let { l -> l.find { it.id == maskId } ?: l.lastOrNull() }
     /** The selected video track, or the one of the selected clip. */
     val track: String? get() = (sel as? Sel.OfTrack)?.id ?: clip?.let { project.trackOf(it.id) }
     val audio: AudioClip? get() = (sel as? Sel.OfAudio)?.let { s -> project.audio.find { it.id == s.id } }
@@ -116,7 +119,7 @@ class Editor(private val context: Context, saved: Project) {
 
     private suspend fun refresh() {
         val media = Store.media.value
-        waiting.filter { it in media }.forEach { waiting -= it; addAudio(media.getValue(it)) }
+        waiting.filter { media[it]?.deleted == false }.forEach { waiting -= it; addAudio(media.getValue(it)) }
         val ids = project.mediaIds()
         // The isolated waveform changes with every part that is added
         val now = ids.associateWith { media[it]?.voice.orEmpty() }
@@ -194,6 +197,8 @@ class Editor(private val context: Context, saved: Project) {
         sel = s
         // The text list selects the caption being typed in
         if (!same && !(panel == Panel.LINES && s.ofCaptions)) panel = null
+        // There is no other part of an image to show
+        if (panel == Panel.SLIDE && Store.media.value[clip?.mediaId]?.isImage == true) panel = null
         push()
     }
 
@@ -201,6 +206,8 @@ class Editor(private val context: Context, saved: Project) {
         if (p != panel) { page = Page.TEXT; marking = false }
         panel = p
         if (panel == Panel.LEVELS) measure()
+        // Masks are worked on in the picture, so it has to be there
+        if (panel == Panel.MASK) clip?.let { c -> project.placed().first { it.clip.id == c.id } }?.let { if (minOf(now, project.durationUs - 1) !in it) player.seek(it.startUs) }
         push()
     }
 
@@ -233,14 +240,14 @@ class Editor(private val context: Context, saved: Project) {
 
     // ---- Clips
 
-    /** Adds videos to a track at the playhead, or without [track] to a new one in front of the others. */
-    fun addVideos(uris: List<Uri>, track: String?) = scope.launch {
+    /** Adds videos and images to a track at the playhead, or without [track] to a new one in front of the others. */
+    fun addMedia(uris: List<Uri>, track: String?) = scope.launch {
         val new = withContext(Dispatchers.IO) {
-            uris.mapNotNull { u -> runCatching { Importer.video(context, u) }.onFailure { Jobs.fail(it.message ?: "Cannot open video") }.getOrNull() }
+            uris.mapNotNull { u -> runCatching { Importer.media(context, u) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrNull() }
         }
         if (new.isEmpty()) return@launch
         // Smaller than the canvas, or it would look as if the main video was gone
-        val clips = new.map { m -> Clip(mediaId = m.id, inUs = 0, outUs = m.durationUs).let { if (track == MAIN) it.copy(fill = Store.settings.value.fillFrame) else it.copy(scale = .6f) } }
+        val clips = new.map { m -> (if (m.isImage) Clip(mediaId = m.id, inUs = IMAGE_US / 2, outUs = IMAGE_US / 2 + Store.settings.value.imageMs * 1000L) else Clip(mediaId = m.id, inUs = 0, outUs = m.durationUs)).let { if (track == MAIN) it.copy(fill = Store.settings.value.fillFrame) else it.copy(scale = .6f) } }
         val at = if (track == null && now >= project.durationUs - project.frameUs) 0L else now
         val over = track ?: VideoTrack().let { t -> edit { it.copy(overlays = it.overlays + t.copy(clips = emptyList())).addTo(t.id, clips, at) }; t.id }
         if (track != null) edit { it.addTo(over, clips, at) } else select(Sel.OfClip(clips[0].id))
@@ -264,6 +271,22 @@ class Editor(private val context: Context, saved: Project) {
     fun moveClip(id: String, to: Int) = edit { p -> p.clips { l -> val c = l.first { it.id == id }; (l - c).toMutableList().apply { add(to.coerceIn(0, size), c) } } }
     /** Changes the look of the selected clip, and of its whole track when that is synced. */
     fun updateClip(f: (Clip) -> Clip) { val id = clip?.id ?: return; live { it.restyleClip(id, f) } }
+
+    /** In the middle of what shows of the clip, a little aside from the masks already there. */
+    fun addMask(shape: MaskShape) {
+        val c = clip ?: return
+        val m = Store.media.value[c.mediaId] ?: return
+        val w = m.displayWidth.toFloat(); val h = m.displayHeight.toFloat()
+        val side = .6f * minOf(c.crop.width * w, c.crop.height * h) / minOf(w, h)
+        val off = .06f * (c.masks.size % 5)
+        val new = Mask(shape = shape, x = c.crop.left + c.crop.width * (.5f + off), y = c.crop.top + c.crop.height * (.5f + off), width = side, height = side)
+        updateClip { it.copy(masks = it.masks + new) }; end()
+        maskId = new.id
+    }
+    fun updateMask(f: (Mask) -> Mask) { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.map { if (it.id == id) f(it) else it }) } }
+    fun removeMask() { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.filter { it.id != id }) }; end() }
+    fun reorderMask(by: Int) { val id = mask?.id ?: return; maskId = id; updateClip { it.copy(masks = it.masks.moved(id, by)) }; end() }
+
     fun updateAudio(f: (AudioClip) -> AudioClip) { val id = audio?.id ?: return; live { p -> p.copy(audio = p.audio.map { if (it.id == id) f(it) else it }) } }
 
     fun split() {
@@ -370,7 +393,8 @@ class Editor(private val context: Context, saved: Project) {
     private fun extendVoice() {
         (project.allClips + project.audio).filter { it.part != Part.ALL }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
-            val have = Store.media.value[id]?.voice ?: return@forEach
+            // A song on its way back has its sound before it is saved
+            val have = Store.media.value[id]?.takeIf { !it.deleted }?.voice ?: return@forEach
             val parts = l.flatMap { have.missing(it.heard) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
             if (parts.isNotEmpty()) isolate(id, parts)
         }
