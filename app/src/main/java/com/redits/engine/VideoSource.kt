@@ -24,7 +24,7 @@ fun MediaExtractor.track(prefix: String): Int =
  * Decodes one video and shows the frame that covers a requested source time in a GL texture.
  * [prepare] may run on any thread; [show] and [release] need the GL thread.
  */
-class VideoSource(context: Context, uri: Uri) {
+class VideoSource(context: Context, uri: Uri) : Source {
     private class Out(val index: Int, val us: Long)
 
     private val extractor = MediaExtractor().apply { setDataSource(context, uri, null) }
@@ -46,8 +46,8 @@ class VideoSource(context: Context, uri: Uri) {
     private var arrived = 0
     private val lock = Object()
 
-    var textureId = 0; private set
-    val matrix = FloatArray(16)
+    override var textureId = 0; private set
+    override val matrix = FloatArray(16)
 
     init {
         val track = extractor.track("video/")
@@ -142,7 +142,7 @@ class VideoSource(context: Context, uri: Uri) {
     }
 
     /** Decodes up to the frame that covers [us] without showing it. */
-    fun prepare(us: Long) {
+    override fun prepare(us: Long) {
         val at = held?.us ?: shownUs
         if (at == NONE || us < coverFrom || us > at + 1_500_000) seek(us)
         while (true) {
@@ -155,9 +155,9 @@ class VideoSource(context: Context, uri: Uri) {
         }
     }
 
-    fun covers(us: Long): Boolean = (held?.us ?: shownUs).let { it != NONE && us >= coverFrom && us <= it + 1_500_000 }
+    override fun covers(us: Long): Boolean = (held?.us ?: shownUs).let { it != NONE && us >= coverFrom && us <= it + 1_500_000 }
 
-    fun show(us: Long) {
+    override fun show(us: Long) {
         attach()
         prepare(us)
         present()
@@ -192,7 +192,7 @@ class VideoSource(context: Context, uri: Uri) {
         texture.getTransformMatrix(matrix)
     }
 
-    fun release() {
+    override fun release() {
         runCatching { codec.stop() }
         codec.release()
         surface.release()

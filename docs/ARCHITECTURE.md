@@ -6,7 +6,7 @@ One Gradle module, `app`, in Kotlin with Jetpack Compose. The packages under `co
 | --- | --- |
 | `model` | Project data and the timeline logic, as pure functions without Android |
 | `audio` | FFT, resampler, transients and beats, loudness, the mixer |
-| `engine` | OpenGL renderer, video decoder, player, exporter |
+| `engine` | OpenGL renderer, video decoder, images, player, exporter |
 | `caption` | Fonts, layout and painting of captions and texts |
 | `ml` | Model downloads, voice isolation, speech recognition |
 | `music` | Song search, song and video downloads, the preview player |
@@ -48,6 +48,17 @@ contrast and saturation, then the unsharp mask and local detail, and puts the te
 or a blend mode is drawn into a picture of its own first. Every track that shows something has a decoder. The radius of the unsharp
 mask scales with the output size, so a 480p proof looks like the 4K file.
 
+An image is a file that lasts 24 hours, and its clips start in the middle of it. Trimming, splitting and snapping therefore
+need no special case, and both ends can be pulled for 12 hours. The renderer reads it once, at up to 4096 pixels, and keeps it as
+a texture with mipmaps.
+
+A deleted song that projects still use keeps its `media.json` with `hasAudio` off, and loses everything else. Its clips stay where
+they are and are silent. A new download writes to the same id, so every project has its sound back at once.
+
+A mask is kept as a fraction of the uncropped picture, so it stays on what it covers when the clip is cropped, moved or turned.
+Its outline is a list of points, which the preview draws and the shader measures the distance to; the feather is a ramp over that
+distance. The masks of a clip are blended into one texture in their order, and only again when the clip changes.
+
 AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be
 43 ms late.
 
@@ -73,6 +84,9 @@ yt-dlp lists the streams, and `qualities` keeps the best one per resolution. H.2
 fastest. Above 1080p YouTube has only VP9 and AV1, so VP9 goes into WebM together with Opus. Picture and sound that come
 apart are joined with `MediaMuxer`, without ffmpeg and without encoding anything again. Encoder silence in front of the
 sound is dropped on the way.
+
+Instagram and others also put VP9 into MP4 with AAC. `MediaMuxer` writes VP9 only into WebM, and WebM takes no AAC, so there the
+sound is encoded again as Opus. The picture is copied as always.
 
 ## Cuts and beats
 

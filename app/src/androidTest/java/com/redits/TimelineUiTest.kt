@@ -18,6 +18,7 @@ import com.redits.caption.CaptionPainter
 import com.redits.data.Store
 import com.redits.data.probe
 import com.redits.model.*
+import com.redits.ui.HomeScreen
 import com.redits.ui.REditsTheme
 import com.redits.ui.editor.Editor
 import com.redits.ui.editor.EditorScreen
@@ -63,7 +64,7 @@ class TimelineUiTest {
         inst.waitForIdleSync(); SystemClock.sleep(400)
     }
 
-    @After fun close() { scene.onActivity { e.close(); Store.deleteProject("test-ui"); Store.deleteMedia("test-song") }; scene.close(); SystemClock.sleep(500) }
+    @After fun close() { scene.onActivity { e.close(); Store.deleteProject("test-ui"); Store.deleteMedia("test-song"); Store.media.value.values.filter { it.name == "image" || it.uri.endsWith("image.png") }.forEach { Store.deleteMedia(it.id) }; Store.deleteMedia("test-image") }; scene.close(); SystemClock.sleep(500) }
 
     // Row centres with captions, before and after a caption is selected
     private val captionY get() = 40 * d
@@ -94,6 +95,12 @@ class TimelineUiTest {
         if (android.os.Build.VERSION.SDK_INT >= 34) ui.clearCache()
         return generateSequence(listOfNotNull(ui.rootInActiveWindow)) { l -> l.flatMap { p -> (0 until p.childCount).mapNotNull(p::getChild) }.ifEmpty { null } }.flatten()
             .firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }?.let { n -> android.graphics.Rect().also(n::getBoundsInScreen) }
+    }
+
+    /** Waits until something is on screen, or gone from there. */
+    private fun sees(label: String, there: Boolean = true) {
+        val end = SystemClock.uptimeMillis() + 5_000
+        while ((find(label) != null) != there) { assertTrue("$label, expected $there", SystemClock.uptimeMillis() < end); SystemClock.sleep(100) }
     }
 
     private fun press(label: String) { val r = find(label) ?: error("No $label"); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400) }
@@ -547,6 +554,77 @@ class TimelineUiTest {
         assertNotNull(find("1 found")); press("Replace with"); inst.sendStringSync("two"); SystemClock.sleep(300); press("Replace all")
         assertEquals("w1 two w3", e.project.captions.items[0].text)
         SystemClock.sleep(500); press("Done"); SystemClock.sleep(700); assertNull(e.panel)
+    }
+
+    @Test fun imagesArePulledAsLongAsWanted() {
+        val f = Store.mediaFile("test-image", "image.png")
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(300, 400, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val set = Store.settings.value
+        try {
+            // Shorter than the free room, so it comes in whole
+            Store.setSettings { it.copy(imageMs = 1500) }
+            scene.onActivity { e.addMedia(listOf(Uri.fromFile(f)), null); e.addMedia(listOf(Uri.fromFile(f)), MAIN) }
+            SystemClock.sleep(1500); inst.waitForIdleSync()
+            assertEquals(listOf(3 * S, 3 * S, 3 * S / 2), e.project.clips.map { it.durationUs })
+            val id = e.project.overlays.single().clips.single().id
+            scene.onActivity { e.player.seek(2 * S); e.changeClip(id) { it.copy(startUs = S) }; e.end(); e.select(Sel.OfClip(id)) }; inst.waitForIdleSync(); SystemClock.sleep(200)
+            assertEquals(S to 5 * S / 2, e.clip!!.let { it.startUs to it.endUs })
+            // Both ends, although nothing of the file would be left at either
+            drag(x(S) - 6 * d, overY, x(S) - 36 * d); assertEquals(.5, e.clip!!.startUs / 1e6, .1); assertEquals(5 * S / 2, e.clip!!.endUs)
+            drag(x(5 * S / 2) + 6 * d, overY, x(5 * S / 2) + 66 * d); assertEquals(3.5, e.clip!!.endUs / 1e6, .2)
+        } finally { Store.setSettings { set } }
+    }
+
+    @Test fun projectsGoIntoTheArchiveAndBack() {
+        // The newest one is the first in the list
+        Store.save(Project(id = "test-ui", name = "to archive", modifiedAt = Long.MAX_VALUE))
+        scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) {} } } }; inst.waitForIdleSync(); SystemClock.sleep(500)
+        press("More"); press("Archive"); sees("Archived"); assertTrue(Store.project("test-ui")!!.archived); sees("to archive", false)
+        press("Archived"); sees("New project", false); sees("to archive")
+        press("More"); press("Unarchive"); SystemClock.sleep(500)
+        // With others in there it stays open
+        if (find("Back") != null) press("Back")
+        sees("New project"); sees("to archive"); assertFalse(Store.project("test-ui")!!.archived)
+        // It does not open by itself with the next one
+        press("More"); press("Archive"); sees("Archived"); sees("New project")
+    }
+
+    @Test fun deletedSongsOfferTheWayBack() {
+        fun song(track: String) = Media("test-song", "", "s", false, 5 * S, hasAudio = false, song = Song(track, "s", ""))
+        Store.save(song("1"))
+        scene.onActivity { a ->
+            e.edit { it.copy(audio = listOf(AudioClip("x", "test-song", 0, 0, 3 * S))) }
+            a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.OfAudio("x"))
+        }
+        sees("Download")
+        // From the phone, so there is nothing to download
+        Store.save(song("song-1")); sees("Find file"); sees("Download", false)
+        Store.save(song("1").copy(hasAudio = true)); sees("Find file", false); sees("Download", false)
+    }
+
+    @Test fun masksAreMadeInThePanelAndPulledInThePicture() {
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.player.seek(4 * S); e.select(Sel.OfClip("a")) }
+        inst.waitForIdleSync(); SystemClock.sleep(700)
+        scene.onActivity { e.open(Panel.MASK) }; inst.waitForIdleSync(); SystemClock.sleep(700)
+        // Goes to where the clip can be seen
+        assertEquals(0L, e.player.position.value)
+        press("Circle"); val a = e.mask!!; assertEquals(MaskShape.ELLIPSE, a.shape)
+        val media = Store.media.value.getValue("test-sync")
+        fun box() = find("Masks")!!
+        fun at(m: Mask, x: Float, y: Float) = box().let { r -> com.redits.engine.MaskSpace(e.clip!!, media, r.width().toFloat(), r.height().toFloat()).at(m, x * m.width, y * m.height).let { (px, py) -> r.left + px to r.top + py } }
+        // The right side alone makes it wider, and the left one stays
+        val left = at(a, -.5f, 0f); at(a, .5f, 0f).let { (px, py) -> drag(px, py, px + 30 * d) }
+        assertTrue(e.mask!!.width > a.width); assertEquals(a.height, e.mask!!.height, 1e-4f); assertEquals(left.first, at(e.mask!!, -.5f, 0f).first, 2f)
+        // From the middle it moves
+        val b = e.mask!!; at(b, 0f, 0f).let { (px, py) -> drag(px, py, px - 25 * d) }
+        assertTrue(e.mask!!.x < b.x); assertEquals(b.width, e.mask!!.width, 1e-4f); assertEquals(b.y, e.mask!!.y, .02f)
+        press("Star"); assertEquals(MaskShape.STAR, e.mask!!.shape); assertEquals(1, e.clip!!.masks.size)
+        // The second one is chosen until the first is picked again
+        press("Add mask"); assertEquals(2, e.clip!!.masks.size); assertEquals(e.clip!!.masks[1].id, e.mask!!.id)
+        press("Subtract"); assertEquals(MaskMode.SUBTRACT, e.mask!!.mode); press("Invert"); assertTrue(e.mask!!.invert)
+        val second = e.mask!!.id; press("Order"); press("Move earlier"); assertEquals(second, e.clip!!.masks[0].id); assertEquals(second, e.mask!!.id)
+        press("Mask 2"); assertEquals(a.id, e.mask!!.id); press("Delete mask"); assertEquals(second, e.clip!!.masks.single().id)
+        scene.onActivity { e.undo() }; assertEquals(2, e.clip!!.masks.size)
     }
 
     @Test fun repeatedSplitsStayUsable() {

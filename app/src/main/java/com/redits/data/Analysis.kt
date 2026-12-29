@@ -6,11 +6,14 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
 import android.net.Uri
 import android.opengl.GLES30
+import androidx.core.graphics.scale
 import com.redits.audio.Pcm
 import com.redits.audio.RATE
 import com.redits.audio.Resampler
+import com.redits.audio.framesToUs
 import com.redits.audio.onsetEnvelope
 import com.redits.audio.pickPeaks
 import com.redits.audio.trackBeats
@@ -19,14 +22,17 @@ import com.redits.engine.FrameRenderer
 import com.redits.engine.OES
 import com.redits.engine.Program
 import com.redits.engine.VideoSource
+import com.redits.engine.decodeImage
 import com.redits.engine.floats
 import com.redits.engine.int
 import com.redits.engine.track
+import com.redits.model.IMAGE_US
 import com.redits.model.Media
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.URLConnection
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
@@ -36,6 +42,8 @@ const val WAVE_RATE = 100
 
 /** Reads size, length and rotation. Throws when the file is not playable. */
 fun probe(context: Context, id: String, uri: Uri, name: String): Media {
+    val type = context.contentResolver.getType(uri) ?: URLConnection.guessContentTypeFromName(uri.path.orEmpty())
+    if (type?.startsWith("image/") == true) return decodeImage(context, uri).let { Media(id, uri.toString(), name, false, IMAGE_US, it.width, it.height, hasAudio = false, isImage = true) }
     val x = MediaExtractor()
     try {
         x.setDataSource(context, uri, null)
@@ -143,6 +151,45 @@ private suspend fun decodeRaw(context: Context, m: Media, file: File, progress: 
 
 private val ZERO = ByteArray(4)
 
+/** Encodes the sound of [from] as Opus into the WebM file [to]. */
+suspend fun toOpus(context: Context, from: File, to: File, progress: (Float) -> Unit) {
+    val raw = File(to.path + ".raw"); val pcm = File(to.path + ".pcm")
+    val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+    val muxer = MediaMuxer(to.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM)
+    try {
+        val rate = decodeRaw(context, probe(context, "", Uri.fromFile(from), ""), raw) { progress(it * .5f) }
+        if (rate == RATE) check(raw.renameTo(pcm)) else convert(raw, rate, RATE, pcm)
+        val src = Pcm(pcm)
+        c.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, RATE, 2).apply { setInteger(MediaFormat.KEY_BIT_RATE, 192_000) }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        c.start()
+        val info = MediaCodec.BufferInfo()
+        var at = 0L
+        var input = true
+        while (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM == 0) {
+            currentCoroutineContext().ensureActive()
+            if (input) c.dequeueInputBuffer(2_000).takeIf { it >= 0 }?.let { i ->
+                val b = c.getInputBuffer(i)!!.order(ByteOrder.nativeOrder())
+                val n = minOf(src.frames - at, b.capacity() / 4L).toInt()
+                for (k in 0 until n * 2) b.putShort(k * 2, src.data[(at * 2).toInt() + k])
+                input = at + n < src.frames
+                c.queueInputBuffer(i, 0, n * 4, framesToUs(at), if (input) 0 else MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                at += n
+                progress(.5f + .5f * at / src.frames.coerceAtLeast(1))
+            }
+            val o = c.dequeueOutputBuffer(info, 2_000)
+            if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { muxer.addTrack(c.outputFormat); muxer.start() }
+            if (o < 0) continue
+            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) muxer.writeSampleData(0, c.getOutputBuffer(o)!!, info)
+            c.releaseOutputBuffer(o, false)
+        }
+        muxer.stop()
+    } finally {
+        c.release()
+        runCatching { muxer.release() }
+        raw.delete(); pcm.delete()
+    }
+}
+
 /** Changes the sample rate of a raw stereo file. */
 suspend fun convert(from: File, fromRate: Int, toRate: Int, to: File, progress: (Float) -> Unit = {}) {
     val src = Pcm(from)
@@ -213,10 +260,23 @@ class Strip private constructor(val width: Int, val height: Int, val stepUs: Lon
     }
 }
 
+private fun stripWidth(m: Media, h: Int) = (h * m.displayWidth / m.displayHeight.coerceAtLeast(1)).coerceIn(24, 256)
+private fun stripHead(w: Int, h: Int, stepUs: Long) = ByteBuffer.allocate(Strip.HEAD).order(ByteOrder.LITTLE_ENDIAN).putInt(w).putInt(h).putLong(stepUs).array()
+
+/** A filmstrip with a single picture. */
+fun stripImage(context: Context, m: Media) {
+    val h = 96
+    val w = stripWidth(m, h)
+    val small = decodeImage(context, Uri.parse(m.uri)).scale(w, h)
+    val tmp = Store.mediaFile(m.id, "strip.tmp")
+    tmp.writeBytes(stripHead(w, h, m.durationUs) + ByteBuffer.allocate(w * h * 4).also(small::copyPixelsToBuffer).array())
+    check(tmp.renameTo(Store.mediaFile(m.id, Strip.FILE)))
+}
+
 /** One pass over the video that builds the filmstrip and finds cuts inside the footage. */
 suspend fun scanVideo(context: Context, m: Media, progress: (Float) -> Unit) {
     val h = 96
-    val w = (h * m.displayWidth / m.displayHeight.coerceAtLeast(1)).coerceIn(24, 256)
+    val w = stripWidth(m, h)
     val step = maxOf(500_000L, m.durationUs / 400)
     val egl = Egl()
     val surface = egl.offscreen(w, h)
@@ -239,7 +299,7 @@ suspend fun scanVideo(context: Context, m: Media, progress: (Float) -> Unit) {
         val times = mutableListOf<Long>()
         val scores = mutableListOf<Float>()
         tmp.outputStream().buffered().use { sink ->
-            sink.write(ByteBuffer.allocate(Strip.HEAD).order(ByteOrder.LITTLE_ENDIAN).putInt(w).putInt(h).putLong(step).array())
+            sink.write(stripHead(w, h, step))
             var due = 0L
             while (true) {
                 currentCoroutineContext().ensureActive()

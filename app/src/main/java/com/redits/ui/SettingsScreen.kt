@@ -69,6 +69,7 @@ fun SettingsScreen(modifier: Modifier) {
         SwitchRow("Fill frame", s.fillFrame) { v -> set { it.copy(fillFrame = v) } }
 
         Heading("Editing")
+        SlideRow("Image length", s.imageMs / 1000f, .5f..15f, "%.1f s".format(s.imageMs / 1000f)) { v -> set { it.copy(imageMs = (v * 10).roundToInt() * 100) } }
         SwitchRow("Captions follow clips", s.captionsFollow) { v -> set { it.copy(captionsFollow = v) } }
         SwitchRow("Loop playback", s.loop) { v -> set { it.copy(loop = v) } }
         SwitchRow("Haptics", s.haptics) { v -> set { it.copy(haptics = v) } }
@@ -162,7 +163,7 @@ private fun Storage() {
     val scope = rememberCoroutineScope()
     var ask by remember { mutableStateOf<Cache?>(null) }
     var cleared by remember { mutableIntStateOf(0) }
-    val songs = media.values.filter { it.song != null }.map { it.id }.toSet()
+    val songs = media.values.filter { it.song != null && !it.deleted }.map { it.id }.toSet()
     // A running job may be reading or writing any of these
     val idle = jobs.isEmpty()
     val sizes by produceState(emptyMap<Cache, Long>(), media, idle, cleared) {
@@ -179,7 +180,7 @@ private fun Storage() {
     ask?.let { c ->
         val used = projects.filter { p -> p.audio.any { it.mediaId in songs } }.joinToString { it.name }
         val title = when (c) {
-            Cache.SONGS -> "Delete all songs?" + if (used.isEmpty()) "" else " Some are used in $used."
+            Cache.SONGS -> "Delete all songs?" + if (used.isEmpty()) "" else " Some are used in $used, where placeholders stay."
             Cache.VIDEO -> "Clear video cache?"
             Cache.MODELS -> "Delete all models?"
         }

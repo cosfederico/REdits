@@ -11,11 +11,15 @@ import com.redits.model.Blend
 import com.redits.model.CaptionTrack
 import com.redits.model.Adjust
 import com.redits.model.Clip
+import com.redits.model.Mask
+import com.redits.model.MaskMode
+import com.redits.model.MASK_POINTS
 import com.redits.model.Crop
 import com.redits.model.Media
 import com.redits.model.MAIN
 import com.redits.model.Placed
 import com.redits.model.Project
+import com.redits.model.outline
 import com.redits.model.placed
 import com.redits.model.pose
 import java.nio.FloatBuffer
@@ -34,13 +38,47 @@ fun Clip.sizeOn(m: Media, w: Float, h: Float): Pair<Float, Float> {
     return cw * fit to ch * fit
 }
 
+/** Where the masks of a clip lie on a canvas of [w] × [h]. They hold on to the footage, so a crop does not move them. */
+class MaskSpace(private val c: Clip, m: Media, private val w: Float, private val h: Float) {
+    private val scale = c.sizeOn(m, w, h).first / (c.crop.width * m.displayWidth)
+    private val fullW = m.displayWidth * scale
+    private val fullH = m.displayHeight * scale
+    /** Pixels of the length 1. */
+    val unit = min(fullW, fullH)
+
+    private fun turned(x: Float, y: Float, degrees: Float): Pair<Float, Float> {
+        val r = Math.toRadians(degrees.toDouble()); val cos = cos(r).toFloat(); val sin = sin(r).toFloat()
+        return x * cos - y * sin to x * sin + y * cos
+    }
+
+    fun turn(a: Mask) = c.rotation + a.rotation
+
+    /** Place on the canvas of a point given from the centre of the mask, before that is turned. */
+    fun at(a: Mask, x: Float = 0f, y: Float = 0f): Pair<Float, Float> {
+        val (cx, cy) = turned((a.x - (c.crop.left + c.crop.right) / 2) * fullW, (a.y - (c.crop.top + c.crop.bottom) / 2) * fullH, c.rotation)
+        val (dx, dy) = turned(x * unit, y * unit, turn(a))
+        return (.5f + c.x) * w + cx + dx to (.5f + c.y) * h + cy + dy
+    }
+
+    /** The outline on the canvas as x, y, x, y... */
+    fun points(a: Mask): FloatArray = a.outline().also { o -> for (i in o.indices step 2) at(a, o[i], o[i + 1]).let { (x, y) -> o[i] = x; o[i + 1] = y } }
+
+    /** The mask moved by pixels of the canvas. Its centre stays on what shows of the clip, or it could get lost. */
+    fun moved(a: Mask, dx: Float, dy: Float): Mask {
+        val (x, y) = turned(dx, dy, -c.rotation)
+        return a.copy(x = (a.x + x / fullW).coerceIn(c.crop.left, c.crop.right), y = (a.y + y / fullH).coerceIn(c.crop.top, c.crop.bottom))
+    }
+}
+
 /** Draws the finished picture of a project at any time. GL thread only. */
 class FrameRenderer(private val context: Context) {
-    private class Slot(val mediaId: String, val source: Future<VideoSource?>)
+    private class Slot(val mediaId: String, val source: Future<Source?>)
 
     private val slots = LinkedHashMap<String, Slot>()
     private val opener = Executors.newSingleThreadExecutor()
     private val picture = Program(PICTURE)
+    private val still = Program(STILL)
+    private val shape = Program(SHAPE)
     private val blur = Program(BLUR)
     private val sharpen = Program(SHARPEN)
     private val copy = Program(COPY)
@@ -58,6 +96,10 @@ class FrameRenderer(private val context: Context) {
     private val behind = Target()
     private val paintings = HashMap<String, Painting>()
     private var pixels: Bitmap? = null
+
+    /** The masks of a clip put together, drawn again only when the clip changes. */
+    private class Stencil { val target = Target(); var key: Any? = null }
+    private val stencils = HashMap<String, Stencil>()
 
     /** [uncropped] names a clip to show whole and without the other videos, for the crop tool. */
     fun draw(p: Project, media: Map<String, Media>, us: Long, w: Int, h: Int, output: Int = 0, uncropped: String? = null) {
@@ -77,28 +119,75 @@ class FrameRenderer(private val context: Context) {
         glClearColor(0f, 0f, 0f, 1f)
         glClear(GL_COLOR_BUFFER_BIT)
         shown.zip(sources).forEach { (q, source) ->
-            if (source != null) video(if (q.clip.id == uncropped) q.clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL) else q.clip, media.getValue(q.clip.mediaId), source, w, h, output)
+            if (source != null) video(if (q.clip.id == uncropped) q.clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL, masks = emptyList()) else q.clip, media.getValue(q.clip.mediaId), source, w, h, output)
         }
+        (stencils.keys - shown.map { it.clip.id }.toSet()).forEach { stencils.remove(it)!!.target.delete() }
         texts(p, us, w, h, output)
     }
 
-    private fun video(clip: Clip, m: Media, source: VideoSource, w: Int, h: Int, output: Int) {
+    private fun video(clip: Clip, m: Media, source: Source, w: Int, h: Int, output: Int) {
         val a = clip.adjust
         val filtered = a.sharpness > 0f || a.detail > 0f
-        // Filters and blend modes need the clip as a picture of its own
-        val apart = filtered || clip.blend != Blend.NORMAL
+        // Filters, masks and blend modes need the clip as a picture of its own
+        val apart = filtered || clip.blend != Blend.NORMAL || clip.masks.isNotEmpty()
+        val stencil = if (clip.masks.isEmpty()) null else stencil(clip, m, w, h)
         if (apart) { base.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT) }
         else { bindOutput(output, w, h); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) }
         place(clip, m, w, h)
-        picture.use()
-        picture.texture("tex", 0, source.textureId, OES)
-        glUniformMatrix4fv(picture.at("m"), 1, false, source.matrix, 0)
-        picture.set("adjust", a.brightness, a.contrast, a.saturation, if (apart) 0f else 1 - clip.opacity)
-        picture.quad(quad)
+        val program = if (m.isImage) still else picture
+        program.use()
+        program.texture("tex", 0, source.textureId, if (m.isImage) GL_TEXTURE_2D else OES)
+        glUniformMatrix4fv(program.at("m"), 1, false, source.matrix, 0)
+        program.set("adjust", a.brightness, a.contrast, a.saturation, if (apart) 0f else 1 - clip.opacity)
+        program.quad(quad)
         glDisable(GL_BLEND)
         if (!apart) return
         if (filtered) sharpen(a, w, h)
-        compose(if (filtered) sharp.texture else base.texture, full, clip.opacity, clip.blend, w, h, output)
+        val own = if (filtered) sharp else base
+        if (stencil != null) {
+            own.bind(w, h)
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_ZERO, GL_SRC_ALPHA)
+            copy.use()
+            copy.texture("tex", 0, stencil)
+            copy.set("alpha", 1f)
+            copy.quad(full)
+            glDisable(GL_BLEND)
+        }
+        compose(own.texture, full, clip.opacity, clip.blend, w, h, output)
+    }
+
+    /** Texture that tells how much of the clip shows at every place of the canvas. */
+    private fun stencil(clip: Clip, m: Media, w: Int, h: Int): Int {
+        val s = stencils.getOrPut(clip.id) { Stencil() }
+        val key = listOf(w, h, clip)
+        if (key == s.key) return s.target.texture
+        s.key = key
+        val space = MaskSpace(clip, m, w.toFloat(), h.toFloat())
+        s.target.bind(w, h)
+        // The first one is added to nothing, or takes away from the whole picture
+        val start = if (clip.masks[0].mode == MaskMode.ADD) 0f else 1f
+        glClearColor(start, start, start, start)
+        glClear(GL_COLOR_BUFFER_BIT)
+        glEnable(GL_BLEND)
+        shape.use()
+        shape.set("size", w.toFloat(), h.toFloat())
+        clip.masks.forEach { a ->
+            when (a.mode) {
+                MaskMode.ADD -> glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+                MaskMode.SUBTRACT -> glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)
+                MaskMode.INTERSECT -> glBlendFunc(GL_ZERO, GL_SRC_ALPHA)
+            }
+            val points = space.points(a)
+            glUniform2fv(shape.at("points"), points.size / 2, points, 0)
+            glUniform1i(shape.at("count"), points.size / 2)
+            // Half a pixel to each side even without a feather, or the edge would be jagged
+            shape.set("soft", max(.5f, a.feather * space.unit / 2))
+            shape.set("invert", if (a.invert) 1f else 0f)
+            shape.quad(full)
+        }
+        glDisable(GL_BLEND)
+        return s.target.texture
     }
 
     private fun bindOutput(fbo: Int, w: Int, h: Int) {
@@ -110,7 +199,7 @@ class FrameRenderer(private val context: Context) {
 
     private fun continues(a: Placed, b: Placed) = b.startUs - a.endUs < 1000 && a.clip.mediaId == b.clip.mediaId && b.clip.inUs >= a.clip.outUs && b.clip.inUs - a.clip.outUs < 1_000_000
 
-    private fun open(clip: Clip, m: Media, at: Long, keep: Set<String>): VideoSource? {
+    private fun open(clip: Clip, m: Media, at: Long, keep: Set<String>): Source? {
         if (clip.id !in slots) {
             // A clip that carries on in the same file takes over the running decoder, unless another track still needs that
             slots.entries.lastOrNull { it.key !in keep && it.value.mediaId == m.id && it.value.source.isDone && it.value.source.get()?.covers(at) == true }
@@ -122,9 +211,9 @@ class FrameRenderer(private val context: Context) {
 
     private fun preload(clip: Clip, m: Media, at: Long) {
         if (clip.id in slots) return
-        slots[clip.id] = Slot(m.id, opener.submit<VideoSource?> {
+        slots[clip.id] = Slot(m.id, opener.submit<Source?> {
             // A file that was moved or revoked renders as black instead of taking the editor down
-            runCatching { VideoSource(context, Uri.parse(m.uri)).also { it.prepare(at) } }
+            runCatching { (if (m.isImage) ImageSource(context, Uri.parse(m.uri)) else VideoSource(context, Uri.parse(m.uri))).also { it.prepare(at) } }
                 .onFailure { Log.e("FrameRenderer", "Cannot open ${m.name}", it) }.getOrNull()
         })
     }
@@ -258,24 +347,53 @@ class FrameRenderer(private val context: Context) {
     fun release() {
         closeSources()
         opener.shutdown()
-        listOf(picture, blur, sharpen, copy, mixer).forEach { it.delete() }
+        listOf(picture, still, shape, blur, sharpen, copy, mixer).forEach { it.delete() }
         listOf(base, sharp, t1, t2, t3, t4, behind).forEach { it.delete() }
+        stencils.values.forEach { it.target.delete() }
         paintings.values.forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
     }
 
     companion object {
         private const val CAPTIONS = "captions"
-        const val PICTURE = """#version 300 es
-#extension GL_OES_EGL_image_external_essl3 : require
-precision highp float;
-uniform samplerExternalOES tex; uniform mat4 m; uniform vec4 adjust;
+        private const val ADJUST = """uniform mat4 m; uniform vec4 adjust;
 in vec2 uv; out vec4 color;
 void main() {
-  vec3 c = texture(tex, (m * vec4(uv, 0.0, 1.0)).xy).rgb;
+  vec4 t = read((m * vec4(uv, 0.0, 1.0)).xy);
+  vec3 c = t.a > 0.0 ? t.rgb / t.a : vec3(0.0);
   c += adjust.x * 0.5;
   c = (c - 0.5) * (adjust.y > 0.0 ? 1.0 + adjust.y * 1.5 : 1.0 + adjust.y * 0.8) + 0.5;
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + adjust.z);
-  color = vec4(clamp(c, 0.0, 1.0), 1.0) * (1.0 - adjust.w);
+  color = vec4(clamp(c, 0.0, 1.0), 1.0) * t.a * (1.0 - adjust.w);
+}"""
+        const val PICTURE = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+uniform samplerExternalOES tex;
+vec4 read(vec2 at) { return vec4(texture(tex, at).rgb, 1.0); }
+$ADJUST"""
+        /** The same for an image, which can be transparent. */
+        const val STILL = """#version 300 es
+precision highp float;
+uniform sampler2D tex;
+vec4 read(vec2 at) { return texture(tex, at); }
+$ADJUST"""
+        /** How much a mask covers, from the distance to its outline. */
+        const val SHAPE = """#version 300 es
+precision highp float;
+uniform vec2 points[$MASK_POINTS]; uniform int count; uniform vec2 size; uniform float soft; uniform float invert;
+in vec2 uv; out vec4 color;
+void main() {
+  vec2 p = vec2(uv.x, 1.0 - uv.y) * size;
+  float near = 1e12; float side = 1.0;
+  for (int i = 0; i < count; i++) {
+    vec2 a = points[i]; vec2 e = points[i == 0 ? count - 1 : i - 1] - a; vec2 w = p - a;
+    vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+    near = min(near, dot(b, b));
+    bvec3 c = bvec3(w.y >= 0.0, w.y < e.y, e.x * w.y > e.y * w.x);
+    if (all(c) || all(not(c))) side = -side;
+  }
+  float on = 1.0 - smoothstep(-soft, soft, side * sqrt(near));
+  color = vec4(mix(on, 1.0 - on, invert));
 }"""
         const val BLUR = """#version 300 es
 precision highp float;

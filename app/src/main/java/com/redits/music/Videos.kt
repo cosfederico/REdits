@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import com.redits.data.Importer
 import com.redits.data.Store
+import com.redits.data.toOpus
 import com.redits.model.Clip
 import com.redits.model.Project
 import com.redits.work.Jobs
@@ -68,7 +69,7 @@ class Quality(val lines: Int, val fps: Double, val ids: List<String>, val sizes:
 
 /**
  * The best stream of every resolution, largest first. H.264 wins because every phone edits it smoothly. Android joins
- * separate streams without converting them, so sound has to suit the picture: AAC with MP4, Opus with WebM.
+ * separate streams without converting the picture, so sound should suit it: AAC with MP4, Opus with WebM.
  */
 fun VideoInfo.qualities(): List<Quality> {
     fun size(f: Format) = (f.filesize ?: f.about ?: ((f.tbr ?: 0.0) * 125 * (duration ?: 0.0))).toLong()
@@ -178,9 +179,17 @@ object Videos {
         if (String(b, 4, 4, Charsets.ISO_8859_1) == "ftyp") Kind.MP4 else if (b[0] == 0x1A.toByte() && b[1] == 0x45.toByte()) Kind.WEBM else Kind.OTHER
     }
 
+    /** Type of the first picture or sound track in a file, null without one. */
+    private fun mime(f: File, type: String): String? {
+        val x = MediaExtractor()
+        try { x.setDataSource(f.path); return (0 until x.trackCount).firstNotNullOfOrNull { i -> x.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.takeIf { it.startsWith(type) } } } finally { x.release() }
+    }
+
     /** Puts the finished video into Downloads and returns where. */
     suspend fun store(context: Context, files: List<File>, title: String, progress: (Float) -> Unit): Uri {
-        val webm = kind(files[0]) == Kind.WEBM
+        val whole = files.size == 1 && kind(files[0]) != Kind.OTHER
+        // Some sites put VP9 into MP4, which Android reads but cannot write
+        val webm = if (whole) kind(files[0]) == Kind.WEBM else mime(files[0], "video/").let { it == MediaFormat.MIMETYPE_VIDEO_VP9 || it == MediaFormat.MIMETYPE_VIDEO_VP8 }
         val ext = if (webm) "webm" else "mp4"
         val name = title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}\\s]+"), " ").trim().trimStart('.').take(80).trim().ifEmpty { "Video" }
         val resolver = context.contentResolver
@@ -192,7 +201,16 @@ object Videos {
         })) { "No storage" }
         try {
             resolver.openFileDescriptor(uri, "rw")!!.use { fd ->
-                if (files.size == 1 && kind(files[0]) != Kind.OTHER) files[0].inputStream().use { i -> java.io.FileOutputStream(fd.fileDescriptor).use { i.copyTo(it) } }
+                if (whole) files[0].inputStream().use { i -> java.io.FileOutputStream(fd.fileDescriptor).use { i.copyTo(it) } }
+                else if (webm && files.firstNotNullOfOrNull { mime(it, "audio/") }.let { it != null && it != MediaFormat.MIMETYPE_AUDIO_OPUS && it != MediaFormat.MIMETYPE_AUDIO_VORBIS }) {
+                    // WebM takes no AAC
+                    val sound = File(files[0].parentFile, "sound.webm")
+                    try {
+                        toOpus(context, files.first { mime(it, "audio/") != null }, sound) { progress(it * .7f) }
+                        // In this order, as the picture may come with the old sound
+                        join(listOf(sound, files[0]), fd.fileDescriptor, true) { progress(.7f + it * .3f) }
+                    } finally { sound.delete() }
+                }
                 else join(files, fd.fileDescriptor, webm, progress)
             }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
@@ -271,7 +289,7 @@ object Videos {
 
     /** A project of the size and frame rate of the video, with the video in it. */
     suspend fun project(context: Context, d: Done, rates: List<Double>): Project = withContext(Dispatchers.IO) {
-        val m = Importer.video(context, d.uri)
+        val m = Importer.media(context, d.uri)
         val fps = if (d.fps > 0) rates.minBy { abs(it - d.fps) } else Store.settings.value.fps
         Project(name = d.title.take(60), width = m.displayWidth / 2 * 2, height = m.displayHeight / 2 * 2, fps = fps, clips = listOf(Clip(mediaId = m.id, inUs = 0, outUs = m.durationUs))).also(Store::save)
     }

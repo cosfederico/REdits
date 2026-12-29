@@ -39,6 +39,8 @@ data class Settings(
     val height: Int = 1920,
     val fps: Double = 30.0,
     val fillFrame: Boolean = false,
+    /** How long an image is when it is added. */
+    val imageMs: Int = 3000,
     val captionsFollow: Boolean = true,
     /** Changing the speed of a song leaves its start and end on the timeline alone. */
     val speedKeepsLength: Boolean = true,
@@ -127,8 +129,8 @@ object Store {
         val gone = project(id) ?: return
         File(dir("projects"), "$id.json").delete()
         _projects.update { l -> l.filter { it.id != id } }
-        // Songs stay in the library, video analysis nobody else uses goes away
-        gone.mediaIds().filter { m -> media.value[m]?.song == null && _projects.value.none { m in it.mediaIds() } }.forEach(::deleteMedia)
+        // Songs stay in the library, video analysis and places of deleted songs nobody else uses go away
+        gone.mediaIds().filter { m -> media.value[m].let { it?.song == null || it.deleted } && _projects.value.none { m in it.mediaIds() } }.forEach(::deleteMedia)
     }
 
     // ---- Media
@@ -149,23 +151,35 @@ object Store {
         mediaDir(id).deleteRecursively()
     }
 
-    /** Removes songs from the library and from the projects that use them. */
+    /** Drops all files of [m] and keeps what is known about it. */
+    private fun empty(m: Media) {
+        forgetPcm(m.id)
+        mediaDir(m.id).listFiles().orEmpty().filter { it.name != "media.json" }.forEach { it.delete() }
+        save(m.copy(hasVoice = false, voiced = emptyList()))
+    }
+
+    /** Removes songs from the library. Projects that use them keep their place. */
     fun deleteSongs(ids: Set<String>) {
-        projects.value.filter { p -> p.audio.any { it.mediaId in ids } }.forEach { p -> save(p.copy(audio = p.audio.filter { it.mediaId !in ids })) }
-        ids.forEach(::deleteMedia)
+        val used = projects.value.flatMap { it.mediaIds() }.toSet()
+        ids.forEach { id ->
+            val m = media.value[id]
+            if (m == null || id !in used) deleteMedia(id) else {
+                listOf("beats", "voice").forEach { Jobs.cancel("$it:$id") }
+                empty(m.copy(hasAudio = false))
+            }
+        }
         // Songs from the phone cannot be downloaded again, so nothing is left to bookmark
         setBookmarks { l -> l.filter { it.trackId !in ids } }
     }
+
+    /** Cleans up after a song that could not be fetched. */
+    fun dropFailed(id: String) { val m = media.value[id]; if (m == null) mediaDir(id).deleteRecursively() else if (m.deleted) empty(m) }
 
     /** Drops everything made from videos. Those still in a project are analysed again when it opens. */
     fun clearVideoCache() {
         val used = projects.value.flatMap { it.mediaIds() }.toSet()
         media.value.values.filter { it.song == null }.forEach { m ->
-            if (m.id !in used) deleteMedia(m.id) else {
-                forgetPcm(m.id)
-                mediaDir(m.id).listFiles().orEmpty().filter { it.name != "media.json" }.forEach { it.delete() }
-                save(m.copy(hasVoice = false, voiced = emptyList()))
-            }
+            if (m.id !in used) deleteMedia(m.id) else empty(m)
         }
     }
 

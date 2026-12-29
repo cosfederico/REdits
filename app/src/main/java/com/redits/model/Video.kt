@@ -43,7 +43,7 @@ fun Project.onTrack(track: String, f: (List<Clip>) -> List<Clip>): Project =
 fun Project.eachClip(f: (Clip) -> Clip): Project = copy(clips = clips.map(f), overlays = overlays.map { it.copy(clips = it.clips.map(f)) })
 
 /** Everything about the picture as in [o]. */
-fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend)
+fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks)
 
 /** Changes a clip. On a synced track all others then look like it. */
 fun Project.restyleClip(id: String, f: (Clip) -> Clip): Project {

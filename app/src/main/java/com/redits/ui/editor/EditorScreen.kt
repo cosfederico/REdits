@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 import com.redits.data.Store
 import com.redits.model.*
+import com.redits.music.Music
 import com.redits.ui.*
 import com.redits.work.Jobs
 import kotlinx.coroutines.delay
@@ -94,10 +95,10 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
     val view = LocalView.current
     val focus = LocalFocusManager.current
     var sheet by remember { mutableStateOf<Sheet?>(null) }
-    // Track the picked videos are for, null for a new one
+    // Track the picked files are for, null for a new one
     var into by remember { mutableStateOf<String?>(MAIN) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) e.addVideos(it, into) }
-    fun addVideo(track: String?) { into = track; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) e.addMedia(it, into) }
+    fun addMedia(track: String?) { into = track; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
 
     DisposableEffect(e) {
         view.keepScreenOn = true
@@ -137,7 +138,9 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
         val panel = e.panel.takeIf { it != Panel.LINES }
         val paneled = panel != null
-        var extra by remember(paneled) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (paneled) minOf(it, 0f) else it }) }
+        // Masks are pulled in the picture, so there it starts out small
+        val masking = panel == Panel.MASK
+        var extra by remember(paneled, masking) { mutableFloatStateOf(Store.settings.value.timelineExtra.let { if (masking) minOf(it, 110f - rows) else if (paneled) minOf(it, 0f) else it }) }
         var dragging by remember { mutableStateOf(false) }
         // What is being typed should be seen, so the keyboard takes its room from the timeline
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -152,7 +155,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         val height by animateDpAsState(if (styling) 0.dp else tall, if (dragging) snap() else tween(SLIDE_MS))
         val size by rememberUpdatedState(if (styling) Triple(covering, LEAST_STYLE, space) else Triple(tall, 110.dp, most))
         val content by rememberUpdatedState(rows)
-        val pull = Modifier.pointerInput(paneled, styling) {
+        val pull = Modifier.pointerInput(paneled, masking, styling) {
             var at = 0.dp
             fun stop() { dragging = false; if (styling) Store.setSettings { it.copy(styleHeight = cover) } else if (!paneled) Store.setSettings { it.copy(timelineExtra = extra) } }
             detectVerticalDragGestures({ at = size.first; dragging = true }, ::stop, ::stop) { c, by ->
@@ -164,7 +167,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         }
         Transport(e, !styling, pull)
         // Slides behind the panel in full
-        if (height > 0.dp) Box(Modifier.height(height).clipToBounds()) { Timeline(e, Modifier.wrapContentHeight(Alignment.Top, unbounded = true).height(maxOf(height, 96.dp)), ::addVideo) }
+        if (height > 0.dp) Box(Modifier.height(height).clipToBounds()) { Timeline(e, Modifier.wrapContentHeight(Alignment.Top, unbounded = true).height(maxOf(height, 96.dp)), ::addMedia) }
         Box(Modifier.onSizeChanged { bottom = it.height }) {
         // Both hang from the top edge, so a panel slides up and down with it
         AnimatedContent(panel to e.sel::class, contentKey = { (p, kind) -> p ?: if (kind == Sel.OfCaption::class) Sel.Captions::class else kind }, transitionSpec = {
@@ -172,14 +175,14 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
             (if (bars) slideInVertically(tween(SLIDE_MS)) { it } else fadeIn(tween(SLIDE_MS / 2))) togetherWith
                 (if (bars) slideOutVertically(tween(SLIDE_MS)) { it } else fadeOut(tween(SLIDE_MS))) using SizeTransform { _, _ -> tween(SLIDE_MS) }
         }, label = "panel") { (p, kind) ->
-            if (p == null) Tools(e, kind, ::addVideo) { sheet = Sheet.MUSIC } else Column((if (p == Panel.STYLE) Modifier.height(covering).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) else Modifier).fillMaxWidth().background(Tone.Panel).padding(bottom = if (p == Panel.STYLE) 0.dp else 12.dp)) {
+            if (p == null) Tools(e, kind, ::addMedia) { sheet = Sheet.MUSIC } else Column((if (p == Panel.STYLE) Modifier.height(covering).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) else Modifier).fillMaxWidth().background(Tone.Panel).padding(bottom = if (p == Panel.STYLE) 0.dp else 12.dp)) {
                 if (p == Panel.STYLE) Box(pull.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp)) {
                     Grip("Resize panel", Color.White, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
                     if (e.text == null && e.words.isEmpty()) Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) { SyncAll(e.project.captions.syncAll, e::setSync) }
                     IconBtn(Icons.Rounded.Check, "Done", Modifier.align(Alignment.CenterEnd)) { focus.clearFocus(); e.open(null) }
                 } else Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    e.track?.let { t -> if (p in listOf(Panel.CROP, Panel.ADJUST, Panel.BLEND) && e.project.clipsOf(t).size > 1) SyncAll(e.project.synced(t), e::setVideoSync) }
+                    e.track?.let { t -> if (p in listOf(Panel.CROP, Panel.ADJUST, Panel.BLEND, Panel.MASK) && e.project.clipsOf(t).size > 1) SyncAll(e.project.synced(t), e::setVideoSync) }
                     IconBtn(Icons.Rounded.Check, "Done") { focus.clearFocus(); e.open(null) }
                 }
                 PanelBody(e, p)
@@ -204,7 +207,7 @@ private fun SyncAll(on: Boolean, change: (Boolean) -> Unit) {
 
 private val Panel.title get() = when (this) {
     Panel.CROP -> "Crop"; Panel.ADJUST -> "Adjust"; Panel.VOLUME -> "Volume"; Panel.SPEED -> "Speed"; Panel.VOICE -> "Voice"; Panel.BEATS -> "Beats"; Panel.SLIDE -> "Slide"
-    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Generate"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"; Panel.BLEND -> "Blend"
+    Panel.LEVELS -> "Levels"; Panel.SNAP -> "Snap"; Panel.CAPTIONS -> "Generate"; Panel.LINES -> "Edit Captions"; Panel.STYLE -> "Style"; Panel.TEXT -> "Text"; Panel.BLEND -> "Blend"; Panel.MASK -> "Mask"
 }
 
 private fun timecode(p: Project, us: Long): String {
@@ -242,13 +245,16 @@ private fun Transport(e: Editor, grip: Boolean, modifier: Modifier) {
 
 /** For a selection of [kind], which may be gone already while the tools slide away. */
 @Composable
-private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: (String?) -> Unit, music: () -> Unit) {
+private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit, music: () -> Unit) {
     val jobs by Jobs.running.collectAsState()
     val media by Store.media.collectAsState()
     val s = e.sound
     val making = jobs["captions:${e.project.id}"]
+    val context = LocalContext.current
+    var lost by remember { mutableStateOf<Media?>(null) }
+    val find = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> lost?.let { if (u != null) Music.import(context.applicationContext, u, it.name, it.id) } }
     var clear by remember { mutableStateOf(false) }
-    if (clear) Confirm(if (e.sel is Sel.OfTrack) "Delete all videos on this track?" else "Delete all captions?", "Delete", { clear = false }) { e.delete() }
+    if (clear) Confirm(if (e.sel is Sel.OfTrack) "Delete everything on this track?" else "Delete all captions?", "Delete", { clear = false }) { e.delete() }
     Row(Modifier.padding(vertical = 4.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         // Stays put while the tools scroll
         if (kind != Sel.None::class) Box(
@@ -258,10 +264,18 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: (String?) -> Unit,
         Scroller(Modifier.weight(1f), gap = 2.dp) {
         when (kind) {
             Sel.OfClip::class, Sel.OfAudio::class -> {
+                media[s?.mediaId]?.takeIf { it.deleted }?.let { m ->
+                    val song = m.song!!
+                    val job = jobs[Music.key(song)]
+                    // Songs that came from the phone are nowhere to be downloaded
+                    if (Music.id(song) == song.trackId) Tool(Icons.Rounded.FolderOpen, "Find file", badge = job) { lost = m; find.launch(arrayOf("audio/*", "application/ogg")) }
+                    else Tool(Icons.Rounded.Download, "Download", badge = job) { Music.download(context.applicationContext, song) }
+                }
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
                 if (kind == Sel.OfClip::class) {
-                    Tool(Icons.Rounded.SwapHoriz, "Slide") { e.open(Panel.SLIDE) }
+                    if (media[s?.mediaId]?.isImage != true) Tool(Icons.Rounded.SwapHoriz, "Slide") { e.open(Panel.SLIDE) }
                     Tool(Icons.Rounded.Crop, "Crop") { e.open(Panel.CROP) }
+                    Tool(Icons.Rounded.Vignette, "Mask", on = e.clip?.masks?.isNotEmpty() == true) { e.open(Panel.MASK) }
                     Tool(Icons.Rounded.Tune, "Adjust") { e.open(Panel.ADJUST) }
                     Tool(Icons.Rounded.Opacity, "Blend") { e.open(Panel.BLEND) }
                 } else {
@@ -279,7 +293,7 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: (String?) -> Unit,
             Sel.OfTrack::class -> {
                 val t = e.track.orEmpty()
                 val some = e.project.clipsOf(t).isNotEmpty()
-                Tool(Icons.Rounded.VideoLibrary, "Add video") { addVideo(t) }
+                Tool(Icons.Rounded.VideoLibrary, "Add media") { addMedia(t) }
                 Tool(Icons.Rounded.Sync, "Sync all", on = e.project.synced(t), enabled = some) { e.setVideoSync(!e.project.synced(t)) }
                 Tool(Magnet, "Snap", enabled = some) { e.open(Panel.SNAP) }
                 if (t != MAIN) {
@@ -308,8 +322,8 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addVideo: (String?) -> Unit,
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
             else -> {
-                Tool(Icons.Rounded.VideoLibrary, "Video") { addVideo(MAIN) }
-                Tool(Icons.Rounded.PictureInPicture, "Overlay") { addVideo(null) }
+                Tool(Icons.Rounded.VideoLibrary, "Media") { addMedia(MAIN) }
+                Tool(Icons.Rounded.PictureInPicture, "Overlay") { addMedia(null) }
                 Tool(Icons.Rounded.MusicNote, "Music", badge = jobs.values.firstOrNull { it.key.startsWith("song:") }, click = music)
                 Tool(Icons.Rounded.ClosedCaption, "Captions", badge = making) { if (e.project.captions.items.isEmpty()) e.open(Panel.CAPTIONS) else e.select(Sel.Captions) }
                 Tool(Icons.Rounded.TextFields, "Add text") { e.addText() }

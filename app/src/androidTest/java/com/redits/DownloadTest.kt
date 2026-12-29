@@ -49,7 +49,7 @@ class DownloadTest {
     }
 
     @Test fun joinedStreamsStayInSync() {
-        for ((file, seconds) in listOf("sync.mp4" to 6, "sync.ts" to 6, "sync.webm" to 3)) {
+        for ((file, seconds) in listOf("sync.mp4" to 6, "sync.ts" to 6, "sync.webm" to 3, "sync-vp9.mp4" to 3)) {
             val f = asset(file)
             val u = store(if (file == "sync.ts") listOf(f) else listOf(f, f), "Sync / test: \"$file\"?")
             val (clicks, times) = check(u)

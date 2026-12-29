@@ -3,6 +3,25 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [2.4.0] - 2026-12-29
+
+### Added
+- Images, on the main video and on overlay tracks. *Media* and *Overlay* offer them next to your videos. An image starts with
+  3 seconds, which you can change in *Settings*, and both of its ends can be pulled as far as you like.
+- *Mask* for videos and images: circle, square, triangle, diamond, hexagon, star and heart, with size, rotation and a soft
+  edge. Pull a mask in the player or use the sliders. A clip can have several that add to, cut from or intersect the ones
+  before them, and you can invert them and change their order.
+- *Archive* in the menu of a project. Archived projects are behind the *Archived* button at the top of the project list.
+
+### Changed
+- *Video* is called *Media* now.
+- Deleting a song leaves it in your projects as a silent placeholder with its beats and cuts. Tap it and choose *Download* to
+  get the song back, or *Find file* for one that came from your phone.
+
+### Fixed
+- Some qualities of a video failed with "Failed to add the track to the muxer", for example on Instagram. Those are VP9
+  pictures in an MP4, which are now saved as WebM.
+
 ## [2.3.0] - 2026-12-24
 
 ### Added

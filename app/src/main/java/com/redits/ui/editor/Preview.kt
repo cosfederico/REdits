@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ import com.redits.audio.gainToDb
 import com.redits.caption.CaptionPainter
 import com.redits.data.Store
 import com.redits.model.*
+import com.redits.engine.MaskSpace
 import com.redits.engine.sizeOn
 import com.redits.ui.Tone
 import kotlin.math.abs
@@ -76,7 +78,7 @@ fun Preview(e: Editor, modifier: Modifier = Modifier) = BoxWithConstraints(modif
             }
         }, Modifier.fillMaxSize())
         val clip = e.clip
-        if (e.panel == Panel.CROP && clip != null) CropOverlay(e, clip) else Touch(e)
+        if (e.panel == Panel.CROP && clip != null) CropOverlay(e, clip) else if (e.panel == Panel.MASK && clip != null && onScreen(e, clip)) MaskOverlay(e, clip) else Touch(e)
     }
 }
 
@@ -265,6 +267,98 @@ private fun Touch(e: Editor) {
             val small = c.track.styleOf(c.caption).fit != TextFit.NONE
             handles(c, s).values.forEach { drawCircle(Color.Black, (if (small) 5f else 9f) * d, it); drawCircle(Color.White, (if (small) 4f else 7.5f) * d, it) }
         }
+    }
+}
+
+// ---- Masks
+
+/** At the end the last frame stays on screen. */
+@Composable
+private fun onScreen(e: Editor, clip: Clip): Boolean {
+    val at = e.player.position.collectAsState()
+    return remember(e, clip.id) { derivedStateOf { e.project.let { p -> p.placed().any { it.clip.id == clip.id && min(at.value, p.durationUs - 1) in it } } } }.value
+}
+
+/** The sides, and a corner to resize and turn with. */
+private val GRIPS = listOf(IntOffset(-1, 0), IntOffset(1, 0), IntOffset(0, -1), IntOffset(0, 1), IntOffset(1, 1))
+
+@Composable
+private fun MaskOverlay(e: Editor, clip: Clip) {
+    val m = Store.media.value[clip.mediaId] ?: return
+    val d = LocalDensity.current.density
+    fun Pair<Float, Float>.offset() = Offset(first, second)
+    fun space(s: Size) = MaskSpace(e.clip ?: clip, m, s.width, s.height)
+    fun MaskSpace.grips(a: Mask) = GRIPS.associateWith { at(a, it.x * a.width / 2, it.y * a.height / 2).offset() }
+    fun MaskSpace.covers(a: Mask, o: Offset) = (o - at(a).offset()).turned(-turn(a)).let { abs(it.x) < a.width * unit / 2 && abs(it.y) < a.height * unit / 2 }
+
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Masks" }.pointerInput(clip.id) {
+        awaitEachGesture {
+            val start = awaitFirstDown().position
+            val whole = Size(size.width.toFloat(), size.height.toFloat())
+            val a0 = e.mask ?: return@awaitEachGesture
+            val s0 = space(whole)
+            val hits = e.clip?.masks.orEmpty().filter { s0.covers(it, start) }
+            val inside = hits.any { it.id == a0.id }
+            // Handles reach less far into a small mask, or it could not be moved any more
+            val reach = if (inside) min(24 * d, min(a0.width, a0.height) * s0.unit * .3f) else 24 * d
+            val pulled = s0.grips(a0).minBy { (it.value - start).getDistance() }.takeIf { (it.value - start).getDistance() < reach }?.key
+            var last = start
+            var turn = 0f
+            var moved = false
+            while (true) {
+                val ev = awaitPointerEvent()
+                if (ev.changes.none { it.pressed }) break
+                val now = ev.changes.first().position
+                if (!moved) {
+                    if ((now - start).getDistance() < viewConfiguration.touchSlop && ev.calculateCentroidSize() == 0f) continue
+                    moved = true
+                    e.player.pause()
+                    if (pulled == null && !inside) hits.lastOrNull()?.let { e.maskId = it.id }
+                    turn = e.mask?.rotation ?: 0f
+                }
+                val a = e.mask ?: break
+                val s = space(whole)
+                if (pulled != null && pulled != IntOffset(1, 1)) {
+                    // The opposite side stays where it is
+                    val by = (now - last).turned(-s.turn(a)) / s.unit
+                    val dw = if (pulled.x == 0) 0f else (by.x * pulled.x).coerceIn(MIN_MASK - a.width, MAX_MASK - a.width)
+                    val dh = if (pulled.y == 0) 0f else (by.y * pulled.y).coerceIn(MIN_MASK - a.height, MAX_MASK - a.height)
+                    val go = (Offset(dw * pulled.x / 2, dh * pulled.y / 2) * s.unit).turned(s.turn(a))
+                    e.updateMask { s.moved(it.copy(width = it.width + dw, height = it.height + dh), go.x, go.y) }
+                } else {
+                    var pan = ev.calculatePan(); var zoom = ev.calculateZoom(); var rot = ev.calculateRotation()
+                    if (pulled != null) {
+                        val centre = s.at(a).offset()
+                        val p = last - centre; val q = now - centre
+                        pan = Offset.Zero
+                        zoom = if (min(p.getDistance(), q.getDistance()) < d) 1f else q.getDistance() / p.getDistance()
+                        rot = Math.toDegrees((atan2(q.y, q.x) - atan2(p.y, p.x)).toDouble()).toFloat()
+                    }
+                    turn = Math.IEEEremainder((turn + rot).toDouble(), 360.0).toFloat()
+                    val level = Math.round(turn / 90f) * 90f
+                    e.updateMask { s.moved(it.scaled(zoom).copy(rotation = if (abs(turn - level) < 3) level else turn), pan.x, pan.y) }
+                }
+                last = now
+                ev.changes.forEach { it.consume() }
+            }
+            e.end()
+            // Another tap goes on to the next of several masks in the same place
+            if (!moved && hits.isNotEmpty()) e.maskId = hits[(hits.indexOfFirst { it.id == a0.id } + 1) % hits.size].id
+        }
+    }) {
+        val s = space(size)
+        val on = e.mask ?: return@Canvas
+        fun outline(o: List<Offset>, color: Color, width: Float) {
+            val path = Path().apply { o.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }; close() }
+            drawPath(path, Color.Black.copy(alpha = color.alpha / 2), style = Stroke((width + 1.5f) * d))
+            drawPath(path, color, style = Stroke(width * d))
+        }
+        (e.clip?.masks.orEmpty().filter { it.id != on.id } + on).forEach { a ->
+            val o = s.points(a)
+            outline(List(o.size / 2) { Offset(o[it * 2], o[it * 2 + 1]) }, Color.White.copy(alpha = if (a.id == on.id) 1f else .5f), 1.5f)
+        }
+        if (on.shape != MaskShape.RECTANGLE) outline(listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1).map { (x, y) -> s.at(on, x * on.width / 2, y * on.height / 2).offset() }, Color.White.copy(alpha = .35f), 1f)
+        s.grips(on).forEach { (k, at) -> val r = if (k == IntOffset(1, 1)) 7.5f else 4f; drawCircle(Color.Black, (r + 1.5f) * d, at); drawCircle(Color.White, r * d, at) }
     }
 }
 

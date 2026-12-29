@@ -154,6 +154,8 @@ fun ExportSheet(p: Project, close: () -> Unit) = Sheet(close) {
             Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(16.dp)) {
                 listOf("$w×$h", fpsName(p.fps), clock(p.durationUs), "~" + megabytes(((mbps * 1e6 + kbps * 1e3) / 8 * p.durationUs / 1e6).toLong())).forEach { Text(it, color = Tone.Dim, style = MaterialTheme.typography.labelMedium) }
             }
+            val media by Store.media.collectAsState()
+            if (p.audio.any { !it.muted && media[it.mediaId]?.deleted == true }) Text("Songs that are not downloaded will be silent", Modifier.padding(horizontal = 16.dp), color = Tone.Scene, style = MaterialTheme.typography.bodyMedium)
             val busy = p.mediaIds().any { "voice:$it" in jobs }
             Pill(if (busy) "Isolating voice" else "Export", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = format in formats && !busy) {
                 exported.update { it - p.id }

@@ -82,7 +82,7 @@ private const val SEARCH = 2
 fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
-    val media by Store.media.collectAsState()
+    val media = Store.media.collectAsState().value.filterValues { !it.deleted }
     val projects by Store.projects.collectAsState()
     val jobs by Jobs.running.collectAsState()
     val songs = media.values.filter { it.song != null }.sortedByDescending { it.song!!.addedAt }
@@ -164,7 +164,7 @@ fun MusicBrowser(modifier: Modifier = Modifier, use: ((String) -> Unit)? = null)
     }
     remove?.let { m ->
         val used = projects.filter { m.id in it.mediaIds() }
-        Confirm(if (used.isEmpty()) "Delete ${m.name}?" else "Delete ${m.name}? It is used in ${used.joinToString { it.name }}.", "Delete", { remove = null }) {
+        Confirm(if (used.isEmpty()) "Delete ${m.name}?" else "Delete ${m.name}? It is used in ${used.joinToString { it.name }}, where a placeholder stays.", "Delete", { remove = null }) {
             if (SongPlayer.now?.song?.trackId == m.song?.trackId) SongPlayer.stop()
             Store.deleteSongs(setOf(m.id))
         }

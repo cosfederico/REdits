@@ -1,5 +1,6 @@
 package com.redits
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.opengl.GLES30
 import android.os.SystemClock
@@ -8,7 +9,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.redits.caption.CaptionPainter
 import com.redits.data.Store
+import com.redits.data.Strip
 import com.redits.data.probe
+import com.redits.data.stripImage
 import com.redits.engine.Egl
 import com.redits.engine.FrameRenderer
 import com.redits.model.*
@@ -122,6 +125,55 @@ class RenderTest {
             // Without a main video it is on black
             assertEquals(listOf(0, 0, 0), at(over { it.copy(scale = .3f) }.copy(videoHidden = true), .05f))
         } finally { Store.deleteMedia("test-over") }
+    }
+
+    /** Red on top, blue below, and clear at the right. Lies on the phone as a PNG of 400 × 400. */
+    private fun image(run: (Media) -> Unit) {
+        val f = Store.mediaFile("test-image", "image.png")
+        val b = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 400) for (x in 0 until 300) b.setPixel(x, y, if (y < 200) 0xFFFF0000.toInt() else 0xFF0000FF.toInt())
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        try { run(probe(app, "test-image", Uri.fromFile(f), "i")) } finally { Store.deleteMedia("test-image") }
+    }
+
+    private val red = listOf(255, 0, 0); private val blue = listOf(0, 0, 255); private val none = listOf(0, 0, 0)
+
+    @Test fun imagesAreDrawnUprightAndSeeThrough() = image { m ->
+        assertTrue(m.isImage && !m.isVideo && !m.hasAudio); assertEquals(400 to 400, m.width to m.height)
+        val c = Clip("i", m.id, IMAGE_US / 2, IMAGE_US / 2 + 3 * S)
+        val p = Project(name = "t", width = 1080, height = 1080, clips = listOf(c))
+        fun at(p: Project, x: Float, y: Float, us: Long = 2 * S) = shot(p, us, 400, 400, mapOf(m.id to m)).at(x, y)
+        near(red, at(p, .3f, .3f)); near(blue, at(p, .3f, .7f)); near(none, at(p, .9f, .3f)); near(none, at(p, .3f, .3f, 3 * S + 1))
+        // Over another one the clear part shows what is behind, also with a filter
+        for (a in listOf(Adjust(), Adjust(sharpness = 1f))) {
+            val two = p.copy(overlays = listOf(VideoTrack("v", listOf(c.copy(id = "o", rotation = 180f, adjust = a)))))
+            near(red, at(two, .1f, .2f)); near(blue, at(two, .5f, .2f)); near(red, at(two, .9f, .8f))
+        }
+        // The timeline shows it too
+        stripImage(InstrumentationRegistry.getInstrumentation().targetContext, m)
+        val s = Strip.open(m.id)!!; assertEquals(1, s.count); assertEquals(255, s.pixels(9)[(10 * s.width + 10) * 4].toInt() and 255)
+    }
+
+    @Test fun masksCombineInTheirOrder() = image { m ->
+        fun at(x: Float, y: Float, vararg a: Mask, f: (Clip) -> Clip = { it }) =
+            shot(Project(name = "t", width = 1080, height = 1080, clips = listOf(f(Clip("i", m.id, IMAGE_US / 2, IMAGE_US / 2 + S, masks = a.toList())))), 0, 400, 400, mapOf(m.id to m)).at(x, y)
+        val a = Mask("a", MaskShape.RECTANGLE, .3f, .25f, .4f, .3f)
+        near(red, at(.3f, .25f, a)); near(red, at(.12f, .12f, a)); near(none, at(.3f, .45f, a)); near(none, at(.55f, .25f, a))
+        near(none, at(.3f, .25f, a.copy(invert = true))); near(blue, at(.3f, .7f, a.copy(invert = true)))
+        // A circle leaves out the corners, a turned square reaches further than before
+        near(red, at(.3f, .25f, a.copy(shape = MaskShape.ELLIPSE))); near(none, at(.12f, .12f, a.copy(shape = MaskShape.ELLIPSE))); near(red, at(.3f, .07f, a.copy(rotation = 90f)))
+        val b = Mask("b", MaskShape.RECTANGLE, .3f, .25f, .1f, .1f)
+        near(none, at(.3f, .25f, a, b.copy(mode = MaskMode.SUBTRACT))); near(red, at(.15f, .25f, a, b.copy(mode = MaskMode.SUBTRACT)))
+        near(red, at(.3f, .25f, a, b.copy(mode = MaskMode.INTERSECT))); near(none, at(.15f, .25f, a, b.copy(mode = MaskMode.INTERSECT)))
+        // The hole first is filled again by what is added after it
+        near(red, at(.3f, .25f, b.copy(mode = MaskMode.SUBTRACT), a)); near(none, at(.3f, .25f, b.copy(mode = MaskMode.SUBTRACT))); near(blue, at(.3f, .7f, b.copy(mode = MaskMode.SUBTRACT)))
+        // Half way at the edge of a feather, and on a filtered clip the same
+        for (g in listOf<(Clip) -> Clip>({ it }, { it.copy(adjust = Adjust(detail = .5f)) }))
+            near(listOf(128, 0, 0), at(.3f, .4f, a.copy(feather = .1f), f = g), 8, "feather")
+        near(red, at(.3f, .25f, a.copy(feather = .1f)))
+        // Goes along with the clip
+        near(red, at(.4f, .375f, a) { it.copy(scale = .5f) }); near(none, at(.3f, .25f, a) { it.copy(scale = .5f) })
     }
 
     @Test fun textsCanCoverTheCaptions() {
