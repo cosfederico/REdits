@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
 import com.redits.model.FrameKind
 import com.redits.model.VideoFrame
 import kotlin.math.min
@@ -34,6 +36,26 @@ object FramePainter {
             FrameKind.FILM -> film(c, f, w.toFloat(), h.toFloat(), size, ::around)
             FrameKind.CAMERA -> camera(c, f, w.toFloat(), h.toFloat(), size, unit)
         }
+    }
+
+    /** Stands in for a video or an image that is missing. Border and text keep to the middle, [part] of the width and height. */
+    fun missing(name: String, w: Int, h: Int, part: Pair<Float, Float>): Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+        val c = Canvas(b)
+        val inW = w * part.first; val inH = h * part.second
+        val unit = min(inW, inH)
+        val yellow = 0xFFFFC23D.toInt()
+        c.drawColor(0xFF1F1F1F.toInt())
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = yellow; style = Paint.Style.STROKE; strokeWidth = unit * .02f; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
+        val edge = unit * .01f
+        c.drawRect((w - inW) / 2 + edge, (h - inH) / 2 + edge, (w + inW) / 2 - edge, (h + inH) / 2 - edge, line)
+        val x = w / 2f; val top = h / 2f - unit * .24f; val s = unit * .24f
+        c.drawPath(Path().apply { moveTo(x, top); lineTo(x + s * .58f, top + s); lineTo(x - s * .58f, top + s); close() }, line)
+        c.drawLine(x, top + s * .38f, x, top + s * .64f, line)
+        c.drawPoint(x, top + s * .82f, line)
+        val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = unit * .1f; typeface = Typeface.DEFAULT_BOLD }
+        c.drawText("Missing media", x, top + s + unit * .16f, text)
+        text.color = 0xFFB0B0B0.toInt(); text.textSize = unit * .062f; text.typeface = Typeface.DEFAULT
+        c.drawText(TextUtils.ellipsize(name, text, inW - unit * .16f, TextUtils.TruncateAt.MIDDLE).toString(), x, top + s + unit * .27f, text)
     }
 
     /** The film runs along the long side. */

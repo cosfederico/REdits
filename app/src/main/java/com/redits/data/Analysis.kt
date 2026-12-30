@@ -1,5 +1,6 @@
 package com.redits.data
 
+import android.graphics.Bitmap
 import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
@@ -247,6 +248,8 @@ class Strip private constructor(val width: Int, val height: Int, val stepUs: Lon
         position(HEAD + i.coerceIn(0, count - 1) * width * height * 4)
         limit(position() + width * height * 4)
     }.slice()
+
+    fun picture(i: Int): Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels(i)) }
 
     companion object {
         const val HEAD = 16

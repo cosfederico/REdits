@@ -34,6 +34,7 @@ import java.nio.FloatBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -80,7 +81,7 @@ class MaskSpace(private val c: Clip, m: Media, private val w: Float, private val
 
 /** Draws the finished picture of a project at any time. GL thread only. */
 class FrameRenderer(private val context: Context) {
-    private class Slot(val mediaId: String, val source: Future<Source?>)
+    private class Slot(val mediaId: String, val uri: String, val source: Future<Source?>)
 
     private val slots = LinkedHashMap<String, Slot>()
     private val opener = Executors.newSingleThreadExecutor()
@@ -109,6 +110,8 @@ class FrameRenderer(private val context: Context) {
     private val around = Painting()
     private val paintings = HashMap<String, Painting>()
     private var pixels: Bitmap? = null
+    /** What shows in the place of missing files, by clip. */
+    private val banners = HashMap<String, Painting>()
 
     /** The masks of a clip put together, drawn again only when the clip changes. */
     private class Stencil { val target = Target(); var key: Any? = null }
@@ -122,9 +125,11 @@ class FrameRenderer(private val context: Context) {
         // The next one of every track gets its decoder a second early
         val soon = all.filter { it.track !in hidden && it.startUs - it.leadUs > us && it.startUs - it.leadUs - us < 1_000_000 }.groupBy { it.track }.map { (_, l) -> l.minBy { it.startUs } }
         val keep = (shown + soon).map { it.clip.id }.toSet()
+        // What went missing, came back or was replaced needs another source
+        if (slots.isNotEmpty()) all.forEach { q -> slots[q.clip.id]?.let { s -> if (media[q.clip.mediaId].let { it == null || it.lost || it.id != s.mediaId || it.uri != s.uri }) slots.remove(q.clip.id)?.source?.get()?.release() } }
         // Sampling mid-frame picks the nearest source frame, so equal rates never stutter
-        val sources = shown.map { q -> media[q.clip.mediaId]?.let { m -> (us - q.zeroUs + p.frameUs / 2).coerceIn(0, max(q.clip.outUs, min(q.clip.outUs + q.trailUs, m.durationUs)) - 1).let { at -> open(q.clip, m, at, keep)?.also { it.show(at) } } } }
-        soon.forEach { n -> if (n.leadUs > 0 || shown.none { it.track == n.track && continues(it, n) }) media[n.clip.mediaId]?.let { preload(n.clip, it, max(0, n.clip.inUs - n.leadUs) + p.frameUs / 2) } }
+        val sources = shown.map { q -> media[q.clip.mediaId]?.takeIf { !it.lost }?.let { m -> (us - q.zeroUs + p.frameUs / 2).coerceIn(0, max(q.clip.outUs, min(q.clip.outUs + q.trailUs, m.durationUs)) - 1).let { at -> open(q.clip, m, at, keep)?.also { it.show(at) } } } }
+        soon.forEach { n -> if (n.leadUs > 0 || shown.none { it.track == n.track && continues(it, n) }) media[n.clip.mediaId]?.takeIf { !it.lost }?.let { preload(n.clip, it, max(0, n.clip.inUs - n.leadUs) + p.frameUs / 2) } }
         if (shown.isNotEmpty() || soon.isNotEmpty()) trim(keep)
 
         glDisable(GL_BLEND)
@@ -134,13 +139,14 @@ class FrameRenderer(private val context: Context) {
         shown.zip(sources).groupBy { it.first.track }.forEach { (track, l) ->
             val parts = l.mapNotNull { (q, source) ->
                 val clip = q.clip.shownAt(us).let { if (track == MAIN) it.copy(blend = Blend.NORMAL) else it }
-                if (source == null) null
+                if (source == null && media[clip.mediaId]?.lost != true) null
                 else if (uncropped != null) Part(clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL, masks = emptyList()), media.getValue(clip.mediaId), source, Veil())
                 else Part(clip, media.getValue(clip.mediaId), source, q.veil(us))
             }
             if (l.size == 2 && uncropped == null) cross(parts, l[1].first.weight(us), l[1].first.clip.id, w, h, output) else parts.forEach { video(it, w, h, output) }
         }
         (stencils.keys - shown.map { it.clip.id }.toSet()).forEach { stencils.remove(it)!!.target.delete() }
+        (banners.keys - shown.map { it.clip.id }.toSet()).forEach { glDeleteTextures(1, intArrayOf(banners.remove(it)!!.texture), 0) }
         val framed = uncropped == null && p.frame.kind != FrameKind.NONE && p.frame.opacity > 0f
         if (framed && !p.frame.above) frame(p.frame, w, h, output)
         texts(p, us, w, h, output)
@@ -160,8 +166,8 @@ class FrameRenderer(private val context: Context) {
         compose(around.texture, turned, f.opacity, Blend.NORMAL, w, h, output)
     }
 
-    /** A clip as it is at one moment. */
-    private class Part(val clip: Clip, val media: Media, val source: Source, val veil: Veil)
+    /** A clip as it is at one moment. Without a [source] its file is missing. */
+    private class Part(val clip: Clip, val media: Media, val source: Source?, val veil: Veil)
 
     /** Adds up both clips of a crossfade before they go over the picture, or it would show through halfway. */
     private fun cross(parts: List<Part>, weight: Float, later: String, w: Int, h: Int, output: Int) {
@@ -192,16 +198,43 @@ class FrameRenderer(private val context: Context) {
 
     /** Draws the clip into whatever is bound. */
     private fun fill(q: Part, alpha: Float, w: Int, h: Int) {
-        val clip = q.clip; val m = q.media; val source = q.source
-        val a = clip.adjust
-        place(clip, m, w, h)
-        val program = if (m.isImage) still else picture
+        val source = q.source
+        val a = q.clip.adjust
+        val flat = source == null || q.media.isImage
+        val texture = source?.textureId ?: banner(q.clip, q.media, w, h)
+        // The banner fills just what shows of the clip, so no crop cuts into it
+        if (source == null) place(q.clip.copy(crop = Crop()), shownOf(q.clip, q.media), w, h) else place(q.clip, q.media, w, h)
+        val program = if (flat) still else picture
         program.use()
-        program.texture("tex", 0, source.textureId, if (m.isImage) GL_TEXTURE_2D else OES)
-        glUniformMatrix4fv(program.at("m"), 1, false, source.matrix, 0)
+        program.texture("tex", 0, texture, if (flat) GL_TEXTURE_2D else OES)
+        glUniformMatrix4fv(program.at("m"), 1, false, source?.matrix ?: TOP_FIRST, 0)
         program.set("adjust", a.brightness, a.contrast, a.saturation, 1 - alpha)
         program.set("veil", 1 - q.veil.keep, q.veil.add)
         program.quad(quad)
+    }
+
+    /** A file as large as the part of [m] that is left by the crop of [c]. */
+    private fun shownOf(c: Clip, m: Media) = m.copy(width = max(1, (c.crop.width * m.displayWidth).toInt()), height = max(1, (c.crop.height * m.displayHeight).toInt()), rotation = 0)
+
+    private fun banner(c: Clip, m: Media, w: Int, h: Int): Int {
+        val on = banners.getOrPut(c.id) { Painting() }
+        val s = shownOf(c, m)
+        val k = 1080f / max(s.width, s.height)
+        // A clip larger than the canvas has its text where it can be seen. In steps, so a slow zoom does not paint it for every frame
+        val (fullW, fullH) = c.sizeOn(m, w.toFloat(), h.toFloat())
+        fun part(of: Float, all: Float) = (floor(min(1f, of / max(1f, all)) * 100) / 100).coerceAtLeast(.01f)
+        val part = part(w.toFloat(), fullW) to part(h.toFloat(), fullH)
+        val bw = max(1, (s.width * k).toInt()); val bh = max(1, (s.height * k).toInt())
+        val key = listOf(m.name, bw, bh, part)
+        if (key != on.key) {
+            on.key = key
+            val b = FramePainter.missing(m.name, bw, bh, part)
+            glActiveTexture(GL_TEXTURE0)
+            glBindTexture(GL_TEXTURE_2D, on.texture)
+            GLUtils.texImage2D(GL_TEXTURE_2D, 0, b, 0)
+            b.recycle()
+        }
+        return on.texture
     }
 
     /** Draws the clip with its filters and masks into a texture, which stays until the next one. */
@@ -271,7 +304,7 @@ class FrameRenderer(private val context: Context) {
     private fun open(clip: Clip, m: Media, at: Long, keep: Set<String>): Source? {
         if (clip.id !in slots) {
             // A clip that carries on in the same file takes over the running decoder, unless another track still needs that
-            slots.entries.lastOrNull { it.key !in keep && it.value.mediaId == m.id && it.value.source.isDone && it.value.source.get()?.covers(at) == true }
+            slots.entries.lastOrNull { it.key !in keep && it.value.mediaId == m.id && it.value.uri == m.uri && it.value.source.isDone && it.value.source.get()?.covers(at) == true }
                 ?.let { slots.remove(it.key); slots[clip.id] = it.value }
                 ?: preload(clip, m, at)
         }
@@ -280,7 +313,7 @@ class FrameRenderer(private val context: Context) {
 
     private fun preload(clip: Clip, m: Media, at: Long) {
         if (clip.id in slots) return
-        slots[clip.id] = Slot(m.id, opener.submit<Source?> {
+        slots[clip.id] = Slot(m.id, m.uri, opener.submit<Source?> {
             // A file that was moved or revoked renders as black instead of taking the editor down
             runCatching { (if (m.isImage) ImageSource(context, Uri.parse(m.uri)) else VideoSource(context, Uri.parse(m.uri))).also { it.prepare(at) } }
                 .onFailure { Log.e("FrameRenderer", "Cannot open ${m.name}", it) }.getOrNull()
@@ -419,7 +452,7 @@ class FrameRenderer(private val context: Context) {
         listOf(picture, still, shape, blur, sharpen, copy, mixer).forEach { it.delete() }
         listOf(base, sharp, t1, t2, t3, t4, behind, pair).forEach { it.delete() }
         stencils.values.forEach { it.target.delete() }
-        (paintings.values + around).forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
+        (paintings.values + banners.values + around).forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
     }
 
     companion object {

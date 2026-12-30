@@ -5,12 +5,21 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -643,11 +652,46 @@ class TimelineUiTest {
         ids.forEachIndexed { i, id -> Store.save(Project(id = id, name = "many $i", modifiedAt = Long.MAX_VALUE - i)) }
         try {
             scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) { error("opened") } } } }; inst.waitForIdleSync(); SystemClock.sleep(500)
-            val r = find("many 0")!!; val t = SystemClock.uptimeMillis()
-            send(t, MotionEvent.ACTION_DOWN, r.exactCenterX() to r.exactCenterY()); SystemClock.sleep(800); send(t, MotionEvent.ACTION_UP, r.exactCenterX() to r.exactCenterY()); SystemClock.sleep(400)
+            val r = find("many 0")!!; hold(r)
             sees("Cancel selection"); press("many 1"); sees("2")
+            // The circle takes all and none
+            press("Select all"); sees("Deselect all"); press("Deselect all"); sees("Cancel selection", false)
+            hold(r); press("many 1"); sees("2")
             press("Archive"); sees("Cancel selection", false); assertTrue(ids.all { Store.project(it)!!.archived })
         } finally { Store.deleteProject("test-ui-2") }
+    }
+
+    private fun hold(r: android.graphics.Rect) {
+        val t = SystemClock.uptimeMillis(); val at = r.exactCenterX() to r.exactCenterY()
+        send(t, MotionEvent.ACTION_DOWN, at); SystemClock.sleep(800); send(t, MotionEvent.ACTION_UP, at); SystemClock.sleep(400)
+    }
+
+    @Test fun missingMediaIsAnnouncedAndUndoSaysWhatItDid() {
+        val m = Store.media.value.getValue("test-sync")
+        try {
+            scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }; inst.waitForIdleSync()
+            Store.setLost(m.id, m.uri, true)
+            sees("Missing media"); press("Not now"); sees("Missing media", false)
+            scene.onActivity { e.select(Sel.OfClip("a")) }; sees("Replace"); sees("Search")
+            // Back again, and nothing is left of it
+            Store.setLost(m.id, m.uri, false); sees("Replace", false); assertEquals(2, e.project.clips.size)
+            scene.onActivity { e.updateClip { it.copy(opacity = .5f) }; e.end() }; inst.waitForIdleSync()
+            press("Undo"); sees("Undo: Clip opacity"); assertEquals(1f, e.clip!!.opacity); sees("Undo: Clip opacity", false)
+            press("Redo"); sees("Redo: Clip opacity"); assertEquals(.5f, e.clip!!.opacity)
+        } finally { Store.setLost(m.id, m.uri, false) }
+    }
+
+    @Test fun aReplacedFileShowsItsOwnPictures() {
+        fun image(name: String, color: Int) = java.io.File(inst.targetContext.cacheDir, name).also { f -> android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.let { b -> f.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } } }
+        val red = image("image.png", 0xFFFF0000.toInt()); val blue = image("other.png", 0xFF0000FF.toInt())
+        fun shows(color: Int) { val end = SystemClock.uptimeMillis() + 8_000; while (e.strips["test-image"]?.picture(0)?.getPixel(5, 5) != color) { assertTrue("%x".format(color), SystemClock.uptimeMillis() < end); SystemClock.sleep(50) } }
+        val m = probe(inst.targetContext, "test-image", Uri.fromFile(red), "image").also(Store::save)
+        scene.onActivity { e.edit { it.copy(clips = listOf(Clip("i", m.id, IMAGE_US / 2, IMAGE_US / 2 + S))) }; e.select(Sel.OfClip("i")) }
+        com.redits.data.Importer.analyse(inst.targetContext, m); shows(0xFFFF0000.toInt())
+        // As long and as large as the one that is gone, but another picture
+        red.delete(); Store.setLost(m.id, m.uri, true)
+        scene.onActivity { e.replace(Uri.fromFile(blue)) }; shows(0xFF0000FF.toInt())
+        assertEquals("test-image", e.project.clips.single().mediaId); blue.delete()
     }
 
     @Test fun deletedSongsOfferTheWayBack() {
@@ -661,6 +705,37 @@ class TimelineUiTest {
         // From the phone, so there is nothing to download
         Store.save(song("song-1")); sees("Find file"); sees("Download", false)
         Store.save(song("1").copy(hasAudio = true)); sees("Find file", false); sees("Download", false)
+    }
+
+    /** Heights of the player, frame by frame, while [act] changes what is below it. */
+    private fun heights(act: () -> Unit): List<Int> {
+        val out = mutableListOf<Int>()
+        fun surface(v: View): View? = if (v is SurfaceView || v is TextureView) v else (v as? ViewGroup)?.children?.firstNotNullOfOrNull(::surface)
+        lateinit var root: View; val note = ViewTreeObserver.OnPreDrawListener { surface(root)?.let { out += it.height }; true }
+        scene.onActivity { root = it.window.decorView; out += surface(root)!!.height; root.viewTreeObserver.addOnPreDrawListener(note) }
+        act(); SystemClock.sleep(4500)
+        scene.onActivity { root.viewTreeObserver.removeOnPreDrawListener(note) }
+        return out
+    }
+
+    @Test fun panelsChangeTheirSizeSmoothly() {
+        // Slowed down, or a slow device shows too few frames of it to tell. The setting of the system does not always reach a second activity
+        val slow = object : MotionDurationScale { override val scaleFactor = 12f }
+        scene.onActivity { a ->
+            a.setContentView(ComposeView(a).apply {
+                setParentCompositionContext(a.window.decorView.createLifecycleAwareWindowRecomposer(slow, a.lifecycle))
+                setContent { REditsTheme { EditorScreen(e.project, e) {} } }
+            })
+            e.select(Sel.OfClip("a")); e.open(Panel.TRANSITION)
+        }
+        SystemClock.sleep(4500)
+        fun smooth(label: String) = heights { press(label) }.let { l ->
+            val way = abs(l.last() - l.first()); val step = l.zipWithNext { a, b -> abs(a - b) }.max()
+            assertTrue("$label ${l.distinct()}", way > 20 * d && l.distinct().size > 5 && step < way * .6f)
+        }
+        smooth("Crossfade"); smooth("None")
+        scene.onActivity { e.open(Panel.ANIMATE) }; SystemClock.sleep(4500)
+        smooth("Zoom in"); smooth("Keyframes")
     }
 
     @Test fun masksAreMadeInThePanelAndPulledInThePicture() {

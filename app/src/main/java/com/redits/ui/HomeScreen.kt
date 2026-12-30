@@ -1,6 +1,5 @@
 package com.redits.ui
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -34,7 +34,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Unarchive
@@ -57,18 +57,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.redits.data.Covers
 import com.redits.data.Store
-import com.redits.data.Strip
 import com.redits.model.Project
 import com.redits.model.newId
 import com.redits.ui.editor.NameDialog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
@@ -90,23 +89,26 @@ fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
     val chosen = here.filter { it.id in picked }
     BackHandler(chosen.isNotEmpty()) { picked = emptyList() }
     Column(modifier.fillMaxSize()) {
-        if (chosen.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(Icons.Rounded.Close, "Cancel selection") { picked = emptyList() }
-            Text("${chosen.size}", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.headlineMedium)
-            IconBtn(Icons.Rounded.SelectAll, "Select all") { picked = here.map { it.id } }
-            // There is nothing to export in an empty project
-            IconBtn(Icons.Rounded.FileUpload, "Export", enabled = chosen.any { it.durationUs > 0 }) { export = chosen.filter { it.durationUs > 0 } }
-            IconBtn(if (inside) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (inside) "Unarchive" else "Archive") { chosen.forEach { Store.save(it.copy(archived = !inside)) }; picked = emptyList() }
-            IconBtn(Icons.Rounded.DeleteOutline, "Delete", tint = Tone.Cut) { delete = chosen }
-        } else if (inside) Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { archive = false }
-            Text("Archived", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.headlineMedium)
-            ActivityButton()
-        } else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("REdits", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
-            IconBtn(Icons.Rounded.Download, "Download video", Modifier.padding(end = 8.dp).background(Tone.Raised, CircleShape), size = 20.dp) { download = true }
-            Pill("New project", icon = Icons.Rounded.Add) { create = true }
-            ActivityButton(Modifier.padding(start = 8.dp))
+        Swap(chosen to inside, Modifier.smooth(), { (l, inside) -> l.isEmpty() to inside }) { (chosen, inside) ->
+            if (chosen.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconBtn(Icons.Rounded.Close, "Cancel selection") { picked = emptyList() }
+                val all = chosen.size == here.size
+                IconBtn(if (all) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, if (all) "Deselect all" else "Select all") { picked = if (all) emptyList() else here.map { it.id } }
+                Text("${chosen.size}", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                // There is nothing to export in an empty project
+                IconBtn(Icons.Rounded.FileUpload, "Export", enabled = chosen.any { it.durationUs > 0 }) { export = chosen.filter { it.durationUs > 0 } }
+                IconBtn(if (inside) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (inside) "Unarchive" else "Archive") { chosen.forEach { Store.save(it.copy(archived = !inside)) }; picked = emptyList() }
+                IconBtn(Icons.Rounded.DeleteOutline, "Delete", tint = Tone.Cut) { delete = chosen }
+            } else if (inside) Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconBtn(Icons.AutoMirrored.Rounded.ArrowBack, "Back") { archive = false }
+                Text("Archived", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.headlineMedium)
+                ActivityButton()
+            } else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("REdits", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                IconBtn(Icons.Rounded.Download, "Download video", Modifier.padding(end = 8.dp).background(Tone.Raised, CircleShape), size = 20.dp) { download = true }
+                Pill("New project", icon = Icons.Rounded.Add) { create = true }
+                ActivityButton(Modifier.padding(start = 8.dp))
+            }
         }
         VideoDownloads()
         if (projects.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Icon(Icons.Rounded.Movie, null, Modifier.fillMaxWidth(.2f).aspectRatio(1f), tint = Tone.Line) }
@@ -139,11 +141,13 @@ fun HomeScreen(modifier: Modifier, open: (String) -> Unit) {
 private fun Card(p: Project, chosen: Boolean?, open: () -> Unit, pick: () -> Unit, rename: () -> Unit, export: () -> Unit, delete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val media by Store.media.collectAsState()
-    val first = p.clips.firstOrNull()
-    val cover by produceState<ImageBitmap?>(null, first, first?.let { media[it.mediaId] }) {
-        value = first?.let { c -> withContext(Dispatchers.IO) {
-            Strip.open(c.mediaId)?.let { s -> Bitmap.createBitmap(s.width, s.height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(s.pixels((c.inUs / s.stepUs).toInt() + 1)) }.asImageBitmap() }
-        } }
+    val context = LocalContext.current.applicationContext
+    val cover by produceState<ImageBitmap?>(null, p, p.mediaIds().map { id -> media[id]?.let { it.uri to it.lost } }) {
+        if (p.durationUs <= 0) value = null
+        else {
+            if (value == null) value = Covers.kept(p)?.asImageBitmap()
+            Covers.fresh(context, p)?.let { value = it.asImageBitmap() }
+        }
     }
     Column(Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onLongClickLabel = "Select", onLongClick = pick, onClick = open).semantics { if (chosen != null) selected = chosen }) {
         Box(Modifier.fillMaxWidth().aspectRatio(.8f).clip(RoundedCornerShape(14.dp)).background(Tone.Raised).border(3.dp, if (chosen == true) Tone.Text else Color.Transparent, RoundedCornerShape(14.dp)), Alignment.Center) {
@@ -151,7 +155,8 @@ private fun Card(p: Project, chosen: Boolean?, open: () -> Unit, pick: () -> Uni
             if (chosen == true) Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(8.dp))
             Text(clock(p.durationUs), Modifier.align(Alignment.BottomStart).padding(8.dp).background(Tone.Bg.copy(alpha = .65f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
         }
-        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // As high as with the button, so nothing moves while selecting
+        Row(Modifier.padding(start = 4.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 Text("${p.width}×${p.height}", color = Tone.Dim, style = MaterialTheme.typography.labelSmall)

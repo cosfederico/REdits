@@ -41,6 +41,23 @@ A transition between two clips belongs to the later one and counts only while th
 cut. In a crossfade both clips run on past the cut, as far as their files go, and are added up in a texture of their own; if they were
 drawn over each other, what is behind would show through halfway. The other transitions only change the colors of one clip at a time.
 
+## Missing files
+
+Videos and images stay where they are on the phone, so they can disappear. `Finder.check` opens each of them when the app comes to
+the front and after a download. For one that is gone it looks for a file with the same name and a length within a second, and puts
+the new address into the `Media`; clips only know its id, so all of them are back at once. What is still missing gets the flag
+`Media.lost`, which is never saved. The renderer then draws a banner instead of the frame, through the same steps as any clip.
+Without permission to read the gallery only files the app made itself can be seen, so that is asked for when the user starts a
+search. The photo picker hides names; files from there can only be found by their exact length and size, and only in such a search.
+
+The pictures on the start screen are frames from the middle of each project, drawn by the same renderer; when that is a dark scene, the nearest bright one is taken. `Covers` keeps them as
+files named after what the project and its media look like, so one is only drawn again after a change.
+
+## Undo
+
+The editor keeps whole projects. `change` compares the one before with the one after and names the difference, so new properties
+need a line there. Where the result could mean several things, like a copy, `edit` is given the name.
+
 ## Sound
 
 Each file is decoded once to 48 kHz stereo, 16 bit, and memory-mapped from then on. `Mixer` adds up clips and songs

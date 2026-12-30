@@ -1,7 +1,9 @@
 package com.redits.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -367,6 +369,8 @@ data class Media(
     val song: Song? = null,
     /** Lasts [IMAGE_US], and its clips start in the middle of that. So both ends can be pulled as far as anybody wants. */
     val isImage: Boolean = false,
+    /** The file is not where it was. Looked up again whenever the app comes to the front. */
+    @Transient val lost: Boolean = false,
 ) {
     /** Size as displayed, after container rotation. */
     val displayWidth: Int get() = if (rotation % 180 == 0) width else height
@@ -374,6 +378,12 @@ data class Media(
 
     /** A song that was deleted while projects use it: they keep its place, and it can be downloaded again. */
     val deleted: Boolean get() = song != null && !hasAudio
+
+    /** Whether [o] is most likely the same footage, as after downloading it again. */
+    fun like(o: Media): Boolean = isImage == o.isImage && isVideo == o.isVideo && abs(durationUs - o.durationUs) <= 1_000_000
+
+    /** Whether everything worked out from [o] holds for this file as well. */
+    fun same(o: Media): Boolean = like(o) && durationUs == o.durationUs && width == o.width && height == o.height && rotation == o.rotation && hasAudio == o.hasAudio
 
     val voice: List<Span> get() = if (hasVoice && voiced.isEmpty()) listOf(Span(0, durationUs)) else voiced
 }

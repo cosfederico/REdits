@@ -116,4 +116,41 @@ class VideoTest {
         assertEquals(listOf(MAIN, "t", "new"), top.tracks.map { it.id }); assertEquals(listOf("a" to 4L), top.at("new"))
         for (id in listOf("a", "b", "c", "x")) for (to in listOf(MAIN, "t")) for (us in 0L..100L) q.moveClip(id, to, us * S / 10).tracks.forEach { t -> t.clips.zipWithNext { a, b -> assertTrue("$id $to $us", a.endUs <= b.startUs) } }
     }
+
+    @Test fun anotherFileTakesThePlaceOfAClip() {
+        val c = clip("x", 2 * S, 5 * S, 9 * S).copy(scale = .5f, keys = mapOf(OPACITY to listOf(Key(6 * S, listOf(1f)))))
+        fun file(us: Long, image: Boolean = false) = Media("n", "", "n", !image, us, isImage = image)
+        val old = media.getValue("o")
+        // The same footage goes on where it was, also when it lost a moment at its end
+        c.over(file(20 * S - 1000), old).let { assertEquals(listOf(5 * S, 9 * S, 2 * S), listOf(it.inUs, it.outUs, it.startUs)); assertEquals("n", it.mediaId); assertEquals(c.keys, it.keys); assertEquals(.5f, it.scale) }
+        // Other footage starts at its beginning, and what it has too little of is left empty
+        c.over(file(3 * S), old).let { assertEquals(listOf(0L, 3 * S, 2 * S), listOf(it.inUs, it.outUs, it.startUs)); assertEquals(S, it.keys.getValue(OPACITY)[0].us) }
+        c.over(file(IMAGE_US, true), old).let { assertEquals(IMAGE_US / 2 to 4 * S, it.inUs to it.durationUs) }
+    }
+
+    @Test fun changesHaveNames() {
+        val song = AudioClip("m", "s", 0, 0, 5 * S); val text = TextLayer("t", 0, S, listOf(Word("w", "Hi", 0, S)))
+        val q = p.copy(audio = listOf(song), texts = listOf(text), captions = CaptionTrack(items = listOf(cap("c", 0, S), cap("d", 2 * S, 3 * S))))
+        fun x(f: (Clip) -> Clip) = change(q, q.eachClip { if (it.id == "x") f(it) else it })
+        val all = listOf(
+            "Move clip" to x { it.copy(startUs = 3 * S) }, "Trim clip" to x { it.copy(outUs = S) }, "Slide clip" to x { it.copy(inUs = S, outUs = 3 * S) }, "Replace clip" to x { it.copy(mediaId = "m") },
+            "Clip size" to x { it.copy(scale = 2f) }, "Clip placement" to x { it.copy(scale = 2f, x = .1f) }, "Clip brightness" to x { it.copy(adjust = Adjust(brightness = .1f)) }, "Mute clip" to x { it.copy(muted = true) },
+            "Clip transition" to x { it.copy(join = Transition(Cut.BLACK)) }, "Add mask to clip" to x { it.copy(masks = listOf(Mask())) }, "Add opacity keyframe to clip" to x { it.toggleKey(OPACITY, 2 * S, 0) },
+            "Volume of 3 clips" to change(q, q.eachClip { it.copy(gainDb = 3f) }), "Delete clip" to change(q, q.onTrack("t") { it.drop(1) }), "Add 2 clips" to change(q.copy(overlays = emptyList()), q),
+            "Move track" to change(q, q.moveTrack("t", 0)), "Move clip" to change(q, q.moveClip("x", "new", 2 * S)),
+            "Song speed" to change(q, q.copy(audio = listOf(song.copy(speed = 2f, outUs = 2 * S)))), "Delete song" to change(q, q.copy(audio = emptyList())),
+            "Edit text" to change(q, q.text("t") { it.retext("Ho") }), "Text color" to change(q, q.text("t") { it.copy(style = it.style.copy(color = 1)) }), "Text size" to change(q, q.text("t") { it.copy(style = it.style.copy(size = 9f, width = .1f)) }),
+            "Caption outline" to change(q, q.copy(captions = q.captions.copy(style = CaptionStyle(outline = Outline(true))))), "Hide captions" to change(q, q.copy(captions = q.captions.copy(hidden = true))),
+            "Move caption" to change(q, q.copy(captions = q.captions.move(q.captions.items[1], 4 * S))), "Film frame" to change(q, q.copy(frame = FrameKind.FILM.start())), "Frame size" to change(q, q.copy(frame = q.frame.copy(size = .2f))),
+            "Mute video" to change(q, q.copy(videoMuted = true)), "Hide overlay" to change(q, q.copy(overlays = q.overlays.map { it.copy(hidden = true) })), "Turn off snapping" to change(q, q.copy(snap = SnapTo(on = false))), "Canvas size" to change(q, q.copy(width = 1)),
+        )
+        all.forEach { (want, got) -> assertEquals(want, got) }
+    }
+
+    @Test fun coversShowTheMiddleOrTheClipNearestToIt() {
+        assertEquals(5 * S, p.coverUs()); assertEquals(3 * S, p.coverUs(.3))
+        // Music goes on after the video
+        assertEquals(3 * S, Project(name = "q", clips = listOf(clip("a", 0, 0, S), clip("b", 2 * S, 0, 2 * S)), audio = listOf(AudioClip("m", "s", 0, 0, 20 * S))).coverUs())
+        assertEquals(2 * S, Project(name = "q", texts = listOf(TextLayer("t", 0, 4 * S, emptyList()))).coverUs())
+    }
 }

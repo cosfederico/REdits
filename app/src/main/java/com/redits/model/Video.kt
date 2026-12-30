@@ -45,6 +45,13 @@ fun Project.placed(): List<Placed> = tracks.flatMap { t ->
     t.clips.mapIndexed { i, c -> Placed(c, t.id, joinOf(t.clips.getOrNull(i - 1), c), joinOf(c, t.clips.getOrNull(i + 1))) }
 }
 
+/** The moment [part] of the way through, or the middle of the clip nearest to that when there is no picture. */
+fun Project.coverUs(part: Double = .5): Long {
+    val mid = (durationUs * part).toLong()
+    val seen = tracks.filter { !it.hidden }.flatMap { it.clips }
+    return if (seen.isEmpty() || seen.any { mid in it.startUs until it.endUs }) mid else seen.minBy { if (it.startUs > mid) it.startUs - mid else mid - it.endUs }.let { (it.startUs + it.endUs) / 2 }
+}
+
 /** Lays the clips of a track one after the other, from the very start on. */
 fun Project.closeGaps(track: String): Project = onTrack(track) { l -> var at = 0L; l.map { c -> c.copy(startUs = at).also { at = it.endUs } } }
 
@@ -67,6 +74,15 @@ fun Project.eachClip(f: (Clip) -> Clip): Project = copy(clips = clips.map(f), ov
 /** Everything about the picture as in [o]. */
 fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks, move = o.move,
     keys = (o.keys - VOLUME).shifted(inUs - o.inUs) + keys.filterKeys { it == VOLUME })
+
+/**
+ * The clip with the file [m] in the place of [old], as long as before if that is long enough. The same footage goes on where it
+ * was, other footage starts at its beginning.
+ */
+fun Clip.over(m: Media, old: Media?): Clip {
+    val from = if (old != null && m.like(old)) inUs.coerceIn(0, maxOf(0, m.durationUs - durationUs)) else if (m.isImage) IMAGE_US / 2 else 0
+    return copy(mediaId = m.id, inUs = from, outUs = minOf(from + durationUs, m.durationUs), keys = keys.shifted(from - inUs))
+}
 
 /** Changes a clip. On a synced track all others then look like it. */
 fun Project.restyleClip(id: String, f: (Clip) -> Clip): Project {

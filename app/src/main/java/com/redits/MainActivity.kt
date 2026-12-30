@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.lifecycleScope
+import com.redits.data.Finder
 import com.redits.data.Store
 import com.redits.music.SongPlayer
 import com.redits.ui.DownloadedDialog
@@ -80,6 +81,8 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(project) { if (project != null) SongPlayer.stop() }
                 LifecycleEventEffect(Lifecycle.Event.ON_STOP) { SongPlayer.pause() }
                 LifecycleEventEffect(Lifecycle.Event.ON_START) { lifecycleScope.launch { Updates.checkWhenDue() } }
+                // Files may have been deleted or brought back meanwhile, also in a split screen
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { lifecycleScope.launch { Finder.check(applicationContext) } }
 
                 Box(Modifier.fillMaxSize()) {
                     val open = remember(project) { project?.let(Store::project) }

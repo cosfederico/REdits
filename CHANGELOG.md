@@ -17,10 +17,20 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
   *Transition* for the start and the end of a single one.
 - *Frame* puts something around the whole picture: rounded corners, film, black bars, a polaroid or a viewfinder. Corners and
   borders look the same in every format.
+- Frames, transitions, moves and eases are shown as small previews, with the pictures of your own clips.
 - Hold a project in the list to select several, and export, archive or delete them together. A single one can be exported from
   its menu too.
+- Missing videos and images are marked in yellow in the timeline, and a banner takes their place in the picture. REdits looks for
+  them by itself when it opens and after every download, and takes a file with the same name and length as the lost one. For the
+  others it offers to search your gallery or a folder.
+- *Replace*, when you hold a clip or a song, puts another file in its place and keeps the look, the animations and the position.
+- Undo and redo say for a moment what they changed.
+- Hold any icon button to see its name.
 
 ### Changed
+- Panels and sheets change their size smoothly, and their pages fade into each other.
+- Projects show a sharp frame from the middle of the edit, with everything in it, instead of the first video they were made from.
+- *Adjust* comes before *Mask*, and *Animate* and *Transition* after *Voice*.
 - Clips of the main video can be anywhere, with gaps between them. Trimming or deleting one no longer moves the others; *Close
   gaps* on the track brings them together. Projects made with older versions look as before.
 

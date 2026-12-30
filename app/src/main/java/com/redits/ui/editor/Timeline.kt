@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -144,14 +147,14 @@ private class Rows(private val d: Float, val words: Boolean, val captions: Boole
 }
 
 @Composable
-fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) -> Unit) {
+fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {}, onSearch: () -> Unit = {}, onAdd: (track: String) -> Unit) {
     val d = LocalDensity.current.density
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val texts = rememberTextMeasurer(256)
     val position by e.player.position.collectAsState()
     val settings by Store.settings.collectAsState()
-    val thumbs = remember { LruCache<Pair<String, Int>, ImageBitmap>(300) }
+    val thumbs = remember { LruCache<Pair<Strip, Int>, ImageBitmap>(300) }
     val add by rememberUpdatedState(onAdd)
 
     // While something is dragged the view can be somewhere else than the playhead
@@ -653,7 +656,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                 val s = placed.startUs; val end = placed.endUs
                 if (seen(s, end)) {
                     val l = px(s.toDouble()); val q = px(end.toDouble())
-                    val a = if (hidden) 0.35f else 1f
+                    val lost = media[c.mediaId]?.lost == true
+                    val a = if (hidden || lost) 0.35f else 1f
                     block(l, q, top, r.clipH, d, Tone.Raised) { _, _ ->
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, top, r.clipH, d, e.zoom, thumbs, a) }
@@ -671,6 +675,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
                     if (placed.from == null) c.enter?.let { veil(l, min(q, l + (it.us / 1e6 * e.zoom * d).toFloat())) }
                     if (placed.to == null) c.leave?.let { veil(q, max(l, q - (it.us / 1e6 * e.zoom * d).toFloat())) }
                     diamonds(c, top + r.clipH - 7 * d, d, ::px)
+                    if (lost) warning(l, q, top, r.clipH, d)
                 }
             }
             // Over the clips on both of its sides
@@ -753,7 +758,10 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
     }
     menu?.let { at ->
         Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
-            PopupMenu(true, { menu = null }, listOf(MenuItem("Duplicate", Icons.Rounded.ContentCopy, click = e::duplicate), MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = e::delete)))
+            PopupMenu(true, { menu = null }, listOfNotNull(
+                MenuItem("Search", Icons.Rounded.Search, click = onSearch).takeIf { e.missing },
+                MenuItem("Replace", Icons.Rounded.Autorenew, click = onReplace).takeIf { e.sound != null },
+                MenuItem("Duplicate", Icons.Rounded.ContentCopy, click = e::duplicate), MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = e::delete)))
         }
     }
     val p = e.project
@@ -764,7 +772,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onAdd: (track: String) ->
         // At the left edge until the start of the row pushes it out
         Modifier.offset { val r = rows(); val y = top(r); IntOffset(min(8 * d, px(0.0) - 52 * d).roundToInt(), if (y < r.ruler) -10_000 else y.roundToInt()) }.size(44.dp, tall.dp),
         tint = if (on) Tone.Dim else Tone.Scene, size = 20.dp,
-    ) { e.edit(change) }
+    ) { e.edit(f = change) }
     if (p.captions.items.isNotEmpty()) Switch("captions", true, !p.captions.hidden, { it.capTop }, 28) { it.copy(captions = it.captions.copy(hidden = !it.captions.hidden)) }
     textRows(p.texts).entries.groupBy({ it.value }, { it.key }).forEach { (row, ids) -> key(row) { Switch("text ${row + 1}", true, p.texts.any { it.id in ids && !it.hidden }, { it.text(row) }, 28) { it.toggleTexts(row) } } }
     val media by Store.media.collectAsState()
@@ -871,18 +879,31 @@ private fun DrawScope.frame(l: Float, q: Float, top: Float, h: Float, d: Float) 
     for (x in listOf(l - bar / 2, q + bar / 2)) drawLine(Color.Black, Offset(x, top + h * .32f), Offset(x, top + h * .68f), 2 * d)
 }
 
+/** Marks an item whose file is missing. The sign stays in sight for as long as the item is. */
+private fun DrawScope.warning(l: Float, q: Float, top: Float, h: Float, d: Float) {
+    val w = 2.5f * d
+    drawRoundRect(Tone.Scene, Offset(l + w, top + w), Size(max(0f, q - l - 2 * w), h - 2 * w), CornerRadius(5 * d), Stroke(w))
+    val a = max(l, 0f); val b = min(q, size.width)
+    if (b - a < 34 * d) return
+    val x = (a + b) / 2; val y = top + h / 2
+    drawCircle(Color.Black.copy(alpha = .75f), 17 * d, Offset(x, y))
+    drawPath(Path().apply { moveTo(x, y - 10 * d); lineTo(x + 10 * d, y + 7 * d); lineTo(x - 10 * d, y + 7 * d); close() }, Tone.Scene, style = Stroke(2 * d, join = StrokeJoin.Round))
+    drawLine(Tone.Scene, Offset(x, y - 3.5f * d), Offset(x, y + d), 2 * d)
+    drawCircle(Tone.Scene, 1.2f * d, Offset(x, y + 4 * d))
+}
+
 private fun DrawScope.label(texts: TextMeasurer, text: String, left: Float, top: Float, w: Float, h: Float, d: Float, color: Color) {
     if (w < 14 * d || text.isEmpty()) return
     val t = texts.measure(text.take(60), TextStyle(color, 11.sp, FontWeight.SemiBold), maxLines = 1, softWrap = false)
     drawText(t, topLeft = Offset(left + 7 * d, top + (h - t.size.height) / 2))
 }
 
-private fun thumb(s: Strip, id: String, i: Int, cache: LruCache<Pair<String, Int>, ImageBitmap>): ImageBitmap {
+private fun thumb(s: Strip, i: Int, cache: LruCache<Pair<Strip, Int>, ImageBitmap>): ImageBitmap {
     val k = i.coerceIn(0, s.count - 1)
-    return cache.get(id to k) ?: Bitmap.createBitmap(s.width, s.height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(s.pixels(k)) }.asImageBitmap().also { cache.put(id to k, it) }
+    return cache.get(s to k) ?: s.picture(k).asImageBitmap().also { cache.put(s to k, it) }
 }
 
-private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, top: Float, h: Float, d: Float, zoom: Float, cache: LruCache<Pair<String, Int>, ImageBitmap>, alpha: Float) {
+private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, top: Float, h: Float, d: Float, zoom: Float, cache: LruCache<Pair<Strip, Int>, ImageBitmap>, alpha: Float) {
     val w = h * s.width / s.height
     val tileUs = w / d / zoom * 1e6
     // Tiles are tied to source time, so pictures stay put while trimming
@@ -891,7 +912,7 @@ private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, top: Float, h
         val x = l + ((k * tileUs - c.inUs) / 1e6 * zoom * d).toFloat()
         if (x > q || x > size.width) break
         if (x + w > 0) {
-            val b = thumb(s, c.mediaId, ((k + .5) * tileUs / s.stepUs).toInt(), cache)
+            val b = thumb(s, ((k + .5) * tileUs / s.stepUs).toInt(), cache)
             drawImage(b, dstOffset = IntOffset(x.roundToInt(), top.roundToInt()), dstSize = IntSize(w.roundToInt() + 1, h.roundToInt()), alpha = alpha)
         }
         k++

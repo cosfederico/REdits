@@ -228,6 +228,10 @@ cut → caption → add music → level → export
   </tr>
 </table>
 
+When a video or an image was deleted or moved, REdits marks its clips and looks for the file by name and length. Once it is back,
+for example after downloading it again, every clip made from it works as before. You can also search a folder yourself, or hold a
+clip and replace it with something else.
+
 The timeline moves in frames. Buttons step one frame back or forward, trims land on frame boundaries, and the
 playhead stays where you left it when you select or resize something. You can change the frame rate of a project at any
 time, between 23.976 and 60 fps, and everything keeps its place.
@@ -323,6 +327,8 @@ things only:
 - models, from Hugging Face and GitHub
 - updates of the bundled yt-dlp, from GitHub, which you can turn off
 - a look for a new version of REdits, from GitHub, once a day, once a week or never, as you choose in *Settings → About*
+
+REdits asks to see your photos and videos only when you search for a missing one, and looks at them on the phone.
 
 Some sites only show videos to people who are logged in. REdits then opens the site's own login page. The app keeps the
 cookies the site sets, on the phone, and sends them to that site only. *Settings → Music → Log out* removes them.

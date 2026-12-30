@@ -380,4 +380,15 @@ class RenderTest {
         // Software rendering here; what counts is that painting happens once
         assertTrue("$first $next", next < first)
     }
+
+    @Test fun missingMediaShowsABannerInItsPlace() {
+        val m = Media("test-lost", "file:///none.mp4", "none", true, 4 * S, 1920, 1080, rotation = 90, lost = true)
+        fun at(f: (Clip) -> Clip) = shot(Project(name = "t", width = 1080, height = 1920, clips = listOf(f(Clip("a", m.id, 0, 4 * S)))), S, media = mapOf(m.id to m))
+        // Upright, as the picture would be, over all of it: the yellow edge is at every side
+        near(listOf(0, 0, 269, 479), at { it }.ink()); at { it }.let { s -> near(listOf(255, 194, 61), s.at(.5f, .002f), 20); near(listOf(31, 31, 31), s.at(.5f, .1f), 3) }
+        // It follows the clip, and a crop makes it smaller instead of cutting it off
+        near(listOf(67, 120, 202, 359), at { it.copy(scale = .5f) }.ink())
+        val c = at { it.copy(scale = .5f, crop = Crop(top = .5f)) }; near(listOf(67, 180, 202, 299), c.ink())
+        near(at { it.copy(scale = .5f) }.at(.5f, .3f).map { it / 2 }, at { it.copy(scale = .5f, opacity = .5f) }.at(.5f, .3f), 3)
+    }
 }

@@ -50,6 +50,7 @@ import com.redits.data.VideoFormat
 import com.redits.engine.ExportSpec
 import com.redits.engine.Exporter
 import com.redits.model.Project
+import com.redits.model.allClips
 import com.redits.work.Jobs
 import com.redits.work.Lane
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,7 +73,7 @@ fun Sheet(close: () -> Unit, content: @Composable (hide: (() -> Unit) -> Unit) -
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     ModalBottomSheet(close, sheetState = state, containerColor = Tone.Panel, scrimColor = Color.Black.copy(alpha = .7f)) {
-        content { act -> if (!leaving) { leaving = true; act(); scope.launch { try { state.hide() } finally { close() } } } }
+        Box(Modifier.smooth()) { content { act -> if (!leaving) { leaving = true; act(); scope.launch { try { state.hide() } finally { close() } } } } }
     }
 }
 
@@ -160,6 +161,7 @@ fun ExportSheet(projects: List<Project>, close: () -> Unit) = Sheet(close) {
             }
             val media by Store.media.collectAsState()
             if (projects.flatMap { it.audio }.any { !it.muted && media[it.mediaId]?.deleted == true }) Text("Songs that are not downloaded will be silent", Modifier.padding(horizontal = 16.dp), color = Tone.Scene, style = MaterialTheme.typography.bodyMedium)
+            if (projects.flatMap { it.allClips }.any { media[it.mediaId]?.lost == true }) Text("Missing media will show as a banner in the video", Modifier.padding(horizontal = 16.dp), color = Tone.Scene, style = MaterialTheme.typography.bodyMedium)
             val busy = projects.flatMap { it.mediaIds() }.any { "voice:$it" in jobs }
             Pill(if (busy) "Isolating voice" else "Export", Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = format in formats && !busy) {
                 exported.update { it - projects.map { p -> p.id }.toSet() }

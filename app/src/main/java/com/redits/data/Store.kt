@@ -130,6 +130,7 @@ object Store {
     fun deleteProject(id: String) {
         val gone = project(id) ?: return
         File(dir("projects"), "$id.json").delete()
+        Covers.forget(id)
         _projects.update { l -> l.filter { it.id != id } }
         // Songs stay in the library, video analysis and places of deleted songs nobody else uses go away
         gone.mediaIds().filter { m -> media.value[m].let { it?.song == null || it.deleted } && _projects.value.none { m in it.mediaIds() } }.forEach(::deleteMedia)
@@ -153,8 +154,12 @@ object Store {
         mediaDir(id).deleteRecursively()
     }
 
+    /** Notes whether the file at [uri] is gone. Only the file system knows, so it is not saved. */
+    @Synchronized
+    fun setLost(id: String, uri: String, lost: Boolean) = _media.update { l -> l[id]?.takeIf { it.uri == uri && it.lost != lost }?.let { l + (id to it.copy(lost = lost)) } ?: l }
+
     /** Drops all files of [m] and keeps what is known about it. */
-    private fun empty(m: Media) {
+    fun empty(m: Media) {
         forgetPcm(m.id)
         mediaDir(m.id).listFiles().orEmpty().filter { it.name != "media.json" }.forEach { it.delete() }
         save(m.copy(hasVoice = false, voiced = emptyList()))
