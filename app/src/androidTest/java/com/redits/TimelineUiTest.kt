@@ -5,12 +5,21 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.core.view.children
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,7 +63,7 @@ class TimelineUiTest {
         inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) }
         Store.save(probe(app, "test-sync", Uri.fromFile(f), "sync").copy(scenes = listOf(2 * S, 4 * S)))
         val p = Project(id = "test-ui", name = "t", clips = listOf(Clip("a", "test-sync", 0, 3 * S), Clip("b", "test-sync", 3 * S, 6 * S)),
-            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2))))))
+            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2)))))).upgraded()
         scene = ActivityScenario.launch(MainActivity::class.java)
         scene.onActivity { a ->
             e = Editor(app, p)
@@ -70,7 +79,7 @@ class TimelineUiTest {
     private val captionY get() = 40 * d
     private val wordY get() = 73 * d
     private val clipY get() = if (e.caption == null) 88 * d else 121 * d
-    private fun x(us: Long) = mid + (us - e.player.position.value) / 1e6f * 60 * d
+    private fun x(us: Long) = mid + (us - e.player.position.value) / 1e6f * e.zoom * d
 
     private fun send(t0: Long, action: Int, vararg at: Pair<Float, Float>) {
         val props = Array(at.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
@@ -167,9 +176,9 @@ class TimelineUiTest {
     @Test fun cutInsideTrimmedClipMeetsBeat() {
         song(0, 2_500_000, 1_200_000)
         tap(x(2 * S), clipY)
-        // The cut at 2 s ends up 2 dp after the beat at 1.2 s
-        drag(x(0) - 6 * d, clipY, x(0) - 6 * d + .77f * 60 * d)
-        assertEquals(800_000, e.project.clips[0].inUs)
+        // Released 2 dp short of the beat at 1.2 s
+        drag(x(0) - 6 * d, clipY, x(0) - 6 * d + 1.17f * 60 * d)
+        assertEquals(listOf(1_200_000L, 1_200_000L, 3 * S), e.project.clips[0].let { listOf(it.startUs, it.inUs, it.endUs) })
     }
 
     @Test fun trimSnapsToVideoCut() {
@@ -178,7 +187,8 @@ class TimelineUiTest {
         // Released 4 dp away from the cut at 2 s
         drag(x(3 * S) + 6 * d, clipY, x(2 * S) + 10 * d)
         assertEquals(2 * S, e.project.clips[0].outUs)
-        assertEquals(5 * S, e.project.durationUs)
+        // The next one stays where it is
+        assertEquals(3 * S, e.project.clips[1].startUs); assertEquals(6 * S, e.project.durationUs)
         scene.onActivity { e.undo() }
         assertEquals(3 * S, e.project.clips[0].outUs)
     }
@@ -476,6 +486,54 @@ class TimelineUiTest {
         assertEquals(2, e.project.clips.size); assertEquals(6 * S, e.project.durationUs)
     }
 
+    @Test fun clipsAndTracksMoveUpAndDown() {
+        overlay()
+        scene.onActivity { e.zoom = 30f }; inst.waitForIdleSync()
+        val main = overY + 63 * d
+        fun ids() = e.project.tracks.map { t -> t.clips.map { it.id } }
+        // Held and pulled up into the row above, behind what is there
+        drag(x(5 * S), main, x(5 * S), hold = 600, y1 = overY)
+        assertEquals(listOf(listOf("a"), listOf("o", "b")), ids()); assertEquals(3 * S, e.clip!!.startUs)
+        // Over all rows it gets one of its own, and a gap in the main video is fine
+        scene.onActivity { e.undo() }; inst.waitForIdleSync(); assertEquals(listOf(listOf("a", "b"), listOf("o")), ids())
+        drag(x(S / 2), main, x(S / 2), hold = 600, y1 = -30 * d)
+        assertEquals(listOf(listOf("b"), listOf("o"), listOf("a")), ids()); assertEquals(3 * S, e.project.clips[0].startUs)
+        // The caption stays with its clip
+        assertEquals(S / 2, e.project.captions.items[0].startUs)
+        scene.onActivity { e.undo(); e.select(Sel.None) }; inst.waitForIdleSync()
+        // The row of the overlay, held beside its clip, goes behind the main video
+        drag(x(5 * S), overY, x(5 * S), hold = 600, y1 = main + 5 * d)
+        assertEquals(listOf(listOf("o"), listOf("a", "b")), ids()); assertEquals(Sel.OfTrack(MAIN), e.sel)
+        scene.onActivity { e.undo() }; assertEquals(listOf(listOf("a", "b"), listOf("o")), ids())
+    }
+
+    @Test fun cutsBetweenClipsTakeTransitions() {
+        tap(x(3 * S), clipY)
+        assertEquals(Sel.OfJoin("b"), e.sel); assertEquals(Panel.TRANSITION, e.panel)
+        scene.onActivity { e.updateOnly("b") { it.copy(join = Transition(Cut.CROSSFADE)) }; e.end() }
+        // With a clip selected its handle is there, and a tap on that does the same
+        tap(x(2 * S), clipY); assertEquals(Sel.OfClip("a"), e.sel); tap(x(3 * S) + 4 * d, clipY); assertEquals(Sel.OfJoin("b"), e.sel)
+        assertEquals(6 * S, e.project.durationUs)
+        // Pulled apart there is no cut any more
+        tap(x(2 * S), clipY); drag(x(3 * S) + 6 * d, clipY, x(3 * S) - 40 * d); assertNull(e.project.clips[1].join)
+    }
+
+    @Test fun keyframesUnfoldAndSnap() {
+        scene.onActivity { e.select(Sel.OfClip("a")); e.toggleKey(OPACITY); e.player.seek(S); e.updateClip { it.copy(opacity = .2f) }; e.end(); e.player.seek(0) }
+        inst.waitForIdleSync(); SystemClock.sleep(200)
+        fun keys() = e.project.clips[0].keys.getValue(OPACITY).map { it.us }
+        assertEquals(listOf(0L, S), keys())
+        // Below the clip, whose lower end is at 117 dp
+        val y = 132 * d
+        tap(x(S), y); assertEquals(OPACITY to S, e.key); assertEquals(S, e.player.position.value); assertEquals(Panel.ANIMATE, e.panel); assertEquals(.2f, e.clipNow!!.opacity)
+        // 3 dp short of the cut in the footage at 2 s
+        drag(x(S), y, x(2 * S) - 3 * d); assertEquals(listOf(0L, 2 * S), keys()); assertEquals(OPACITY to 2 * S, e.key)
+        scene.onActivity { e.skipKey(-1) }; assertEquals(0L, e.player.position.value); scene.onActivity { e.skipKey(1) }; assertEquals(2 * S, e.player.position.value)
+        scene.onActivity { e.key = OPACITY to 2 * S; e.easeKey(Ease.BOTH) }; assertEquals(Ease.BOTH, e.keyNow!!.ease)
+        scene.onActivity { e.deleteKey() }; assertEquals(listOf(0L), keys())
+        scene.onActivity { repeat(3) { e.undo() } }; assertEquals(listOf(0L, S), keys())
+    }
+
     @Test fun slidingAVideoTakesItsCaptionsAlong() {
         tap(x(2 * S + S / 4), clipY); assertEquals(Sel.OfClip("a"), e.sel)
         scene.onActivity { e.changeClip("a") { it.copy(outUs = 5 * S / 2) }; e.end(); e.open(Panel.SLIDE) }; inst.waitForIdleSync()
@@ -490,9 +548,9 @@ class TimelineUiTest {
     @Test fun everythingCanBeSelectedAndDeselected() {
         song(0, 3 * S)
         overlay()
-        scene.onActivity { a -> e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))) }; a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }
+        scene.onActivity { a -> e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))).onTrack(MAIN) { l -> l.map { c -> if (c.id == "b") c.copy(join = Transition(Cut.BLACK)) else c } } }; a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }
         inst.waitForIdleSync(); SystemClock.sleep(400)
-        val all = listOf(Sel.OfText("t"), Sel.Captions, Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfClip("o"), Sel.OfTrack("v"), Sel.OfTrack(MAIN), Sel.OfAudio("m"))
+        val all = listOf(Sel.OfText("t"), Sel.Captions, Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfJoin("b"), Sel.OfClip("o"), Sel.OfTrack("v"), Sel.OfTrack(MAIN), Sel.OfAudio("m"))
         for (s in all + all.reversed()) {
             for (next in listOf(Sel.None, s)) { scene.onActivity { e.select(next) }; SystemClock.sleep(120) }
             // With a panel open, and then without the thing it was for
@@ -589,6 +647,53 @@ class TimelineUiTest {
         press("More"); press("Archive"); sees("Archived"); sees("New project")
     }
 
+    @Test fun severalProjectsAreChosenAndChangedTogether() {
+        val ids = listOf("test-ui", "test-ui-2")
+        ids.forEachIndexed { i, id -> Store.save(Project(id = id, name = "many $i", modifiedAt = Long.MAX_VALUE - i)) }
+        try {
+            scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) { error("opened") } } } }; inst.waitForIdleSync(); SystemClock.sleep(500)
+            val r = find("many 0")!!; hold(r)
+            sees("Cancel selection"); press("many 1"); sees("2")
+            // The circle takes all and none
+            press("Select all"); sees("Deselect all"); press("Deselect all"); sees("Cancel selection", false)
+            hold(r); press("many 1"); sees("2")
+            press("Archive"); sees("Cancel selection", false); assertTrue(ids.all { Store.project(it)!!.archived })
+        } finally { Store.deleteProject("test-ui-2") }
+    }
+
+    private fun hold(r: android.graphics.Rect) {
+        val t = SystemClock.uptimeMillis(); val at = r.exactCenterX() to r.exactCenterY()
+        send(t, MotionEvent.ACTION_DOWN, at); SystemClock.sleep(800); send(t, MotionEvent.ACTION_UP, at); SystemClock.sleep(400)
+    }
+
+    @Test fun missingMediaIsAnnouncedAndUndoSaysWhatItDid() {
+        val m = Store.media.value.getValue("test-sync")
+        try {
+            scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }; inst.waitForIdleSync()
+            Store.setLost(m.id, m.uri, true)
+            sees("Missing media"); press("Not now"); sees("Missing media", false)
+            scene.onActivity { e.select(Sel.OfClip("a")) }; sees("Replace"); sees("Search")
+            // Back again, and nothing is left of it
+            Store.setLost(m.id, m.uri, false); sees("Replace", false); assertEquals(2, e.project.clips.size)
+            scene.onActivity { e.updateClip { it.copy(opacity = .5f) }; e.end() }; inst.waitForIdleSync()
+            press("Undo"); sees("Undo: Clip opacity"); assertEquals(1f, e.clip!!.opacity); sees("Undo: Clip opacity", false)
+            press("Redo"); sees("Redo: Clip opacity"); assertEquals(.5f, e.clip!!.opacity)
+        } finally { Store.setLost(m.id, m.uri, false) }
+    }
+
+    @Test fun aReplacedFileShowsItsOwnPictures() {
+        fun image(name: String, color: Int) = java.io.File(inst.targetContext.cacheDir, name).also { f -> android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.let { b -> f.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } } }
+        val red = image("image.png", 0xFFFF0000.toInt()); val blue = image("other.png", 0xFF0000FF.toInt())
+        fun shows(color: Int) { val end = SystemClock.uptimeMillis() + 8_000; while (e.strips["test-image"]?.picture(0)?.getPixel(5, 5) != color) { assertTrue("%x".format(color), SystemClock.uptimeMillis() < end); SystemClock.sleep(50) } }
+        val m = probe(inst.targetContext, "test-image", Uri.fromFile(red), "image").also(Store::save)
+        scene.onActivity { e.edit { it.copy(clips = listOf(Clip("i", m.id, IMAGE_US / 2, IMAGE_US / 2 + S))) }; e.select(Sel.OfClip("i")) }
+        com.redits.data.Importer.analyse(inst.targetContext, m); shows(0xFFFF0000.toInt())
+        // As long and as large as the one that is gone, but another picture
+        red.delete(); Store.setLost(m.id, m.uri, true)
+        scene.onActivity { e.replace(Uri.fromFile(blue)) }; shows(0xFF0000FF.toInt())
+        assertEquals("test-image", e.project.clips.single().mediaId); blue.delete()
+    }
+
     @Test fun deletedSongsOfferTheWayBack() {
         fun song(track: String) = Media("test-song", "", "s", false, 5 * S, hasAudio = false, song = Song(track, "s", ""))
         Store.save(song("1"))
@@ -600,6 +705,37 @@ class TimelineUiTest {
         // From the phone, so there is nothing to download
         Store.save(song("song-1")); sees("Find file"); sees("Download", false)
         Store.save(song("1").copy(hasAudio = true)); sees("Find file", false); sees("Download", false)
+    }
+
+    /** Heights of the player, frame by frame, while [act] changes what is below it. */
+    private fun heights(act: () -> Unit): List<Int> {
+        val out = mutableListOf<Int>()
+        fun surface(v: View): View? = if (v is SurfaceView || v is TextureView) v else (v as? ViewGroup)?.children?.firstNotNullOfOrNull(::surface)
+        lateinit var root: View; val note = ViewTreeObserver.OnPreDrawListener { surface(root)?.let { out += it.height }; true }
+        scene.onActivity { root = it.window.decorView; out += surface(root)!!.height; root.viewTreeObserver.addOnPreDrawListener(note) }
+        act(); SystemClock.sleep(4500)
+        scene.onActivity { root.viewTreeObserver.removeOnPreDrawListener(note) }
+        return out
+    }
+
+    @Test fun panelsChangeTheirSizeSmoothly() {
+        // Slowed down, or a slow device shows too few frames of it to tell. The setting of the system does not always reach a second activity
+        val slow = object : MotionDurationScale { override val scaleFactor = 12f }
+        scene.onActivity { a ->
+            a.setContentView(ComposeView(a).apply {
+                setParentCompositionContext(a.window.decorView.createLifecycleAwareWindowRecomposer(slow, a.lifecycle))
+                setContent { REditsTheme { EditorScreen(e.project, e) {} } }
+            })
+            e.select(Sel.OfClip("a")); e.open(Panel.TRANSITION)
+        }
+        SystemClock.sleep(4500)
+        fun smooth(label: String) = heights { press(label) }.let { l ->
+            val way = abs(l.last() - l.first()); val step = l.zipWithNext { a, b -> abs(a - b) }.max()
+            assertTrue("$label ${l.distinct()}", way > 20 * d && l.distinct().size > 5 && step < way * .6f)
+        }
+        smooth("Crossfade"); smooth("None")
+        scene.onActivity { e.open(Panel.ANIMATE) }; SystemClock.sleep(4500)
+        smooth("Zoom in"); smooth("Keyframes")
     }
 
     @Test fun masksAreMadeInThePanelAndPulledInThePicture() {

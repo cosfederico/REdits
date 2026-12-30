@@ -1,12 +1,24 @@
 package com.redits.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,16 +48,23 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,6 +94,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.redits.work.JobState
 import com.redits.work.Jobs
@@ -99,12 +120,15 @@ fun Progress(value: Float, size: Dp) {
     else CircularProgressIndicator({ value }, Modifier.size(size), strokeWidth = 2.5.dp, trackColor = Tone.Line)
 }
 
+/** Says its name when it is held. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IconBtn(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = Color.White, size: Dp = 24.dp, click: () -> Unit) {
-    Box(
-        modifier.size(44.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = click).alpha(if (enabled) 1f else 0.3f),
-        Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(size), tint) }
+    Box(modifier.size(44.dp), propagateMinConstraints = true) {
+        TooltipBox(TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above), { PlainTooltip(shape = CircleShape, containerColor = Color.White, contentColor = Color.Black) { Text(label, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge) } }, rememberTooltipState()) {
+            Box(Modifier.fillMaxSize().clip(CircleShape).clickable(enabled, role = Role.Button, onClick = click).alpha(if (enabled) 1f else 0.3f), Alignment.Center) { Icon(icon, label, Modifier.size(size), tint) }
+        }
+    }
 }
 
 @Composable
@@ -152,6 +176,46 @@ fun <T> ChoiceRow(items: List<Pair<T, String>>, value: T?, modifier: Modifier = 
     LaunchedEffect(middle != null) { middle?.let { state.scrollTo((it - state.viewportSize / 2).toInt()) } }
     Scroller(modifier, state = state) {
         items.forEach { (v, name) -> item(v, name, if (v == value && middle == null) Modifier.onPlaced { middle = it.positionInParent().x + it.size.width / 2f } else Modifier) }
+    }
+}
+
+/** How long menus take to change their size or give way to others. */
+const val SLIDE_MS = 240
+
+/** Follows changes in the size of its content smoothly. What lies in it can appear and leave at once. */
+fun Modifier.smooth() = animateContentSize(tween(SLIDE_MS))
+
+/** Pages that fade into each other. Whatever is around them follows their size with [smooth]. */
+@Composable
+fun <T> Swap(page: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it }, content: @Composable (T) -> Unit) = AnimatedContent(
+    page, modifier, { fadeIn(tween(SLIDE_MS)) togetherWith fadeOut(tween(SLIDE_MS / 2)) using SizeTransform(false) { _, _ -> snap() } }, label = "swap", contentKey = key,
+) { Column { content(it) } }
+
+/** Rows that unfold in the middle of a page. */
+@Composable
+fun Reveal(on: Boolean, content: @Composable () -> Unit) = AnimatedVisibility(on, enter = expandVertically(tween(SLIDE_MS)) + fadeIn(tween(SLIDE_MS)), exit = shrinkVertically(tween(SLIDE_MS)) + fadeOut(tween(SLIDE_MS / 2))) { Column { content() } }
+
+/** Microseconds that run on, for samples that play. Read it only while drawing, so nothing recomposes. */
+@Composable
+fun rememberClock(): LongState {
+    val clock = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val start = withInfiniteAnimationFrameMillis { it }
+        while (true) withInfiniteAnimationFrameMillis { clock.longValue = (it - start) * 1000 }
+    }
+    return clock
+}
+
+/** One card per choice that shows what it looks like, with its name below. */
+@Composable
+fun <T> Samples(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, size: DpSize = DpSize(112.dp, 62.dp), enabled: Boolean = true, pick: (T) -> Unit, show: @Composable (T) -> Unit) {
+    ChoiceRow(items, value, modifier.alpha(if (enabled) 1f else .35f)) { v, name, mark ->
+        val on = v == value
+        val shape = RoundedCornerShape(12.dp)
+        Column(mark.clip(shape).selectable(on, enabled, Role.RadioButton) { pick(v) }, Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
+            Box(Modifier.size(size).clip(shape).background(Tone.Raised).border(2.dp, if (on) Color.White else Color.Transparent, shape)) { show(v) }
+            Text(name, Modifier.padding(bottom = 4.dp), color = if (on) Color.White else Tone.Dim, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
@@ -268,11 +332,12 @@ private fun Area(modifier: Modifier, at: Offset, done: () -> Unit, paint: List<B
 }
 
 @Composable
-fun Confirm(title: String, action: String, close: () -> Unit, run: () -> Unit) = AlertDialog(
+fun Confirm(title: String, action: String, close: () -> Unit, text: String? = null, tint: Color = Tone.Cut, cancel: String = "Cancel", run: () -> Unit) = AlertDialog(
     onDismissRequest = close, containerColor = Tone.Panel,
     title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-    confirmButton = { TextButton({ close(); run() }) { Text(action, color = Tone.Cut) } },
-    dismissButton = { TextButton(close) { Text("Cancel") } },
+    confirmButton = { TextButton({ close(); run() }) { Text(action, color = tint) } },
+    dismissButton = { TextButton(close) { Text(cancel) } },
+    text = text?.let { { Text(it, style = MaterialTheme.typography.bodyMedium) } },
 )
 
 /** Download, progress, or done state of a file the app can fetch. */
@@ -324,6 +389,9 @@ val Magnet: ImageVector by lazy {
         fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd,
     ).build()
 }
+
+/** A keyframe. */
+val Rhombus: ImageVector by lines("Rhombus", "M12 4 L20 12 L12 20 L4 12 Z")
 
 private fun lines(name: String, path: String) = lazy {
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()

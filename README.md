@@ -156,7 +156,7 @@ cut → caption → add music → level → export
     <td valign="top">
       <img src="docs/images/overlay.webp" alt="Timeline with an overlay track above the main video, and the overlay clip selected in the preview" width="100%">
       <h3>Videos over videos</h3>
-      Add overlay tracks with their own clips, each with its size, crop, opacity and blend mode. They snap to the cuts of
+      Add overlay tracks with their own clips, move clips and tracks up and down, each with its size, crop, opacity and blend mode. They snap to the cuts of
       every other track and to the music.
     </td>
     <td valign="top">
@@ -206,7 +206,31 @@ cut → caption → add music → level → export
       them again.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/keyframes.webp" alt="Timeline with rows of keyframes below the selected clip, and the Animate panel" width="100%">
+      <h3>Keyframes for everything</h3>
+      Position, scale, colour, masks, volume and more. Every property unfolds into its own row, keyframes snap to cuts and
+      beats, and zooms and pans come ready made.
+    </td>
+    <td valign="top">
+      <img src="docs/images/transition.webp" alt="The cut between two clips selected in gold, with the choice of transitions below" width="100%">
+      <h3>Transitions on the cut</h3>
+      Tap between two clips for a crossfade, a fade to black or white, or a flash. Set how long it takes and where it is soft.
+      Single clips can come in and go out too.
+    </td>
+    <td valign="top">
+      <img src="docs/images/frame.webp" alt="Film frame around the picture, with the Frame panel open" width="100%">
+      <h3>Frames around the picture</h3>
+      Rounded corners, film, black bars, a polaroid or a viewfinder. They are drawn for your format, so corners stay round and
+      even in all of them.
+    </td>
+  </tr>
 </table>
+
+When a video or an image was deleted or moved, REdits marks its clips and looks for the file by name and length. Once it is back,
+for example after downloading it again, every clip made from it works as before. You can also search a folder yourself, or hold a
+clip and replace it with something else.
 
 The timeline moves in frames. Buttons step one frame back or forward, trims land on frame boundaries, and the
 playhead stays where you left it when you select or resize something. You can change the frame rate of a project at any
@@ -217,7 +241,7 @@ the area you draw. Pull the area at its sides and the text follows.
 
 The list of captions also finds and replaces words, and masks swear words in six languages while the text itself stays.
 
-REdits has no transitions or speed changes for video yet.
+REdits has no speed changes for video yet, and transitions do not fade the sound.
 
 ## Under the hood
 
@@ -303,6 +327,8 @@ things only:
 - models, from Hugging Face and GitHub
 - updates of the bundled yt-dlp, from GitHub, which you can turn off
 - a look for a new version of REdits, from GitHub, once a day, once a week or never, as you choose in *Settings → About*
+
+REdits asks to see your photos and videos only when you search for a missing one, and looks at them on the phone.
 
 Some sites only show videos to people who are logged in. REdits then opens the site's own login page. The app keeps the
 cookies the site sets, on the phone, and sends them to that site only. *Settings → Music → Log out* removes them.

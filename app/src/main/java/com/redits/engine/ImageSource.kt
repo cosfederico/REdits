@@ -35,12 +35,14 @@ fun decodeImage(context: Context, uri: Uri): Bitmap {
     return if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false)
 }
 
+/** Matrix of a texture made from a bitmap, which starts with the top row. */
+val TOP_FIRST = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
+
 /** One image, the same at any time. */
 class ImageSource(private val context: Context, private val uri: Uri) : Source {
     private var bitmap: Bitmap? = null
     override var textureId = 0; private set
-    // Bitmaps start with the top row
-    override val matrix = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
+    override val matrix = TOP_FIRST
 
     override fun prepare(us: Long) { if (textureId == 0 && bitmap == null) bitmap = decodeImage(context, uri) }
     override fun covers(us: Long) = true

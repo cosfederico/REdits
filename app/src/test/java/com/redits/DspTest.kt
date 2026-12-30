@@ -93,7 +93,7 @@ class DspTest {
 
     @Test fun mixerFades() {
         val pcm = Pcm(constant(RATE, 16384))
-        val p = Project(name = "p", clips = listOf(Clip("a", "m", 0, S), Clip("b", "m", 0, S, fadeInUs = S / 2, fadeOutUs = S / 4)))
+        val p = Project(name = "p", clips = listOf(Clip("a", "m", 0, S), Clip("b", "m", 0, S, fadeInUs = S / 2, fadeOutUs = S / 4))).upgraded()
         val out = FloatArray(RATE * 4)
         Mixer { _, _ -> pcm }.mix(p, 0, RATE * 2, out)
         fun at(s: Double) = out[(s * RATE).toInt() * 2]
@@ -120,7 +120,7 @@ class DspTest {
         file.writeBytes(b.array())
         val pcm = Pcm(file)
         val p = Project(name = "p", clips = listOf(Clip("a", "m", 0, 250_000), Clip("b", "m", 500_000, 750_000)),
-            audio = listOf(AudioClip(mediaId = "m", startUs = 100_000, inUs = 0, outUs = 1_000_000)))
+            audio = listOf(AudioClip(mediaId = "m", startUs = 100_000, inUs = 0, outUs = 1_000_000))).upgraded()
         val out = FloatArray(200); val mixer = Mixer { _, _ -> pcm }
         mixer.mix(p, 11_950, 100, out, music = false)
         for (i in 0 until 100) assertEquals(((if (i < 50) 11_950 + i else 24_000 + i - 50) % 1000) / 32768f, out[i * 2], 1e-6f)

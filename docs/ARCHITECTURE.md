@@ -20,11 +20,43 @@ Every position is stored in microseconds and becomes a frame number only when so
 rate of a project therefore moves nothing. The playhead rests on frame starts, and captions are judged at the middle of
 a frame, so each one appears on the frame nearest to its time.
 
-The clips of the main video follow one another without gaps. Clips on overlay tracks carry their own start, like songs. When
-clips change, captions stay on the footage they were spoken over. If several videos lie there, that is the main one, unless
+Every clip carries its own start, on the main video as on overlay tracks. The main video is the track at the back, and
+`moveTrack` can put another one there. Before 3.0 its clips followed one another and only their order counted, so
+`Project.upgraded` lays them out once when an old project is read; the flag `loose` tells the two apart. When clips change, captions stay on the footage they were spoken over. If several videos lie there, that is the main one, unless
 it is silent and another one is not (`Project.following`).
 
 A project lasts until its last clip, song or caption ends. Past the video the picture is black.
+
+## Keyframes and transitions
+
+A `Dial` reads and writes one property of a clip, text or song as a list of numbers. Keyframes are lists of such values by the id
+of their dial, and `at` gives the item as it is at a moment. The renderer, the preview and the panels all go through it, so
+nothing else needs to know about keyframes. `tuned` is the way back: it changes the item at the playhead and sets keyframes for
+the properties that have some. The times of clips and songs count from the start of the file, so keyframes stay on the footage
+when it is trimmed; those of texts count from the start of the text.
+
+A move is kept as what it is (`Move`) and worked out from the length of the clip, which is how it adapts to trims.
+
+A transition between two clips belongs to the later one and counts only while they touch. Half of it lies on each side of the
+cut. In a crossfade both clips run on past the cut, as far as their files go, and are added up in a texture of their own; if they were
+drawn over each other, what is behind would show through halfway. The other transitions only change the colors of one clip at a time.
+
+## Missing files
+
+Videos and images stay where they are on the phone, so they can disappear. `Finder.check` opens each of them when the app comes to
+the front and after a download. For one that is gone it looks for a file with the same name and a length within a second, and puts
+the new address into the `Media`; clips only know its id, so all of them are back at once. What is still missing gets the flag
+`Media.lost`, which is never saved. The renderer then draws a banner instead of the frame, through the same steps as any clip.
+Without permission to read the gallery only files the app made itself can be seen, so that is asked for when the user starts a
+search. The photo picker hides names; files from there can only be found by their exact length and size, and only in such a search.
+
+The pictures on the start screen are frames from the middle of each project, drawn by the same renderer; when that is a dark scene, the nearest bright one is taken. `Covers` keeps them as
+files named after what the project and its media look like, so one is only drawn again after a change.
+
+## Undo
+
+The editor keeps whole projects. `change` compares the one before with the one after and names the difference, so new properties
+need a line there. Where the result could mean several things, like a copy, `edit` is given the name.
 
 ## Sound
 
@@ -61,6 +93,8 @@ distance. The masks of a clip are blended into one texture in their order, and o
 
 AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be
 43 ms late.
+
+A frame is painted once for the size of the output and kept as a texture. Its lengths are fractions of the short side.
 
 ## Texts
 

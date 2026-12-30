@@ -2,7 +2,6 @@ package com.redits.ui.editor
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,12 +43,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,11 +81,11 @@ fun StylePanel(e: Editor) {
     Column(Modifier.fillMaxHeight()) {
         Pages(pages, page) { e.page = it }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Tone.Line))
-        if (page != Page.HIGHLIGHT) WordPicker(e)
+        Reveal(page != Page.HIGHLIGHT) { WordPicker(e) }
         // Every page starts at its top
-        key(page) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
-                when (page) {
+        Swap(page, Modifier.weight(1f)) { p ->
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
+                when (p) {
                     Page.TEMPLATES -> Templates(e, e.style)
                     Page.TEXT -> TextPage(e, e.style, some)
                     Page.LOOK -> LookPage(e, e.style, some)
@@ -206,21 +203,21 @@ private fun ColumnScope.LookPage(e: Editor, s: CaptionStyle, some: Boolean, chan
     ColorRow(s.color, e::end) { c -> change { it.copy(color = c) } }
     val g = s.gradient
     SwitchRow("Gradient", g.on) { v -> gradient { it.copy(on = v) }; e.end() }
-    if (g.on) {
+    Reveal(g.on) {
         ColorRow(g.color, e::end) { c -> gradient { it.copy(color = c) } }
         SlideRow("Angle", g.angle, 0f..360f, "${g.angle.roundToInt()}°", done = e::end) { v -> gradient { it.copy(angle = v) } }
     }
     Divider()
     val o = s.outline
     SwitchRow("Outline", o.on) { v -> outline { it.copy(on = v) }; e.end() }
-    if (o.on) {
+    Reveal(o.on) {
         ColorRow(o.color, e::end) { c -> outline { it.copy(color = c) } }
         SlideRow("Thickness", o.width, 0f..40f, "${o.width.roundToInt()}", done = e::end) { v -> outline { it.copy(width = v) } }
     }
     Divider()
     val w = s.shadow
     SwitchRow("Shadow", w.on) { v -> shadow { it.copy(on = v) }; e.end() }
-    if (w.on) {
+    Reveal(w.on) {
         ColorRow(w.color, e::end) { c -> shadow { it.copy(color = c) } }
         SlideRow("Opacity", w.opacity, 0f..1f, pct(w.opacity), done = e::end) { v -> shadow { it.copy(opacity = v) } }
         SlideRow("Blur", w.blur, 0f..80f, "${w.blur.roundToInt()}", done = e::end) { v -> shadow { it.copy(blur = v) } }
@@ -231,7 +228,7 @@ private fun ColumnScope.LookPage(e: Editor, s: CaptionStyle, some: Boolean, chan
     Divider()
     val b = s.backdrop
     SwitchRow("Background", b.on) { v -> backdrop { it.copy(on = v) }; e.end() }
-    if (b.on) {
+    Reveal(b.on) {
         if (!some) Chips(listOf(false to "Box", true to "Lines"), b.lines, Modifier.padding(bottom = 10.dp)) { v -> backdrop { it.copy(lines = v) }; e.end() }
         ColorRow(b.color, e::end) { c -> backdrop { it.copy(color = c) } }
         SlideRow("Opacity", b.opacity, 0f..1f, pct(b.opacity), done = e::end) { v -> backdrop { it.copy(opacity = v) } }
@@ -261,49 +258,32 @@ private val idles = listOf(Idle.NONE to "None", Idle.PULSE to "Pulse", Idle.FLOA
 
 @Composable
 private fun ColumnScope.MotionPage(e: Editor, s: CaptionStyle) {
-    val clock = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        val start = withInfiniteAnimationFrameMillis { it }
-        while (true) withInfiniteAnimationFrameMillis { clock.longValue = (it - start) * 1000 }
-    }
+    val clock = rememberClock()
     fun once(f: (CaptionStyle) -> CaptionStyle) { e.restyle(f); e.end() }
     val plain = CaptionStyle(font = s.font, weight = s.weight, reveal = Reveal.ALL, fadeMs = 350, enterMs = 700, leaveMs = 700)
     Label("Reveal")
-    Samples(reveals, s.reveal, clock, { plain.copy(reveal = it) }) { v -> once { it.copy(reveal = v) } }
-    if (s.reveal == Reveal.FADE) SlideRow("Fade", s.fadeMs.toFloat(), 20f..1000f, "${s.fadeMs} ms", done = e::end) { v -> e.restyle { it.copy(fadeMs = v.roundToInt()) } }
-    e.text?.let { t -> if (s.reveal != Reveal.ALL) SlideRow("Per word", t.wordMs.toFloat(), 30f..1500f, "${t.wordMs} ms", done = e::end) { v -> e.updateText { it.copy(wordMs = v.roundToInt()) } } }
+    Samples(reveals, s.reveal, pick = { v -> once { it.copy(reveal = v) } }) { Sample(plain.copy(reveal = it), clock) }
+    Reveal(s.reveal == Reveal.FADE) { SlideRow("Fade", s.fadeMs.toFloat(), 20f..1000f, "${s.fadeMs} ms", done = e::end) { v -> e.restyle { it.copy(fadeMs = v.roundToInt()) } } }
+    e.text?.let { t -> Reveal(s.reveal != Reveal.ALL) { SlideRow("Per word", t.wordMs.toFloat(), 30f..1500f, "${t.wordMs} ms", done = e::end) { v -> e.updateText { it.copy(wordMs = v.roundToInt()) } } } }
     Label("In")
-    Samples(motions, s.enter, clock, { plain.copy(enter = it) }) { v -> once { it.copy(enter = v) } }
-    if (s.enter != Motion.NONE) SlideRow("Time", s.enterMs.toFloat(), 50f..2000f, "${s.enterMs} ms", done = e::end) { v -> e.restyle { it.copy(enterMs = v.roundToInt()) } }
+    Samples(motions, s.enter, pick = { v -> once { it.copy(enter = v) } }) { Sample(plain.copy(enter = it), clock) }
+    Reveal(s.enter != Motion.NONE) { SlideRow("Time", s.enterMs.toFloat(), 50f..2000f, "${s.enterMs} ms", done = e::end) { v -> e.restyle { it.copy(enterMs = v.roundToInt()) } } }
     Label("Out")
-    Samples(motions, s.leave, clock, { plain.copy(leave = it) }) { v -> once { it.copy(leave = v) } }
-    if (s.leave != Motion.NONE) SlideRow("Time", s.leaveMs.toFloat(), 50f..2000f, "${s.leaveMs} ms", done = e::end) { v -> e.restyle { it.copy(leaveMs = v.roundToInt()) } }
+    Samples(motions, s.leave, pick = { v -> once { it.copy(leave = v) } }) { Sample(plain.copy(leave = it), clock) }
+    Reveal(s.leave != Motion.NONE) { SlideRow("Time", s.leaveMs.toFloat(), 50f..2000f, "${s.leaveMs} ms", done = e::end) { v -> e.restyle { it.copy(leaveMs = v.roundToInt()) } } }
     Label("Loop")
-    Samples(idles, s.idle, clock, { plain.copy(idle = it) }) { v -> once { it.copy(idle = v) } }
-}
-
-/** One card per choice that plays it, with its name below. */
-@Composable
-private fun <T> Samples(items: List<Pair<T, String>>, value: T, clock: LongState, style: (T) -> CaptionStyle, pick: (T) -> Unit) {
-    ChoiceRow(items, value) { v, name, mark ->
-        val on = v == value
-        Column(mark.clip(RoundedCornerShape(12.dp)).selectable(on, role = Role.RadioButton) { pick(v) }, Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
-            Sample(style(v), on, clock)
-            Text(name, Modifier.padding(bottom = 4.dp), color = if (on) Color.White else Tone.Dim, style = MaterialTheme.typography.labelMedium)
-        }
-    }
+    Samples(idles, s.idle, pick = { v -> once { it.copy(idle = v) } }) { Sample(plain.copy(idle = it), clock) }
 }
 
 /** Plays [s] with the same functions the renderer uses. The time is only read while drawing, so nothing recomposes. */
 @Composable
-private fun Sample(s: CaptionStyle, on: Boolean, clock: LongState) {
+private fun Sample(s: CaptionStyle, clock: LongState) {
     val texts = rememberTextMeasurer()
     val words = remember(s.font, s.weight) {
         val look = TextStyle(Color.White, 17.sp, fontFamily = FontFamily(Fonts.typeface(s.font, s.weight)))
         sample.words.map { texts.measure(it.text, look) }
     }
-    val shape = RoundedCornerShape(12.dp)
-    Canvas(Modifier.size(112.dp, 62.dp).clip(shape).background(Tone.Raised).border(2.dp, if (on) Color.White else Color.Transparent, shape)) {
+    Canvas(Modifier.fillMaxSize()) {
         val still = s.reveal == Reveal.ALL && !s.moves
         val us = if (still) 0 else if (s.idle != Idle.NONE) clock.longValue else clock.longValue % (SHOWN_US + GONE_US)
         if (us >= SHOWN_US && s.idle == Idle.NONE) return@Canvas

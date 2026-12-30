@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
 import android.provider.MediaStore
+import com.redits.data.Finder
 import com.redits.data.Importer
 import com.redits.data.Store
 import com.redits.data.toOpus
@@ -157,6 +158,8 @@ object Videos {
                 val uri = store(context, files, title) { progress(.9f + it * .1f) }
                 dir.deleteRecursively()
                 done.update { it + Done(uri, title, q.fps) }
+                // It may be one that a project has been missing
+                Finder.check(context)
             } catch (e: Throwable) {
                 // After a failure the part that is there helps the next try
                 if (!currentCoroutineContext().isActive) dir.deleteRecursively()

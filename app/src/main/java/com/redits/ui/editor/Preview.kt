@@ -103,12 +103,12 @@ private fun Touch(e: Editor) {
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
 
-    fun selected(): Shown? = e.caption?.let { Shown(e.project.captions, it) } ?: e.text?.let(::shown)
+    fun selected(): Shown? = e.caption?.let { Shown(e.project.captions, it) } ?: e.textNow?.let(::shown)
 
     /** Texts on screen, front to back. */
     fun visible(): List<Shown> = e.project.let { p ->
         val t = p.sample(position)
-        val (over, under) = p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.asReversed().partition { it.above }
+        val (over, under) = p.texts.filter { !it.hidden && t >= it.startUs && t < it.endUs }.map { it.at(t) }.asReversed().partition { it.above }
         over.map(::shown) + listOfNotNull(p.captions.items.takeIf { !p.captions.hidden }?.firstOrNull { t >= it.startUs && t < it.endUs }?.let { Shown(p.captions, it) }) + under.map(::shown)
     }
 
@@ -116,7 +116,7 @@ private fun Touch(e: Editor) {
     fun clipAt(o: Offset, size: IntSize): Clip? = e.project.let { p ->
         p.placed().lastOrNull { q ->
             val m = Store.media.value[q.clip.mediaId]
-            q.track != MAIN && position in q && p.overlays.none { it.id == q.track && it.hidden } && m != null && q.clip.let { c ->
+            q.track != MAIN && position in q && p.overlays.none { it.id == q.track && it.hidden } && m != null && q.clip.shownAt(position).let { c ->
                 val (w, h) = c.sizeOn(m, size.width.toFloat(), size.height.toFloat())
                 val at = (o - Offset(size.width * (.5f + c.x), size.height * (.5f + c.y))).turned(-c.rotation)
                 abs(at.x) < w / 2 && abs(at.y) < h / 2
@@ -211,7 +211,7 @@ private fun Touch(e: Editor) {
                     val level = Math.round(turn / 90f) * 90f
                     e.place(if (sx) .5f else x.coerceIn(0f, 1f), if (sy) .5f else y.coerceIn(0f, 1f), if (abs(turn - level) < 3) level else turn)
                     if (zoom != 1f) e.scale(zoom)
-                } else e.clip?.let { c ->
+                } else e.clipNow?.let { c ->
                     if (!ready) { x = c.x; y = c.y; turn = c.rotation; scale = c.scale; ready = true }
                     x += pan.x / size.width; y += pan.y / size.height; turn += rot; scale = (scale * zoom).coerceIn(.1f, 10f)
                     val sx = abs(x) * size.width < 8 * d; val sy = abs(y) * size.height < 8 * d
@@ -246,6 +246,7 @@ private fun Touch(e: Editor) {
             // At the end the last frame stays on screen
             val at = min(position, e.project.durationUs - 1)
             if (e.project.placed().any { it.clip.id == k.id && at in it }) {
+                val k = k.shownAt(at)
                 val (w, h) = k.sizeOn(m, size.width, size.height)
                 val turned = Path().apply {
                     addRect(Rect(Offset(-w / 2, -h / 2), Size(w, h)))
@@ -287,7 +288,7 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
     val m = Store.media.value[clip.mediaId] ?: return
     val d = LocalDensity.current.density
     fun Pair<Float, Float>.offset() = Offset(first, second)
-    fun space(s: Size) = MaskSpace(e.clip ?: clip, m, s.width, s.height)
+    fun space(s: Size) = MaskSpace((e.clipNow ?: clip).let { it.moving(e.spot(it)) }, m, s.width, s.height)
     fun MaskSpace.grips(a: Mask) = GRIPS.associateWith { at(a, it.x * a.width / 2, it.y * a.height / 2).offset() }
     fun MaskSpace.covers(a: Mask, o: Offset) = (o - at(a).offset()).turned(-turn(a)).let { abs(it.x) < a.width * unit / 2 && abs(it.y) < a.height * unit / 2 }
 
@@ -297,7 +298,7 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
             val whole = Size(size.width.toFloat(), size.height.toFloat())
             val a0 = e.mask ?: return@awaitEachGesture
             val s0 = space(whole)
-            val hits = e.clip?.masks.orEmpty().filter { s0.covers(it, start) }
+            val hits = e.clipNow?.masks.orEmpty().filter { s0.covers(it, start) }
             val inside = hits.any { it.id == a0.id }
             // Handles reach less far into a small mask, or it could not be moved any more
             val reach = if (inside) min(24 * d, min(a0.width, a0.height) * s0.unit * .3f) else 24 * d
@@ -353,7 +354,7 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
             drawPath(path, Color.Black.copy(alpha = color.alpha / 2), style = Stroke((width + 1.5f) * d))
             drawPath(path, color, style = Stroke(width * d))
         }
-        (e.clip?.masks.orEmpty().filter { it.id != on.id } + on).forEach { a ->
+        (e.clipNow?.masks.orEmpty().filter { it.id != on.id } + on).forEach { a ->
             val o = s.points(a)
             outline(List(o.size / 2) { Offset(o[it * 2], o[it * 2 + 1]) }, Color.White.copy(alpha = if (a.id == on.id) 1f else .5f), 1.5f)
         }
@@ -390,7 +391,7 @@ private fun CropOverlay(e: Editor, clip: Clip) {
         awaitEachGesture {
             val first = awaitFirstDown()
             val a = area(Size(size.width.toFloat(), size.height.toFloat()))
-            val c0 = e.clip?.crop ?: return@awaitEachGesture
+            val c0 = e.clipNow?.crop ?: return@awaitEachGesture
             val r = c0.on(a)
             val o = first.position
             val near = 28 * d
@@ -425,7 +426,7 @@ private fun CropOverlay(e: Editor, clip: Clip) {
             e.end()
         }
     }) {
-        val r = (e.clip?.crop ?: clip.crop).on(area(size))
+        val r = (e.clipNow?.crop ?: clip.crop).on(area(size))
         val shade = Color.Black.copy(alpha = .6f)
         drawRect(shade, Offset.Zero, Size(size.width, r.top)); drawRect(shade, Offset(0f, r.bottom), Size(size.width, size.height - r.bottom))
         drawRect(shade, Offset(0f, r.top), Size(r.left, r.height)); drawRect(shade, Offset(r.right, r.top), Size(size.width - r.right, r.height))

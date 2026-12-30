@@ -1,7 +1,9 @@
 package com.redits.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -33,8 +35,12 @@ data class Project(
     val videoSync: Boolean = false,
     /** Further video tracks, back to front. */
     val overlays: List<VideoTrack> = emptyList(),
+    /** The clips of the main video lie where their [Clip.startUs] says. Before 3.0 they always followed one another; [upgraded] places those. */
+    val loose: Boolean = false,
+    val frame: VideoFrame = VideoFrame(),
 ) {
-    val clipsUs: Long get() = clips.sumOf { it.durationUs }
+    /** End of the main video. */
+    val clipsUs: Long get() = clips.maxOfOrNull { it.endUs } ?: 0
 
     /** End of everything that can be heard. */
     val soundUs: Long get() = maxOf(clipsUs, audio.maxOfOrNull { it.endUs } ?: 0, overlays.maxOfOrNull { t -> t.clips.maxOfOrNull { it.endUs } ?: 0 } ?: 0)
@@ -97,6 +103,7 @@ interface Sound {
     val speed: Float get() = 1f
     val keepPitch: Boolean get() = false
     val part: Part get() = if (voiceOnly) Part.VOICE else stem
+    val keys: Map<String, List<Key>>
     val durationUs: Long get() = outUs - inUs
 }
 
@@ -130,13 +137,23 @@ data class Clip(
     val adjust: Adjust = Adjust(),
     val opacity: Float = 1f,
     val blend: Blend = Blend.NORMAL,
-    /** Only counts on overlay tracks; the clips of the main video follow one another. */
     override val startUs: Long = 0,
     override val stem: Part = Part.ALL,
     /** Each works on what the ones before it left. */
     val masks: List<Mask> = emptyList(),
-) : Sound, Timed {
+    /** In the time of the file, so they stay on the footage when an end is trimmed. */
+    override val keys: Map<String, List<Key>> = emptyMap(),
+    val move: Move? = null,
+    /** Transitions at the start and the end of the clip on its own. */
+    val enter: Transition? = null,
+    val leave: Transition? = null,
+    /** Transition from the clip before, for as long as that one touches it. Then it takes the place of the other two there. */
+    val join: Transition? = null,
+) : Sound, Keyed<Clip> {
     override val endUs: Long get() = startUs + durationUs
+    override val originUs: Long get() = startUs - inUs
+    override val dials: List<Dial<Clip>> get() = allDials
+    override fun with(keys: Map<String, List<Key>>) = copy(keys = keys)
 }
 
 enum class MarkerMode { OFF, PEAKS, BEATS }
@@ -163,8 +180,13 @@ data class AudioClip(
     val row: Int = 0,
     override val stem: Part = Part.ALL,
     override val keepPitch: Boolean = false,
-) : Sound, Timed {
+    /** In played time, like [inUs]. */
+    override val keys: Map<String, List<Key>> = emptyMap(),
+) : Sound, Keyed<AudioClip> {
     override val endUs: Long get() = startUs + durationUs
+    override val originUs: Long get() = startUs - inUs
+    override val dials: List<Dial<AudioClip>> get() = songDials
+    override fun with(keys: Map<String, List<Key>>) = copy(keys = keys)
 }
 
 enum class Reveal { ALL, WORD, FADE, CUT, ACCUMULATE }
@@ -347,6 +369,8 @@ data class Media(
     val song: Song? = null,
     /** Lasts [IMAGE_US], and its clips start in the middle of that. So both ends can be pulled as far as anybody wants. */
     val isImage: Boolean = false,
+    /** The file is not where it was. Looked up again whenever the app comes to the front. */
+    @Transient val lost: Boolean = false,
 ) {
     /** Size as displayed, after container rotation. */
     val displayWidth: Int get() = if (rotation % 180 == 0) width else height
@@ -354,6 +378,12 @@ data class Media(
 
     /** A song that was deleted while projects use it: they keep its place, and it can be downloaded again. */
     val deleted: Boolean get() = song != null && !hasAudio
+
+    /** Whether [o] is most likely the same footage, as after downloading it again. */
+    fun like(o: Media): Boolean = isImage == o.isImage && isVideo == o.isVideo && abs(durationUs - o.durationUs) <= 1_000_000
+
+    /** Whether everything worked out from [o] holds for this file as well. */
+    fun same(o: Media): Boolean = like(o) && durationUs == o.durationUs && width == o.width && height == o.height && rotation == o.rotation && hasAudio == o.hasAudio
 
     val voice: List<Span> get() = if (hasVoice && voiced.isEmpty()) listOf(Span(0, durationUs)) else voiced
 }

@@ -4,13 +4,17 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.redits.data.Covers
+import com.redits.data.Finder
 import com.redits.data.Importer
 import com.redits.data.Store
 import com.redits.data.Strip
 import com.redits.data.probe
 import com.redits.model.*
 import com.redits.music.Music
+import com.redits.music.Videos
 import com.redits.work.Jobs
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -104,5 +108,41 @@ class StorageTest {
             assertEquals(s, Store.bookmarks.value.first())
         } finally { if (Store.bookmarks.value.any { it.trackId == s.trackId }) Store.toggleBookmark(s) }
         assertTrue(Store.bookmarks.value.none { it.trackId == s.trackId })
+    }
+
+    @Test fun missingVideoIsFoundWhenItIsDownloadedAgain() = runBlocking {
+        val f = File(app.cacheDir, "sync.mp4").also { f -> inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) } }
+        val made = mutableListOf<Uri>()
+        suspend fun save(name: String) = Videos.store(app, listOf(f), name) {}.also { made += it }
+        var id = ""
+        try {
+            val first = save("test lost one"); id = Importer.media(app, first).id; analysed(Store.media.value.getValue(id))
+            Store.updateMedia(id) { it.copy(scenes = listOf(1_000_000)) }
+            Finder.check(app); assertFalse(Store.media.value.getValue(id).lost)
+            app.contentResolver.delete(first, null, null); save("test lost two")
+            Finder.check(app); assertTrue("Another name is another file", Store.media.value.getValue(id).lost)
+            val again = save("test lost one"); Finder.check(app)
+            Store.media.value.getValue(id).let { assertFalse(it.lost); assertEquals(again.lastPathSegment, Uri.parse(it.uri).lastPathSegment); assertEquals("What was worked out is kept", listOf(1_000_000L), it.scenes) }
+            // Back at the very same place, with what was missing worked out
+            Store.setLost(id, Store.media.value.getValue(id).uri, true); Store.mediaFile(id, Strip.FILE).delete()
+            Finder.check(app); assertTrue(Jobs.running.value.keys.any { it.endsWith(id) }); analysed(Store.media.value.getValue(id)); assertFalse(Store.media.value.getValue(id).lost); assertTrue(Store.mediaFile(id, Strip.FILE).isFile)
+        } finally { made.forEach { app.contentResolver.delete(it, null, null) }; Store.deleteMedia(id) }
+    }
+
+    @Test fun coversShowTheProjectAndFollowItsChanges() = runBlocking {
+        val m = video("test-used")
+        fun over(color: Long) = TextLayer("t", 0, 4_000_000, listOf(Word("w", "M", 0, 4_000_000)), CaptionStyle(size = 200f, y = .25f, reveal = Reveal.ALL, color = color.toInt(), backdrop = Backdrop(true, color.toInt(), 1f, 200f, 0f)))
+        val p = Project(id = "test-a", name = "a", width = 1080, height = 1920, clips = listOf(Clip("c", m.id, 0, 4_000_000, fill = true)), texts = listOf(over(0xFFFF0000)), loose = true).also(Store::save)
+        assertNull(Covers.kept(p))
+        val b = Covers.fresh(app, p)!!; assertEquals(640 to 1138, b.width to b.height)
+        // What is on top is on top, and below it is the video
+        b.getPixel(320, 284).let { assertTrue("$it", android.graphics.Color.red(it) > 240 && android.graphics.Color.green(it) < 15) }
+        assertTrue((0 until 640 step 20).any { x -> b.getPixel(x, 1000) and 0xFFFFFF != 0 })
+        assertNull("Nothing changed", Covers.fresh(app, p.copy(name = "b"))); assertNotNull(Covers.kept(p))
+        val q = p.copy(texts = listOf(over(0xFF00FF00)))
+        assertTrue(android.graphics.Color.green(Covers.fresh(app, q)!!.getPixel(320, 284)) > 240); assertEquals(1, Store.dir("covers").list()!!.count { it.startsWith("test-a_") })
+        // A missing file leaves the old one
+        Store.setLost(m.id, m.uri, true); assertNull(Covers.fresh(app, p)); Store.setLost(m.id, m.uri, false)
+        Store.deleteProject("test-a"); assertNull(Covers.kept(p))
     }
 }

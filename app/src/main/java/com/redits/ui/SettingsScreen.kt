@@ -75,7 +75,7 @@ fun SettingsScreen(modifier: Modifier) {
         SwitchRow("Haptics", s.haptics) { v -> set { it.copy(haptics = v) } }
         fun rescan() = scope.launch(Dispatchers.IO) { Store.media.value.values.filter { it.isVideo }.forEach { rescanCuts(it.id) } }
         SwitchRow("Detect cuts", s.detectCuts) { v -> set { it.copy(detectCuts = v) }; rescan() }
-        if (s.detectCuts) SlideRow("Sensitivity", s.sceneSensitivity, 0f..1f, "${(s.sceneSensitivity * 100).roundToInt()}%", done = { rescan() }) { v -> set { it.copy(sceneSensitivity = v) } }
+        Reveal(s.detectCuts) { SlideRow("Sensitivity", s.sceneSensitivity, 0f..1f, "${(s.sceneSensitivity * 100).roundToInt()}%", done = { rescan() }) { v -> set { it.copy(sceneSensitivity = v) } } }
         SlideRow("Music peaks", s.beatSensitivity, 0f..1f, "${(s.beatSensitivity * 100).roundToInt()}%") { v -> set { it.copy(beatSensitivity = v) } }
         SlideRow("Loudness", s.targetLufs, -30f..-6f, "${s.targetLufs.roundToInt()} LUFS") { v -> set { it.copy(targetLufs = v.roundToInt().toFloat()) } }
 

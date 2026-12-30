@@ -93,6 +93,25 @@ class RenderTest {
         }
     }
 
+    /** White around the picture in [w] × [h], and how far the corner reaches in on both sides. */
+    @Test fun framesKeepTheirCornersInEveryFormat() {
+        val f = VideoFrame(FrameKind.ROUNDED, .05f, .2f, 0xFFFFFFFF.toInt())
+        for ((w, h) in listOf(270 to 480, 480 to 270, 300 to 300)) {
+            val s = shot(Project(name = "t", width = w * 4, height = h * 4, frame = f), w = w, h = h)
+            val edge = (.05f * min(w, h)).toInt()
+            assertTrue(s.light(edge / 2, h / 2) > 250 && s.light(w / 2, edge / 2) > 250); assertEquals(0, s.light(w / 2, h / 2))
+            // Along both sides the round part ends after the same length, in all corners
+            fun across(y: Int, back: Boolean) = (0 until w / 2).first { s.light(if (back) w - 1 - it else it, y) < 128 }
+            fun down(x: Int, back: Boolean) = (0 until h / 2).first { s.light(x, if (back) h - 1 - it else it) < 128 }
+            val k = edge + 6
+            val reach = listOf(across(k, false), across(k, true), across(h - 1 - k, false), down(k, false), down(k, true), down(w - 1 - k, false))
+            assertTrue("$w $h $reach", reach.max() - reach.min() <= 2 && reach.min() > edge + 6)
+        }
+        for (k in FrameKind.entries) shot(Project(name = "t", width = 1080, height = 1920, frame = k.start())).ink().let { if (k in listOf(FrameKind.POLAROID, FrameKind.CAMERA, FrameKind.FILM)) assertTrue("$k", it[2] > 0) }
+        val t = box(0xFFFF0000, "a") { it.copy(x = 0f) }
+        near(listOf(255, 0, 0), shot(project(t).copy(frame = f)).at(.02f, .5f)); near(listOf(255, 255, 255), shot(project(t).copy(frame = f.copy(above = true))).at(.02f, .5f))
+    }
+
     @Test fun hiddenTextsAreNotDrawn() {
         val a = box(0xFFFF0000, "a"); val b = box(0xFF00FF00, "b")
         near(listOf(255, 0, 0), shot(project(a, b.copy(hidden = true))).at(.5f, .5f))
@@ -116,6 +135,14 @@ class RenderTest {
             near(mixed { a, b -> a * b / 255.0 }, at(over { it.copy(blend = Blend.MULTIPLY) }), 4, "multiply")
             near(mixed { a, b -> a + b.toDouble() }, at(over { it.copy(blend = Blend.ADD) }), 4, "add")
             near(mixed { a, b -> a + b / 2.0 }, at(over { it.copy(blend = Blend.ADD, opacity = .5f) }), 4, "half add")
+            // Halfway through a crossfade both are there in equal parts, with nothing of the black behind them
+            val joined = Project(name = "t", width = 1080, height = 1920, clips = listOf(main, Clip("b", m.id, 2 * S + S / 2, 3 * S + S / 2, fill = true, startUs = S)), loose = true)
+            fun cut(t: Transition?, us: Long) = shot(joined.copy(clips = listOf(joined.clips[0], joined.clips[1].copy(join = t))), us, media = media).at(.5f, .5f)
+            val a0 = shot(joined.copy(clips = listOf(main.copy(outUs = 2 * S))), S, media = media).at(.5f, .5f); val b0 = cut(null, S)
+            near(a0.zip(b0).map { (a, b) -> (a + b) / 2 }, cut(Transition(Cut.CROSSFADE, S), S), 5, "crossfade")
+            near(listOf(0, 0, 0), cut(Transition(Cut.BLACK, S), S), 3, "black"); near(listOf(255, 255, 255), cut(Transition(Cut.WHITE, S), S), 3, "white"); near(listOf(255, 255, 255), cut(Transition(Cut.FLASH, S), S), 3, "flash")
+            near(mixed { a, b -> (a + b) / 2.0 }, at(over { it.copy(keys = mapOf(OPACITY to listOf(Key(2 * S + S / 2, listOf(0f)), Key(3 * S + S / 2, listOf(1f))))) }), 5, "keyframes")
+            assertEquals("gap", listOf(0, 0, 0), shot(joined.copy(clips = listOf(joined.clips[1])), S / 2, media = media).at(.5f, .5f))
             // Smaller and cropped it only covers its own part, also with a blend mode or a filter
             for (g in listOf<(Clip) -> Clip>({ it }, { it.copy(adjust = Adjust(sharpness = 1f, detail = .5f)) })) {
                 val small = over { c -> g(c.copy(scale = .5f, x = .25f, crop = Crop(right = .5f))) }
@@ -352,5 +379,16 @@ class RenderTest {
         Log.i("RenderTest", "60 layers: first frame $first ms, then $next ms")
         // Software rendering here; what counts is that painting happens once
         assertTrue("$first $next", next < first)
+    }
+
+    @Test fun missingMediaShowsABannerInItsPlace() {
+        val m = Media("test-lost", "file:///none.mp4", "none", true, 4 * S, 1920, 1080, rotation = 90, lost = true)
+        fun at(f: (Clip) -> Clip) = shot(Project(name = "t", width = 1080, height = 1920, clips = listOf(f(Clip("a", m.id, 0, 4 * S)))), S, media = mapOf(m.id to m))
+        // Upright, as the picture would be, over all of it: the yellow edge is at every side
+        near(listOf(0, 0, 269, 479), at { it }.ink()); at { it }.let { s -> near(listOf(255, 194, 61), s.at(.5f, .002f), 20); near(listOf(31, 31, 31), s.at(.5f, .1f), 3) }
+        // It follows the clip, and a crop makes it smaller instead of cutting it off
+        near(listOf(67, 120, 202, 359), at { it.copy(scale = .5f) }.ink())
+        val c = at { it.copy(scale = .5f, crop = Crop(top = .5f)) }; near(listOf(67, 180, 202, 299), c.ink())
+        near(at { it.copy(scale = .5f) }.at(.5f, .3f).map { it / 2 }, at { it.copy(scale = .5f, opacity = .5f) }.at(.5f, .3f), 3)
     }
 }
