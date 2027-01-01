@@ -89,6 +89,8 @@ import com.redits.ui.Tone
 import com.redits.ui.clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -693,7 +695,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, top, r.clipH, d, e.zoom, thumbs, a) }
                         val wave = e.wave(c)
-                        if (wave != null && !c.muted && !(over?.muted ?: p.videoMuted)) wave(wave, c, s, l, q, top + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px)
+                        if (wave != null && !c.muted && !(over?.muted ?: p.videoMuted)) { wave(wave, c, s, l, q, top + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px); fades(c, l, q, top + r.clipH * .7f, r.clipH * .3f, d) }
                         m?.scenes?.forEach { t ->
                             if (t > c.inUs && t < c.outUs) {
                                 val x = px((s + t - c.inUs).toDouble())
@@ -741,6 +743,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                 val on = a.id == e.audio?.id
                 block(l, q, top, r.laneH, d, if (m?.deleted == true) Tone.Line else Color(0xFF0E3A33)) { left, w ->
                     e.wave(a)?.let { wave(it, a, a.startUs, l, q, top + 2 * d, r.laneH - 4 * d, d, e.zoom, Tone.Audio.copy(alpha = if (a.muted) .25f else .8f), ::px) }
+                    fades(a, l, q, top, r.laneH, d)
                     if (m != null) a.beatTimes(m).forEach { t -> px(t.toDouble()).let { x -> if (x in 0f..size.width) drawCircle(Color.White, 2.2f * d, Offset(x, top + r.laneH - 5 * d)) } }
                     label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (if (m?.deleted == true) "Not downloaded  ·  " else "") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }
@@ -962,10 +965,24 @@ private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, top: Float, h
     }
 }
 
+/** Darkens what the fades of a sound take away, above the curve that is heard. */
+private fun DrawScope.fades(s: Sound, l: Float, q: Float, top: Float, h: Float, d: Float) {
+    val f = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble())
+    if (f.none) return
+    fun side(end: Float, us: Double, by: Int) {
+        if (us <= 0) return
+        val w = (us / s.durationUs * (q - l)).toFloat() * by
+        val line = Path().apply { moveTo(end, top + h); for (i in 1..32) lineTo(end + w * i / 32, top + h * (1 - sin(i / 64f * PI.toFloat()))) }
+        drawPath(Path().apply { addPath(line); lineTo(end, top); close() }, Color.Black.copy(alpha = .6f))
+        drawPath(line, Color.White.copy(alpha = .8f), style = Stroke(1.2f * d))
+    }
+    side(l, f.head, 1); side(q, f.tail, -1)
+}
+
 private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: Float, top: Float, h: Float, d: Float, zoom: Float, color: Color, px: (Double) -> Float) {
     val step = 3 * d
     val gain = if (VOLUME in s.keys) 1f else dbToGain(s.gainDb)
-    val fade = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble(), s.keys[VOLUME]?.let { k -> { t -> dbToGain(k.value(s.inUs + t.toLong(), 0)) } })
+    val level = s.keys[VOLUME]
     val perPx = 1e6 / zoom / d
     val rate = WAVE_RATE * s.percent / 100.0
     val x0 = px(startUs.toDouble())
@@ -977,7 +994,7 @@ private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: F
         val b = max(a + 1, ((s.inUs + (x + step - x0) * perPx) / 1e6 * rate).toInt())
         var m = 0
         for (i in max(a, 0) until min(b, w.size)) m = max(m, w[i].toInt())
-        val half = max(.5f * d, min(1f, m / 127f * gain * if (fade.none) 1f else fade.at((x - x0) * perPx)) * h / 2)
+        val half = max(.5f * d, min(1f, m / 127f * gain * if (level == null) 1f else dbToGain(level.value(s.inUs + ((x - x0) * perPx).toLong(), 0))) * h / 2)
         points += Offset(x, top + h / 2 - half); points += Offset(x, top + h / 2 + half)
         x += step
     }

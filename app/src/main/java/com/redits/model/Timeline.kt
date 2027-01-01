@@ -67,8 +67,9 @@ fun AudioClip.at(speed: Float, mediaUs: Long, keep: Boolean): AudioClip {
 /** Volume of a sound [us] after its start: equal-power fades, squeezed together when they do not both fit. [level] is what else changes it over time. */
 class Fade(private val length: Double, fadeIn: Double, fadeOut: Double, private val level: ((Double) -> Float)? = null) {
     private val fit = if (fadeIn + fadeOut > length) length / (fadeIn + fadeOut) else 1.0
-    private val head = fadeIn * fit
-    private val tail = fadeOut * fit
+    /** Lengths of both fades as they really are. */
+    val head = fadeIn * fit
+    val tail = fadeOut * fit
     val none = head <= 0 && tail <= 0 && level == null
 
     fun at(t: Double): Float {

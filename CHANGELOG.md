@@ -27,6 +27,7 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
   *Next* go from one to another. Everything you drag snaps to them, and no edit moves them.
 
 ### Changed
+- Fades of the sound show in the timeline: what they take away is darker, above the curve you hear.
 - Captions stay when you delete or trim the video below them.
 - Captions only move along with the video they were written from, and with no other. Those from before this version, from songs, or typed
   by hand stay where they are. *Captions follow their video* in the settings turns it off.
