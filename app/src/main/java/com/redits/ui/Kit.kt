@@ -390,8 +390,13 @@ val Magnet: ImageVector by lazy {
     ).build()
 }
 
-/** Adds a marker. */
-val AddMark: ImageVector by lines("AddMark", "M7 3h10a2 2 0 0 1 2 2v8l-7 8l-7 -8v-8a2 2 0 0 1 2 -2z M12 7v6 M9 10h6")
+/** Adds a marker: one as it looks in the timeline, with a small plus. */
+val AddMark: ImageVector by lazy {
+    fun path(d: String) = PathParser().parsePathString(d).toNodes()
+    ImageVector.Builder("AddMark", 24.dp, 24.dp, 24f, 24f)
+        .addPath(path("M5 4h9v9l-4.5 5l-4.5 -5z"), fill = SolidColor(Color.White), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineJoin = StrokeJoin.Round)
+        .addPath(path("M18.5 15v6 M15.5 18h6"), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round).build()
+}
 
 /** A keyframe. */
 val Rhombus: ImageVector by lines("Rhombus", "M12 4 L20 12 L12 20 L4 12 Z")

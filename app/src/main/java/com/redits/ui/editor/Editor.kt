@@ -347,6 +347,10 @@ class Editor(private val context: Context, saved: Project) {
         val there = project.marks.find { abs(it.us - at) <= touch }
         if (there != null) select(Sel.OfMark(there.id)) else edit { it.copy(marks = it.marks + Mark(us = at)) }
     }
+    /** The marker [by] places after the selected one. */
+    fun markBeside(by: Int): Mark? = project.marks.sortedBy { it.us }.let { l -> l.indexOfFirst { it.id == mark?.id }.takeIf { it >= 0 }?.let { l.getOrNull(it + by) } }
+    /** Selects that one and takes the playhead there. */
+    fun goToMark(by: Int) { val m = markBeside(by) ?: return; player.pause(); player.seek(m.us.coerceAtMost(project.durationUs)); select(Sel.OfMark(m.id)) }
     fun changeMark(id: String, f: (Mark) -> Mark) = live { p -> p.copy(marks = p.marks.map { if (it.id == id) f(it) else it }) }
 
     /** Clips moved from this project to [new]; the captions of their videos go along if they should. */

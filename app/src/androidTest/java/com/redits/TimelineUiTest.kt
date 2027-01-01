@@ -141,6 +141,13 @@ class TimelineUiTest {
         scene.onActivity { e.changeMark(e.mark!!.id) { it.copy(us = S, name = "A rather long name") }; e.end(); e.select(Sel.None) }; idle()
         // Also its name selects it
         tap(x(S) + 30 * d, y); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        // From one to the next, and no further
+        scene.onActivity { e.edit { it.copy(marks = it.marks + Mark("m2", 2 * S)) } }; idle()
+        press("Previous"); assertEquals(S, e.mark!!.us)
+        press("Next"); assertEquals("m2", e.mark!!.id); assertEquals(2 * S, e.player.position.value)
+        press("Next"); assertEquals("m2", e.mark!!.id)
+        val button = find("Add marker"); press("Previous"); assertEquals(S, e.player.position.value); assertEquals("It stays beside any timecode", button, find("Add marker"))
+        scene.onActivity { e.edit { it.copy(marks = it.marks.filter { m -> m.id != "m2" }) } }; idle()
         press("Delete"); assertEquals(0, marks().size); assertEquals(Sel.None, e.sel)
     }
 

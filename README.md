@@ -240,7 +240,7 @@ cut → caption → add music → level → export
       or from a track of the timeline.
     </td>
     <td valign="top">
-      <img src="docs/images/markers.webp" alt="Timeline with named markers at the top, one name cut short before the next marker" width="100%">
+      <img src="docs/images/markers.webp" alt="Timeline with named markers at the top, the first one selected, and its tools Rename, Previous, Next and Delete" width="100%">
       <h3>Markers on the timeline</h3>
       Mark a moment while you listen, and give it a name. Clips, songs, texts and captions snap to it, and it stays where it is
       whatever you edit.

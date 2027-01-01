@@ -74,6 +74,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.ui.unit.sp
 import com.redits.data.Finder
 import com.redits.data.Store
 import com.redits.model.*
@@ -249,11 +252,13 @@ private fun Transport(e: Editor, grip: Boolean, modifier: Modifier) {
         // The Style panel has its own
         if (grip) Grip("Resize timeline", Tone.Line, Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp)) else Box(Modifier.height(9.dp))
         Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) { Column {
-            Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.weight(1f).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Digits differ in width, and the button beside them should not move with them
+            Column(Modifier.width(with(LocalDensity.current) { 62.sp.toDp() })) {
+            Text(timecode(e.project, at), softWrap = false, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text(timecode(e.project, e.project.durationUs), style = MaterialTheme.typography.labelSmall, color = Tone.Dim)
         }
-            IconBtn(AddMark, "Add marker", Modifier.padding(start = 2.dp).width(38.dp), size = 22.dp) { e.addMark() }
+            IconBtn(AddMark, "Add marker", Modifier.width(36.dp), size = 22.dp) { e.addMark() }
         }
         IconBtn(Icons.Rounded.ChevronLeft, "Previous frame") { e.step(-1) }
         IconBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", size = 34.dp) { e.toggle() }
@@ -355,6 +360,8 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
             }
             Sel.OfMark::class -> {
                 Tool(Icons.Rounded.Edit, "Rename") { e.naming = e.mark }
+                Tool(Icons.Rounded.SkipPrevious, "Previous", enabled = e.markBeside(-1) != null) { e.goToMark(-1) }
+                Tool(Icons.Rounded.SkipNext, "Next", enabled = e.markBeside(1) != null) { e.goToMark(1) }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
             Sel.OfJoin::class -> {
