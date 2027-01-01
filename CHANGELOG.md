@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
-## [Unreleased]
+## [3.1.0] - 2027-01-02
 
 ### Added
 - Patterns as masks, which fill the whole picture: sunburst, spiral, concentric rings, stripes, waves, zigzag, checkerboard, dots, halftone,
@@ -23,8 +23,8 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - Choose the app to pick photos and videos with each time, such as your gallery, Google Photos, a cloud drive or the files of the
   phone. What is only in the cloud, or cannot be read in the gallery, is copied into the app.
 - Markers on the timeline. The button beside the timecode marks the playhead, also during playback. Tap a marker to select and
-  move it, or hold it to rename or delete it. *Previous* and
-  *Next* go from one to another. Everything you drag snaps to them, and no edit moves them.
+  move it, or hold it to rename or delete it. *Previous* and *Next* go from one to another.
+  Everything you drag snaps to them, and no edit moves them.
 - *Music only* in *Beats* finds the peaks and beats of a song without its voice, once that is isolated.
 
 ### Changed
