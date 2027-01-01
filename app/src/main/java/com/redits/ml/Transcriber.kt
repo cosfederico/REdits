@@ -53,7 +53,7 @@ object Transcriber {
                     wordsOf(r.text, r.tokens.asList(), r.timestamps.asList(), r.durations.asList(), from * 1_000_000L / HZ, to * 1_000_000L / HZ, model.lagMs * 1000L)
                 } finally { s.release() }
             }
-            return startOnSound(words, audio, HZ)
+            return startOnSound(words.filter { isSpoken(it.text) }, audio, HZ)
         } finally { asr.release() }
     }
 
@@ -100,6 +100,9 @@ object Transcriber {
         return joinSpans(found.map { (a, b) -> maxOf(0, a - HZ / 5) to minOf(audio.size, b + HZ / 5) }, 28 * HZ, HZ)
     }
 }
+
+/** Whisper also writes down that there is music, as notes or as [Music]. */
+fun isSpoken(word: String) = word.any { it !in "♪♫♬" } && !(word.startsWith("[") && word.trimEnd('.', ',').endsWith("]"))
 
 /** A word reported during silence starts where the sound does, if that is within 0.4 s. */
 fun startOnSound(words: List<Word>, audio: FloatArray, hz: Int): List<Word> {

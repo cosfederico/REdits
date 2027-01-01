@@ -1,6 +1,7 @@
 package com.redits.audio
 
 import com.redits.model.Fade
+import com.redits.model.OFF_DB
 import com.redits.model.Part
 import com.redits.model.Project
 import com.redits.model.Sound
@@ -47,6 +48,9 @@ class Pcm(file: File) {
     }
 }
 
+/** A file and how loud it is in a sum. */
+private typealias Layer = Pair<Pcm, Float>
+
 /**
  * Sums every sound of a project. Preview, export, captions and meters all read from here. [isolated] tells whether the voice in
  * all of a sound is known; until then the original plays in place of what is left without it.
@@ -55,7 +59,14 @@ class Mixer(private val isolated: (Sound) -> Boolean = { true }, private val pcm
     private var tmp = ShortArray(0)
     private var wide = FloatArray(0)
     private val speeds = HashMap<Int, Resampler>()
-    private val stretchers = HashMap<Pair<List<Pcm>, Int>, Stretcher>()
+    private val stretchers = HashMap<Pair<List<Layer>, Int>, Stretched>()
+
+    /** Lines up the windows by [guide], so they stay in place when the levels of the [now] playing parts change. */
+    private inner class Stretched(percent: Int, guide: List<Layer>) {
+        var now = guide
+        private fun source(l: () -> List<Layer>) = { f: Long, n: Int, o: FloatArray -> o.fill(0f, 0, n * 2); raw(l(), o, 0, f, n, 1f) }
+        val stretcher = Stretcher(percent, source { guide }, source { now })
+    }
 
     fun mix(p: Project, first: Long, count: Int, out: FloatArray, music: Boolean = true) {
         out.fill(0f, 0, count * 2)
@@ -79,19 +90,22 @@ class Mixer(private val isolated: (Sound) -> Boolean = { true }, private val pcm
         read(src, s, out, (a - first).toInt(), usToFrames(s.inUs) + a - from, (b - a).toInt(), if (VOLUME in s.keys) 1f else dbToGain(s.gainDb), fade, a - from)
     }
 
-    /** The files a sound is made of. The second one is taken away from the first. */
-    private fun layers(s: Sound): List<Pcm> {
-        val all = listOfNotNull(pcm(s.mediaId, s.part == Part.VOICE))
-        return if (s.part != Part.REST || all.isEmpty() || !isolated(s)) all else all + listOfNotNull(pcm(s.mediaId, true))
+    /** The files a sound is made of. What is not voice is the original without the voice. [flat] leaves out the levels of both. */
+    private fun layers(s: Sound, flat: Boolean = false): List<Layer> {
+        fun gain(db: Float) = if (flat) 1f else if (db <= OFF_DB) 0f else dbToGain(db)
+        if (s.part == Part.VOICE) return listOfNotNull(pcm(s.mediaId, true)).map { it to gain(s.voiceDb) }
+        val all = pcm(s.mediaId, false) ?: return emptyList()
+        val rest = gain(s.restDb); val voice = if (s.part == Part.REST) 0f else gain(s.voiceDb)
+        return if (rest == 1f && voice == 1f || !isolated(s)) listOf(all to 1f) else listOf(all to rest) + listOfNotNull(pcm(s.mediaId, true)).map { it to voice - rest }
     }
 
-    private fun raw(src: List<Pcm>, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade? = null, fadeFrame: Long = 0) {
+    private fun raw(src: List<Layer>, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade? = null, fadeFrame: Long = 0) {
         if (tmp.size < count * 2) tmp = ShortArray(count * 2)
-        src.forEachIndexed { i, p -> p.addTo(out, at, first, count, if (i == 0) gain else -gain, tmp, fade, fadeFrame) }
+        src.forEach { (p, level) -> p.addTo(out, at, first, count, gain * level, tmp, fade, fadeFrame) }
     }
 
     /** [first] and [fadeFrame] count frames at the speed of the sound. */
-    private fun read(src: List<Pcm>, s: Sound, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade?, fadeFrame: Long) {
+    private fun read(src: List<Layer>, s: Sound, out: FloatArray, at: Int, first: Long, count: Int, gain: Float, fade: Fade?, fadeFrame: Long) {
         if (s.percent == 100) return raw(src, out, at, first, count, gain, fade, fadeFrame)
         if (wide.size < count * 2) wide = FloatArray(count * 2)
         fun add(gain: Float) {
@@ -102,11 +116,11 @@ class Mixer(private val isolated: (Sound) -> Boolean = { true }, private val pcm
             }
         }
         if (s.keepPitch) {
-            stretchers.getOrPut(src to s.percent) { Stretcher(s.percent) { f, n, o -> o.fill(0f, 0, n * 2); raw(src, o, 0, f, n, 1f) } }.read(first, count, wide)
+            layers(s, flat = true).let { guide -> stretchers.getOrPut(guide to s.percent) { Stretched(s.percent, guide) } }.apply { now = src }.stretcher.read(first, count, wide)
             add(gain)
-        } else src.forEachIndexed { i, p ->
+        } else src.forEach { (p, level) ->
             speeds.getOrPut(s.percent) { Resampler(s.percent, 100) }.read(p.data, p.frames, first, count, wide)
-            add(if (i == 0) gain else -gain)
+            add(gain * level)
         }
     }
 

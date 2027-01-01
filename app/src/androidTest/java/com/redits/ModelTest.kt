@@ -10,6 +10,7 @@ import com.redits.data.*
 import com.redits.ml.*
 import com.redits.model.*
 import com.redits.ui.editor.Editor
+import com.redits.ui.editor.Listen
 import com.redits.ui.editor.Sel
 import com.redits.work.Jobs
 import kotlinx.coroutines.runBlocking
@@ -105,6 +106,30 @@ class ModelTest {
             assertTrue(all.indices.all { kotlin.math.abs(all[it] - one[it] - rest[it]) < 1e-5 }); assertTrue(rest.any { it > .02f })
         } finally {
             inst.runOnMainSync { e.close(); Store.deleteProject("test-voice-ui") }
+            Store.setSettings { before }
+        }
+    }
+
+    @Test fun captionsOfASongComeFromItsVoice() {
+        val before = Store.settings.value
+        val m = load("test-mix", "mix.m4a")
+        Store.mediaFile(m.id, "voice.pcm").delete(); Store.forgetPcm(m.id)
+        Store.setSettings { it.copy(voiceModel = "mdx-net-9703", speechModel = "fastconformer-110m", voiceCutOnly = true) }
+        // Nearly silent, and only its background plays
+        val song = AudioClip("a", m.id, 0, 0, m.durationUs, gainDb = -40f, stem = Part.REST)
+        lateinit var e: Editor
+        try {
+            // Nothing is isolated on its own account, so the job for the captions has to do it
+            inst.runOnMainSync { e = Editor(app, Project(id = "test-song-captions", name = "t", audio = listOf(song))); e.transcribe(Listen.MUSIC) }
+            val end = System.nanoTime() + 200_000_000_000
+            while (e.project.captions.items.isEmpty()) { assertTrue("${Jobs.ended.value.map { it.error }}", System.nanoTime() < end); Thread.sleep(100) }
+            val words = e.project.captions.items.flatMap { it.words }.map { w -> w.text.lowercase().filter { it.isLetter() } }
+            Log.i("EngineTest", "song: $words")
+            assertTrue("$words", truth.count { it.first in words } > truth.size * .7)
+            assertTrue(Store.media.value.getValue(m.id).voice.missing(Span(0, m.durationUs)).isEmpty())
+            assertEquals("The song is left alone", listOf(song), e.project.audio)
+        } finally {
+            inst.runOnMainSync { e.close(); Store.deleteProject("test-song-captions") }
             Store.setSettings { before }
         }
     }

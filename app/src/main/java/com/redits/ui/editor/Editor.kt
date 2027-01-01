@@ -63,6 +63,13 @@ const val MIN_AREA = 0.06f
 
 enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All") }
 
+/** What captions are written from. Of songs it is the isolated voice, whatever part of them plays; alone they are also heard at full volume. */
+fun Project.heard(from: Listen): Project = when (from) {
+    Listen.VIDEO -> copy(audio = emptyList(), videoMuted = false)
+    Listen.MUSIC -> eachClip { it.copy(muted = true) }.copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f, gainDb = 0f, fadeInUs = 0, fadeOutUs = 0, keys = it.keys - VOLUME) })
+    Listen.ALL -> copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f) })
+}
+
 /** State and actions of one open project. Main thread only. */
 class Editor(private val context: Context, saved: Project) {
     private val start = saved.tidy()
@@ -483,7 +490,7 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Waveform of what is heard of a sound. */
     fun wave(s: Sound): ByteArray? = when (s.part) {
-        Part.ALL -> null
+        Part.ALL -> if (!s.split || !Store.isolated(s)) null else if (s.restDb <= OFF_DB) waves["${s.mediaId}/voice"] else if (s.voiceDb <= OFF_DB) waves["${s.mediaId}/rest"] else null
         Part.VOICE -> waves["${s.mediaId}/voice"]
         Part.REST -> waves["${s.mediaId}/rest"].takeIf { Store.isolated(s) }
     } ?: waves[s.mediaId]
@@ -501,6 +508,22 @@ class Editor(private val context: Context, saved: Project) {
         )
     }
 
+    /** Level of the [voice] or of the rest of a sound. A part that was left out comes back with it. */
+    fun setLevel(s: Sound, voice: Boolean, db: Float) {
+        val part = if (s.part != (if (voice) Part.REST else Part.VOICE)) s.part else if (db <= OFF_DB) return else Part.ALL
+        // The one that was heard alone keeps its level, and the other comes in at the new one
+        val v = if (voice) db else s.voiceDb; val r = if (voice) s.restDb else db
+        levels(s.id, part, v, r)
+    }
+
+    private fun levels(id: String, part: Part, voice: Float, rest: Float) = live { p ->
+        p.eachClip { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest) else it }
+            .copy(audio = p.audio.map { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest) else it })
+    }
+
+    /** Isolates the voice of the selected sound without changing what plays. */
+    fun splitVoice() { sound?.let { s -> isolate(s.mediaId, Store.media.value[s.mediaId]?.voice.orEmpty().missing(wanted(s))) } }
+
     private fun wanted(s: Sound): Span {
         val whole = Store.media.value[s.mediaId]?.durationUs ?: s.outUs
         return if (Store.settings.value.voiceCutOnly) s.heard else Span(0, whole)
@@ -509,16 +532,22 @@ class Editor(private val context: Context, saved: Project) {
     /** Plays only a part of the selected sound, isolating the voice where that is still missing. [redo] runs again with the chosen model. */
     fun play(part: Part, redo: Boolean = false) {
         val s = sound ?: return
-        setSound(part = part); end()
-        if (part == Part.ALL) return
+        if (!redo) {
+            // The original is as it was recorded, and a part that was turned off comes back when it is chosen
+            fun on(db: Float) = if (part == Part.ALL || db <= OFF_DB) 0f else db
+            levels(s.id, part, on(s.voiceDb), on(s.restDb)); end()
+            if (part == Part.ALL) return
+        }
         val have = Store.media.value[s.mediaId]?.voice.orEmpty()
         val parts = if (redo) listOf(wanted(s)) else if (Store.isolated(s)) emptyList() else have.missing(wanted(s))
         if (parts.isNotEmpty()) isolate(s.mediaId, parts)
     }
 
+    private fun voiceModel() = Models.voice.find { it.id == Store.settings.value.voiceModel } ?: Models.voice.last()
+
     private fun isolate(mediaId: String, parts: List<Span>) {
         tried += parts.map { mediaId to it }
-        val m = Models.voice.find { it.id == Store.settings.value.voiceModel } ?: Models.voice.last()
+        val m = voiceModel()
         Jobs.start("voice:$mediaId", "Voice", Lane.MODEL, Store.media.value[mediaId]?.name.orEmpty()) { progress ->
             val get = m.id !in Models.ready.value
             if (get) Models.fetch(context, m) { progress(it * 0.3f) }
@@ -528,7 +557,7 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Longer trims can reach sound that was never isolated; that part is added on its own, once. */
     private fun extendVoice() {
-        (project.allClips + project.audio).filter { it.part != Part.ALL }.groupBy { it.mediaId }.forEach { (id, l) ->
+        (project.allClips + project.audio).filter { it.split }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
             // A song on its way back has its sound before it is saved
             val have = Store.media.value[id]?.takeIf { !it.deleted }?.voice ?: return@forEach
@@ -758,15 +787,23 @@ class Editor(private val context: Context, saved: Project) {
         val p = project
         val set = Store.settings.value
         val m = Models.speech.firstOrNull { it.id == set.speechModel } ?: Models.speech[0]
-        val heard = when (from) {
-            Listen.VIDEO -> p.copy(audio = emptyList(), videoMuted = false)
-            Listen.MUSIC -> p.eachClip { it.copy(muted = true) }
-            Listen.ALL -> p
-        }
+        val heard = p.heard(from)
+        val voice = voiceModel()
         Jobs.start("captions:${p.id}", "Captions", Lane.MODEL, p.name) { progress ->
-            val get = m.id !in Models.ready.value
-            if (get) Models.fetch(context, m) { progress(it * 0.5f) }
-            val words = Transcriber.run(context, heard, m, set.language, set.threads) { progress(if (get) 0.5f + it * 0.5f else it) }
+            // Looked up only now, as a job before this one may have isolated some of it
+            val missing = heard.audio.filter { !it.muted && !Store.isolated(it) && Store.mediaFile(it.mediaId, "audio.pcm").isFile }.groupBy { it.mediaId }
+                .mapValues { (id, l) -> Store.media.value[id]?.voice.orEmpty().let { have -> l.flatMap { have.missing(wanted(it)) }.fold(emptyList<Span>()) { out, s -> out.with(s) } } }.filterValues { it.isNotEmpty() }
+            withContext(Dispatchers.Main) { missing.forEach { (id, l) -> tried += l.map { id to it } } }
+            // Each step with its share of the time
+            val steps = buildList<Pair<Float, suspend ((Float) -> Unit) -> Unit>> {
+                if (missing.isNotEmpty() && voice.id !in Models.ready.value) add(1f to { Models.fetch(context, voice, it) })
+                missing.forEach { (id, l) -> add(3f / missing.size to { VoiceIsolator.run(id, l, voice, set.threads, it) }) }
+                if (m.id !in Models.ready.value) add(1f to { Models.fetch(context, m, it) })
+            }
+            val total = steps.sumOf { it.first.toDouble() }.toFloat() + 1f
+            var done = 0f
+            steps.forEach { (share, run) -> val at = done; run { progress((at + it * share) / total) }; done += share }
+            val words = Transcriber.run(context, heard, m, set.language, set.threads) { progress((done + it) / total) }
             check(words.isNotEmpty()) { "No speech" }
             withContext(Dispatchers.Main) {
                 val look = set.template?.let { id -> Store.templates.value.find { it.id == id } }

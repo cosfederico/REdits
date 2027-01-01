@@ -71,7 +71,7 @@ cut → caption → add music → level → export
       <img src="docs/images/caps.webp" alt="Captions panel with the choice of speech model, language and words per caption" width="100%">
       <h3>Captions write themselves</h3>
       Seven speech models, from 102 MB to 1 GB. Each word gets its own timestamp, phrases break at pauses and at the end
-      of a sentence, and a caption leaves the screen when the speaker stops.
+      of a sentence, and a caption leaves the screen when the speaker stops. Lyrics come from the isolated voice of a song.
     </td>
     <td width="33%" valign="top">
       <img src="docs/images/words.webp" alt="Timeline with one marker per word running down over the waveform" width="100%">
@@ -94,10 +94,10 @@ cut → caption → add music → level → export
       detected, and land on the timeline ready to cut to. Your own audio files work too.
     </td>
     <td valign="top">
-      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only, background only and the choice of UVR model" width="100%">
+      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only, background only, a fader for each and the choice of UVR model" width="100%">
       <h3>Voice out of the music</h3>
       Split a clip into voice and background with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included,
-      and play either one. It can process only the part you use.
+      and play either one or balance them with a fader each. It can process only the part you use.
     </td>
     <td valign="top">
       <img src="docs/images/snap.webp" alt="Snap panel with the search range drawn on the timeline and the message 1 caption snapped" width="100%">

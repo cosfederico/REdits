@@ -78,7 +78,7 @@ private fun <T> timing(a: T, b: T, from: Long = 0, to: Long = 0): List<Did> wher
 }
 
 private fun sound(a: Sound, b: Sound): List<Did> = switch("Mute", "Unmute", a.muted, b.muted) + nouns(
-    "volume" to (a.gainDb != b.gainDb), "voice" to (a.part != b.part), "fade in" to (a.fadeInUs != b.fadeInUs), "fade out" to (a.fadeOutUs != b.fadeOutUs),
+    "volume" to (a.gainDb != b.gainDb), "voice" to (a.part != b.part), "voice volume" to (a.part == b.part && a.voiceDb != b.voiceDb), "background volume" to (a.part == b.part && a.restDb != b.restDb), "fade in" to (a.fadeInUs != b.fadeInUs), "fade out" to (a.fadeOutUs != b.fadeOutUs),
 )
 
 private fun clip(a: Clip, b: Clip): List<Did> = verb("Replace", a.mediaId != b.mediaId) + timing(a, b, a.inUs, b.inUs) + keyed(a, b) + sound(a, b) +

@@ -206,6 +206,26 @@ class DspTest {
         assertEquals(-4000 / 32768.0, kept.average(), 5e-3)
     }
 
+    @Test fun voiceAndRestHaveLevelsOfTheirOwn() {
+        val pcm = tone(); val voice = Pcm(constant(RATE * 6, 4000))
+        val a = AudioClip("a", "s", 0, 1_000_000, 3_000_000)
+        val mixer = Mixer { _, v -> if (v) voice else pcm }
+        fun mix(a: AudioClip, m: Mixer = mixer) = FloatArray(9600).also { m.mix(Project(name = "p", audio = listOf(a)), 9600, 4800, it) }
+        for (b in listOf(a, a.copy(speed = .75f))) {
+            val only = mix(b.copy(stem = Part.VOICE)); val rest = mix(b.copy(stem = Part.REST)); val both = mix(b.copy(voiceDb = -6f, restDb = 6f))
+            assertTrue(both.indices.all { abs(both[it] - only[it] * dbToGain(-6f) - rest[it] * dbToGain(6f)) < 1e-3f })
+            assertTrue(mix(b.copy(voiceDb = OFF_DB)).let { m -> m.indices.all { abs(m[it] - rest[it]) < 1e-3f } })
+            assertTrue(mix(b.copy(restDb = OFF_DB)).let { m -> m.indices.all { abs(m[it] - only[it]) < 1e-3f } })
+            // A level of a part that is left out does nothing
+            assertArrayEquals(only, mix(b.copy(stem = Part.VOICE, restDb = 9f)), 0f)
+        }
+        // Unknown yet, so it plays as recorded
+        assertArrayEquals(mix(a), mix(a.copy(voiceDb = 9f), Mixer({ false }) { _, v -> if (v) voice else pcm }), 0f)
+        // With the pitch kept, a level that was changed while playing ends up the same as one that was there from the start
+        val kept = a.copy(speed = .75f, keepPitch = true); mix(kept); mix(kept.copy(voiceDb = 3f))
+        assertArrayEquals(mix(kept.copy(voiceDb = -9f), Mixer { _, v -> if (v) voice else pcm }), mix(kept.copy(voiceDb = -9f)), 0f)
+    }
+
     @Test fun mutedVideoRowLeavesTheMusic() {
         val pcm = tone()
         fun peak(p: Project) = FloatArray(9600).also { Mixer { _, _ -> pcm }.mix(p, 4800, 4800, it) }.max()

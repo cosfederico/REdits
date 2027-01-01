@@ -139,6 +139,9 @@ strength, and the sensitivity slider is a threshold on it.
 
 ## Captions
 
+Songs are heard through their isolated voice, whatever part of them plays (`Project.heard`). The job isolates what is missing of it
+before it transcribes, so there is no second job to wait for.
+
 1. Silero VAD finds the speech. Stretches less than a second apart are joined, up to 28 s. Longer silences stay out,
    because models stretch words over silence they are given.
 2. The model transcribes each stretch. Whisper gets its word times from cross-attention, FastConformer and Parakeet from
@@ -156,7 +159,9 @@ them. Spleeter estimates voice and music and splits the spectrum by their ratio.
 original, part by part with short cross-fades, so a longer trim only has to process what is missing.
 
 What is left without the voice is not stored. The mixer adds the original and subtracts the voice, sample by sample. Until
-the voice in all of a clip is known, it plays the original.
+the voice in all of a clip is known, it plays the original. Levels of both parts work the same way: the original at the level of the
+rest, plus the voice at the difference. With the pitch kept, windows are lined up by the sound without those levels, so moving a
+fader does not shift them.
 
 ## Updates
 

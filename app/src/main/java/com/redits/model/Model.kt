@@ -87,6 +87,8 @@ data class Adjust(
 /** What is heard of a recording: everything, its isolated voice, or what is left without the voice. */
 enum class Part { ALL, VOICE, REST }
 
+const val OFF_DB = -60f
+
 interface Sound {
     val id: String
     val mediaId: String
@@ -103,6 +105,14 @@ interface Sound {
     val speed: Float get() = 1f
     val keepPitch: Boolean get() = false
     val part: Part get() = if (voiceOnly) Part.VOICE else stem
+    /** Levels of the voice and of the rest, on top of [gainDb]. [OFF_DB] is silent. */
+    val voiceDb: Float get() = 0f
+    val restDb: Float get() = 0f
+    /** Those two with what [part] leaves out. */
+    val voiceLevel: Float get() = if (part == Part.REST) OFF_DB else voiceDb
+    val restLevel: Float get() = if (part == Part.VOICE) OFF_DB else restDb
+    /** Whether the sound is needed in two parts. */
+    val split: Boolean get() = part != Part.ALL || voiceDb != 0f || restDb != 0f
     val keys: Map<String, List<Key>>
     val durationUs: Long get() = outUs - inUs
 }
@@ -139,6 +149,8 @@ data class Clip(
     val blend: Blend = Blend.NORMAL,
     override val startUs: Long = 0,
     override val stem: Part = Part.ALL,
+    override val voiceDb: Float = 0f,
+    override val restDb: Float = 0f,
     /** Each works on what the ones before it left. */
     val masks: List<Mask> = emptyList(),
     /** In the time of the file, so they stay on the footage when an end is trimmed. */
@@ -179,6 +191,8 @@ data class AudioClip(
     /** Highest lane it may take, so that a copy stays in the one of its original. */
     val row: Int = 0,
     override val stem: Part = Part.ALL,
+    override val voiceDb: Float = 0f,
+    override val restDb: Float = 0f,
     override val keepPitch: Boolean = false,
     /** In played time, like [inUs]. */
     override val keys: Map<String, List<Key>> = emptyMap(),

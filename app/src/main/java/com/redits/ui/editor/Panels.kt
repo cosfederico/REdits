@@ -159,7 +159,7 @@ private fun VolumePanel(e: Editor) {
     fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
     val target = Store.settings.collectAsState().value.clipLufs
     val l = e.loudness[s.id]?.takeIf { it.lufs > -70 }
-    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.keepPitch, s.part, e.wave(s)) { if (l != null) delay(300); e.measure(s) }
+    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.keepPitch, s.part, s.voiceDb, s.restDb, e.wave(s)) { if (l != null) delay(300); e.measure(s) }
     Column {
         Scroller(Modifier.padding(bottom = 6.dp)) {
             Pill("Auto", icon = Icons.Rounded.AutoFixHigh, enabled = l != null) { e.levelTo(target); e.end() }
@@ -170,6 +170,7 @@ private fun VolumePanel(e: Editor) {
             IconBtn(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (s.muted) "Unmute" else "Mute", Modifier.padding(start = 8.dp)) { e.setSound(muted = !s.muted); e.end() }
             SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v) }
         }
+        Stems(e, s)
         SlideRow("Fade in", s.fadeInUs / 1e6f, 0f..most, shown(s.fadeInUs), done = e::end) { e.fade(fadeIn = us(it)) }
         SlideRow("Fade out", s.fadeOutUs / 1e6f, 0f..most, shown(s.fadeOutUs), done = e::end) { e.fade(fadeOut = us(it)) }
     }
@@ -227,22 +228,42 @@ private fun LufsPicker(value: Float, done: () -> Unit = {}, change: (Float) -> U
     }
 }
 
+/** Faders for the voice and the rest of a sound, once it is known which is which. */
+@Composable
+private fun Stems(e: Editor, s: Sound, done: () -> Unit = {}) {
+    val media by Store.media.collectAsState()
+    val ready = remember(media[s.mediaId]?.voice, s.heard) { Store.isolated(s) }
+    Reveal(ready) {
+        listOf(true to "Voice", false to if (s is Clip) "Background" else "Music").forEach { (voice, name) ->
+            val now = if (voice) s.voiceLevel else s.restLevel
+            SlideRow(name, now, OFF_DB..24f, db(now), done = { e.end(); done() }) { v -> e.setLevel(s, voice, if (v in -1f..1f) 0f else v) }
+        }
+    }
+}
+
 @Composable
 private fun VoicePanel(e: Editor) {
     val s = e.sound ?: return
     val jobs by Jobs.running.collectAsState()
     val set by Store.settings.collectAsState()
     val job = jobs["voice:${s.mediaId}"]
+    val media by Store.media.collectAsState()
+    val ready = remember(media[s.mediaId]?.voice, s.heard) { Store.isolated(s) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Scroller {
-            listOf(Part.ALL to "Original", Part.VOICE to "Voice only", Part.REST to if (e.clip == null) "Music only" else "Background only").forEach { (p, name) -> Chip(name, s.part == p) { if (s.part != p) e.play(p) } }
+            listOf(Part.ALL to "Original", Part.VOICE to "Voice only", Part.REST to if (e.clip == null) "Music only" else "Background only").forEach { (p, name) -> Chip(name, s.part == p && (p != Part.ALL || !s.split)) { if (s.part != p || p == Part.ALL && s.split) e.play(p) } }
             job?.let { Progress(it.progress, 26.dp); IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(it.key) } }
         }
         Scroller {
             Chip("Cut only", set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = true) } }
             Chip("Whole file", !set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = false) } }
-            if (s.part != Part.ALL && job == null) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.play(s.part, redo = true) }
+            if (job == null) {
+                if (ready) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.play(s.part, redo = true) }
+                // The other choices do this by themselves
+                else if (s.part == Part.ALL) Pill("Split", icon = Icons.Rounded.CallSplit, filled = false) { e.splitVoice() }
+            }
         }
+        Stems(e, s)
         ModelChips(Models.voice, set.voiceModel) { v -> Store.setSettings { it.copy(voiceModel = v) } }
     }
 }
@@ -311,6 +332,7 @@ private fun LevelsPanel(e: Editor) {
                         if (l != null && l.lufs > -70) Level(l, s.gainDb)
                     }
                     SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v, id = s.id) }
+                    Stems(e, s) { e.measure() }
                 }
             }
         }
@@ -358,7 +380,12 @@ private fun CaptionsPanel(e: Editor) {
             // Later it is among the tools of the captions
             if (!some) Pill("Add caption", icon = Icons.Rounded.Add, filled = false, enabled = roomForCaption(e)) { e.addCaption() }
         }
-        Chips(Listen.entries.map { it to it.label }, from) { from = it }
+        Column {
+            Chips(Listen.entries.map { it to it.label }, from) { from = it }
+            Reveal(from != Listen.VIDEO && e.project.audio.isNotEmpty()) {
+                Text("Songs are heard without their music. What plays stays the same.", Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
+            }
+        }
         ModelChips(Models.speech, set.speechModel) { v -> Store.setSettings { it.copy(speechModel = v) } }
         if (Models.find(set.speechModel)?.kind == Kind.WHISPER) Chips(Languages, set.language) { v -> Store.setSettings { it.copy(language = v) } }
         SlideRow("Words per caption", set.wordsPerCaption.toFloat(), 1f..12f, "${set.wordsPerCaption}") { v -> Store.setSettings { it.copy(wordsPerCaption = v.roundToInt()) } }

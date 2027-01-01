@@ -763,6 +763,26 @@ class TimelineUiTest {
         scene.onActivity { e.undo() }; assertEquals(2, e.clip!!.masks.size)
     }
 
+    @Test fun voiceAndMusicHaveFaders() {
+        val id = "test-song"; Store.save(Media(id, "", "s", false, 6 * S, song = Song("s", "s", "")))
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.edit { it.copy(audio = listOf(AudioClip("m", id, 0, 0, 3 * S))) }; e.select(Sel.OfAudio("m")); e.open(Panel.VOLUME) }
+        fun heard() = e.project.audio[0].let { listOf(it.part, it.voiceDb, it.restDb) }
+        fun on(f: () -> Unit) { scene.onActivity { f(); e.end() }; inst.waitForIdleSync() }
+        run {
+            sees("Fade in"); sees("Music", false)
+            Store.updateMedia(id) { it.copy(voiced = listOf(Span(0, it.durationUs))) }
+            sees("Music"); sees("Voice")
+            on { e.play(Part.VOICE) }; sees("Off"); on { e.setLevel(e.sound!!, false, OFF_DB) }; assertEquals(Part.VOICE, e.sound!!.part)
+            on { e.setLevel(e.sound!!, true, 3f) }; assertEquals(listOf(Part.VOICE, 3f, 0f), heard())
+            // The music comes back at the level its fader was pulled to
+            on { e.setLevel(e.sound!!, false, -12f) }; assertEquals(listOf(Part.ALL, 3f, -12f), heard()); sees("-12.0 dB")
+            on { e.undo() }; assertEquals(listOf(Part.VOICE, 3f, 0f), heard())
+            on { e.setLevel(e.sound!!, true, OFF_DB); e.play(Part.REST) }; on { e.play(Part.VOICE) }; assertEquals("It is not silent", listOf(Part.VOICE, 0f, 0f), heard())
+            on { e.setLevel(e.sound!!, false, -12f); e.open(Panel.VOICE) }; sees("Run again"); sees("-12.0 dB")
+            press("Original"); assertEquals(listOf(Part.ALL, 0f, 0f), heard())
+        }
+    }
+
     @Test fun patternsAndPicturesAreMasksToo() {
         scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.edit { it.copy(overlays = listOf(VideoTrack("o", listOf(Clip("x", "test-sync", 0, 2 * S))))) }; e.select(Sel.OfClip("a")); e.open(Panel.MASK) }
         inst.waitForIdleSync(); SystemClock.sleep(700)
