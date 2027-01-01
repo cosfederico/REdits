@@ -41,6 +41,13 @@ A transition between two clips belongs to the later one and counts only while th
 cut. In a crossfade both clips run on past the cut, as far as their files go, and are added up in a texture of their own; if they were
 drawn over each other, what is behind would show through halfway. The other transitions only change the colors of one clip at a time.
 
+## Picked files
+
+`mediaPicker` lists the apps that answer `GET_CONTENT`, next to the photo picker and the file browser of Android. Those two give
+lasting access, other apps usually only until REdits is closed. `Importer.lasting` therefore looks the file up in the gallery, by
+its number or by name and size, and uses that address. What is not there, or may not be read, is copied to `files/copies` as a
+job. A copy is not a cache: it is deleted with its `Media`.
+
 ## Missing files
 
 Videos and images stay where they are on the phone, so they can disappear. `Finder.check` opens each of them when the app comes to

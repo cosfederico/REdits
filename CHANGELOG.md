@@ -20,6 +20,8 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - *Voice* and *Background* or *Music* have a fader each once a clip or a song is split, in *Voice*, *Volume* and the levels of
   the whole project. *Split* does that without changing what plays, and *Original* puts both back. Both can have
   keyframes.
+- Choose the app to pick photos and videos with each time, such as your gallery, Google Photos, a cloud drive or the files of the
+  phone. What is only in the cloud, or cannot be read in the gallery, is copied into the app.
 
 ### Changed
 - Captions from *Music* and *All* are written from the isolated voice of the songs. What is missing is isolated first, in the same

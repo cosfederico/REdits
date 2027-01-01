@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import android.opengl.GLES30
 import androidx.core.graphics.scale
 import com.redits.audio.Pcm
@@ -43,7 +44,7 @@ const val WAVE_RATE = 100
 
 /** Reads size, length and rotation. Throws when the file is not playable. */
 fun probe(context: Context, id: String, uri: Uri, name: String): Media {
-    val type = context.contentResolver.getType(uri) ?: URLConnection.guessContentTypeFromName(uri.path.orEmpty())
+    val type = context.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(uri.path.orEmpty().substringAfterLast('.').lowercase()) ?: URLConnection.guessContentTypeFromName(uri.path.orEmpty())
     if (type?.startsWith("image/") == true) return decodeImage(context, uri).let { Media(id, uri.toString(), name, false, IMAGE_US, it.width, it.height, hasAudio = false, isImage = true) }
     val x = MediaExtractor()
     try {

@@ -343,7 +343,7 @@ things only:
 - updates of the bundled yt-dlp, from GitHub, which you can turn off
 - a look for a new version of REdits, from GitHub, once a day, once a week or never, as you choose in *Settings → About*
 
-REdits asks to see your photos and videos only when you search for a missing one, and looks at them on the phone.
+REdits asks to see your photos and videos only when you search for a missing one or pick some with another app, and looks at them on the phone.
 
 Some sites only show videos to people who are logged in. REdits then opens the site's own login page. The app keeps the
 cookies the site sets, on the phone, and sends them to that site only. *Settings → Music → Log out* removes them.

@@ -71,10 +71,10 @@ object Finder {
     }
 
     /** Uses [uri] for everything that needs [m], if it has the same footage. */
-    fun relink(context: Context, m: Media, uri: Uri): Boolean {
-        val name = if (picked(uri.toString()) && !picked(m.uri)) m.name else Importer.name(context, uri)
+    suspend fun relink(context: Context, m: Media, from: Uri): Boolean {
+        val name = if (picked(from.toString()) && !picked(m.uri)) m.name else Importer.name(context, from)
+        val uri = Importer.lasting(context, from) ?: return false
         val new = read(context, m, uri, name)?.takeIf { it.like(m) } ?: return false
-        keep(context, uri)
         // Chosen by hand it can be other footage that only happens to be as long
         take(context, m, new, false)
         return true
@@ -87,8 +87,20 @@ object Finder {
     /** Unless it is the [same] file, everything is worked out again. */
     private fun take(context: Context, m: Media, new: Media, same: Boolean) {
         if (same) Store.updateMedia(m.id) { it.copy(uri = new.uri, name = new.name, lost = false) } else Store.empty(new)
+        Store.dropCopy(m.uri)
         Store.media.value[m.id]?.let { Importer.analyse(context, it) }
     }
+
+    /** The place of a file in the gallery, if the app may read it there for good: by its number, or by name and [size]. */
+    fun inGallery(context: Context, uri: Uri, name: String?, size: Long): Uri? = runCatching {
+        val number = uri.lastPathSegment?.toLongOrNull()?.takeIf { uri.authority == MediaStore.AUTHORITY && !picked(uri.toString()) }
+        val (where, what) = if (number != null) "${FileColumns._ID} = ?" to arrayOf("$number") else if (name != null && size > 0) "${FileColumns.DISPLAY_NAME} = ? AND ${FileColumns.SIZE} = ?" to arrayOf(name, "$size") else return null
+        context.contentResolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), arrayOf(FileColumns._ID, FileColumns.MEDIA_TYPE), where, what, null)?.use { c ->
+            if (c.moveToFirst()) place(c.getLong(0), c.getInt(1) == FileColumns.MEDIA_TYPE_IMAGE) else null
+        }?.takeIf { opens(context, it.toString()) }
+    }.getOrNull()
+
+    private fun place(id: Long, image: Boolean) = ContentUris.withAppendedId(if (image) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), id)
 
     private fun gallery(context: Context): List<Found> = runCatching {
         val columns = arrayOf(FileColumns._ID, FileColumns.DISPLAY_NAME, FileColumns.MEDIA_TYPE, FileColumns.DURATION)
@@ -96,8 +108,7 @@ object Finder {
         context.contentResolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), columns, "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})", null, null)?.use { c ->
             while (c.moveToNext()) {
                 val image = c.getInt(2) == FileColumns.MEDIA_TYPE_IMAGE
-                val all = if (image) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                out += Found(ContentUris.withAppendedId(all, c.getLong(0)), c.getString(1).orEmpty().substringBeforeLast('.'), image, if (c.isNull(3)) null else c.getLong(3))
+                out += Found(place(c.getLong(0), image), c.getString(1).orEmpty().substringBeforeLast('.'), image, if (c.isNull(3)) null else c.getLong(3))
             }
         }
         out

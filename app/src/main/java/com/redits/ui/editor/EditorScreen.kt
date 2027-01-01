@@ -2,7 +2,6 @@ package com.redits.ui.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -98,13 +97,13 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     // Track the picked files are for, null for a new one
     var into by remember { mutableStateOf<String?>(MAIN) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) e.addMedia(it, into) }
-    fun addMedia(track: String?) { into = track; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val pick = mediaPicker(true) { e.addMedia(it, into) }
+    fun addMedia(track: String?) { into = track; pick() }
 
     // The song the music sheet is for, null for a new one
     var instead by remember { mutableStateOf<String?>(null) }
-    val swap = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) e.replace(it) }
-    fun replace() { if (e.audio != null) { instead = e.audio?.id; sheet = Sheet.MUSIC } else swap.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val swap = mediaPicker(false) { e.replace(it[0]) }
+    fun replace() { if (e.audio != null) { instead = e.audio?.id; sheet = Sheet.MUSIC } else swap() }
 
     val context = LocalContext.current
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) e.search(it) }

@@ -329,7 +329,7 @@ class Editor(private val context: Context, saved: Project) {
         scope.launch {
             val new = withContext(Dispatchers.IO) {
                 if (old?.lost == true && Finder.relink(context, old, uri)) null
-                else runCatching { Importer.media(context, uri) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrElse { return@withContext old }
+                else runCatching { Importer.media(context, uri) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrNull() ?: return@withContext old
             }
             if (new == null) say("Found ${old?.name}")
             else if (new.id != c.mediaId) edit("Replace clip") { p -> p.eachClip { if (it.id == c.id) it.over(new, old) else it } }

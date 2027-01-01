@@ -1,9 +1,6 @@
 package com.redits.ui.editor
 
 import android.graphics.Bitmap
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -266,7 +263,7 @@ private fun Mattes(e: Editor, c: Clip, a: Mask?) {
     val t = a?.matte
     val media by Store.media.collectAsState()
     val at by e.player.position.collectAsState()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) e.maskWith(it) }
+    val pick = mediaPicker(false) { e.maskWith(it[0]) }
     val own = p.trackOf(c.id)
     fun under(track: String?): Clip? = p.clipsOf(track.orEmpty()).let { l -> l.find { at in it.startUs until it.endUs } ?: l.firstOrNull() }
     fun Clip.here() = (at - startUs + inUs).coerceIn(inUs, outUs)
@@ -279,7 +276,7 @@ private fun Mattes(e: Editor, c: Clip, a: Mask?) {
         p.tracks.filter { it.id != own && it.clips.isNotEmpty() }.map { Origin(MatteFrom.TRACK, it.id) to if (it.id == MAIN) "Main video" else "Overlay ${p.overlays.indexOf(it) + 1}" }
     val now = t?.let { Origin(it.from, it.track.takeIf { _ -> t.from == MatteFrom.TRACK }) }
     Samples(origins, now, Modifier.padding(vertical = 4.dp), CARD, pick = { o ->
-        if (o.from == MatteFrom.MEDIA) pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) else e.matte { it.copy(from = o.from, track = o.track) }
+        if (o.from == MatteFrom.MEDIA) pick() else e.matte { it.copy(from = o.from, track = o.track) }
     }) { o ->
         val b = picture(o)
         if (b != null) Canvas(Modifier.fillMaxSize()) { scene(b, Clip("", "", 0, 1), Veil(), BEFORE) }
@@ -313,7 +310,7 @@ private fun Mattes(e: Editor, c: Clip, a: Mask?) {
 
 /** A picture to take a color from, by a tap or while the finger moves over it. */
 @Composable
-private fun Dropper(b: ImageBitmap, pick: (Int) -> Unit, done: () -> Unit) = Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), Alignment.Center) {
+private fun Dropper(b: ImageBitmap, pick: (Int) -> Unit, done: () -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
     var spot by remember { mutableStateOf<Offset?>(null) }
     Canvas(Modifier.height(130.dp).aspectRatio(b.width / b.height.toFloat()).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = "Pick a color" }.pointerInput(b) {
         val pixels = b.asAndroidBitmap()
@@ -333,4 +330,5 @@ private fun Dropper(b: ImageBitmap, pick: (Int) -> Unit, done: () -> Unit) = Box
         drawImage(b, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
         spot?.let { o -> Offset(o.x * size.width, o.y * size.height).let { drawCircle(Color.Black, 10.dp.toPx(), it, style = Stroke(4.dp.toPx())); drawCircle(Color.White, 10.dp.toPx(), it, style = Stroke(2.dp.toPx())) } }
     }
+    Text("Tap the picture to take a color from it", color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
 }
