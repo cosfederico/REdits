@@ -390,6 +390,9 @@ val Magnet: ImageVector by lazy {
     ).build()
 }
 
+/** Adds a marker. */
+val AddMark: ImageVector by lines("AddMark", "M7 3h10a2 2 0 0 1 2 2v8l-7 8l-7 -8v-8a2 2 0 0 1 2 -2z M12 7v6 M9 10h6")
+
 /** A keyframe. */
 val Rhombus: ImageVector by lines("Rhombus", "M12 4 L20 12 L12 20 L4 12 Z")
 

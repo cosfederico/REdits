@@ -148,7 +148,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         }
         val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
         val texts = (textRows(e.project.texts).values.maxOrNull() ?: -1) + 1
-        val rows = 22 + 72 + minOf(e.project.overlays.size, 2) * 63 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10 + if (e.unfolded && e.keyed.isNotEmpty()) minOf(e.keyed.size, 3) * KEY_ROW + 5 else 0
+        val rows = 22 + (if (e.project.marks.isEmpty()) 0 else MARK_ROW) + 72 + minOf(e.project.overlays.size, 2) * 63 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10 + if (e.unfolded && e.keyed.isNotEmpty()) minOf(e.keyed.size, 3) * KEY_ROW + 5 else 0
         // The player keeps at least 120 dp, unless the rows alone need the room
         val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
@@ -213,6 +213,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         } }
     }
     if (e.panel == Panel.LINES) LinesSheet(e)
+    e.naming?.let { m -> NameDialog("Name", m.name, { e.naming = null }, true) { n -> e.changeMark(m.id) { it.copy(name = n) }; e.end() } }
     when (sheet) {
         Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> e.addWhenReady(m, instead) }
         Sheet.EXPORT -> { e.end(); ExportSheet(listOf(e.project)) { sheet = null } }
@@ -248,9 +249,11 @@ private fun Transport(e: Editor, grip: Boolean, modifier: Modifier) {
         // The Style panel has its own
         if (grip) Grip("Resize timeline", Tone.Line, Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp)) else Box(Modifier.height(9.dp))
         Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+        Row(Modifier.weight(1f).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) { Column {
             Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text(timecode(e.project, e.project.durationUs), style = MaterialTheme.typography.labelSmall, color = Tone.Dim)
+        }
+            IconBtn(AddMark, "Add marker", Modifier.padding(start = 2.dp).width(38.dp), size = 22.dp) { e.addMark() }
         }
         IconBtn(Icons.Rounded.ChevronLeft, "Previous frame") { e.step(-1) }
         IconBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", size = 34.dp) { e.toggle() }
@@ -348,6 +351,10 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
+                Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+            }
+            Sel.OfMark::class -> {
+                Tool(Icons.Rounded.Edit, "Rename") { e.naming = e.mark }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
             Sel.OfJoin::class -> {

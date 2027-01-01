@@ -51,24 +51,28 @@ class TimelineTest {
         assertSame(two, two.splitClip("a", 0))
     }
 
-    @Test fun captionsFollowFootage() {
-        val p = two.copy(captions = CaptionTrack(items = listOf(caption("x", S, 2 * S), caption("y", 4 * S, 5 * S))))
-        val trimmed = p.laid(p.clips[0].copy(inUs = S / 2), p.clips[1])
-        assertEquals(listOf(S / 2, 7 * S / 2), trimmed.captions.items.map { it.startUs })
-        val swapped = p.laid(p.clips[1], p.clips[0])
-        assertEquals(listOf("y" to 0L, "x" to 3 * S), swapped.captions.items.map { it.id to it.startUs })
-        assertEquals(listOf("y"), p.withClips(p.clips.drop(1), true).captions.items.map { it.id })
-        assertEquals(2, p.withClips(p.clips.drop(1), false).captions.items.size)
+    @Test fun captionsFollowTheirVideoAndAreNeverLost() {
+        val p = two.copy(captions = CaptionTrack(items = listOf(caption("x", S, 2 * S), caption("y", 4 * S, 5 * S)).map { c -> c.copy(mediaId = two.clips.first { c.startUs in it.startUs until it.endUs }.mediaId) }))
+        fun Project.starts() = captions.items.map { it.id to it.startUs }
+        assertEquals(listOf("x" to S / 2, "y" to 7 * S / 2), p.laid(p.clips[0].copy(inUs = S / 2), p.clips[1]).starts())
+        assertEquals(listOf("y" to 0L, "x" to 3 * S), p.laid(p.clips[1], p.clips[0]).starts())
+        // Without their video, or where that is trimmed away, they stay where they are
+        assertEquals(p.captions, p.following(p.copy(clips = p.clips.drop(1))).captions); assertEquals(p.captions, p.following(p.copy(clips = emptyList())).captions)
+        assertEquals(p.captions, p.following(p.copy(clips = listOf(p.clips[0].copy(outUs = p.clips[0].inUs + 3 * S / 2), p.clips[1]))).captions)
+        // Those of nobody, or of another video, do not move
+        listOf(null, "other").forEach { m -> val q = p.copy(captions = p.captions.copy(items = p.captions.items.map { it.copy(mediaId = m) })); assertEquals(q.captions, q.laid(q.clips[1], q.clips[0]).captions) }
+        // Pulled over the start, all words are still there
+        val long = p.copy(captions = CaptionTrack(items = listOf(Caption("c", 0, 2 * S, words("a", "b", "c", "d"), mediaId = two.clips[0].mediaId))))
+        long.laid(long.clips[0].copy(inUs = 3 * S / 4), long.clips[1]).captions.items.single().let { assertEquals("a b c d", it.text); assertEquals(0L to 5 * S / 4, it.startUs to it.endUs) }
     }
 
-    @Test fun trimmingCutsCaptionsAtTheEdge() {
-        val c = Caption(id = "c", startUs = 0, endUs = 2 * S, words = words("a", "b", "c", "d"))
-        val p = two.copy(captions = CaptionTrack(items = listOf(c)))
-        val left = p.laid(p.clips[0].copy(inUs = 3 * S / 4), p.clips[1]).captions.items.single()
-        assertEquals(listOf(0L, 5 * S / 4), listOf(left.startUs, left.endUs))
-        assertEquals("b c d", left.text)
-        val right = p.laid(p.clips[0].copy(outUs = S), p.clips[1]).captions.items.single()
-        assertEquals(S, right.endUs); assertEquals("a b", right.text)
+    @Test fun markersPullAndHaveNames() {
+        val p = two.copy(snap = SnapTo(cuts = false, scenes = false, beats = false), marks = listOf(Mark("b", 2 * S), Mark("a", S, "Drop")))
+        assertEquals(listOf(S, 2 * S), p.markers(emptyMap()).map { it.us }); assertEquals(listOf("a", "b"), p.tidy().marks.map { it.id })
+        assertEquals("Add marker", change(two, two.copy(marks = p.marks.take(1)))); assertEquals("Delete marker", change(p, p.copy(marks = p.marks.take(1))))
+        assertEquals("Move marker", change(p, p.copy(marks = p.marks.map { if (it.id == "a") it.copy(us = 0) else it }))); assertEquals("Rename marker", change(p, p.copy(marks = p.marks.map { if (it.id == "a") it.copy(name = "") else it })))
+        // No clip takes them along
+        assertEquals(p.marks, p.laid(p.clips[1]).marks)
     }
 
     @Test fun spansMergeAndReportGaps() {

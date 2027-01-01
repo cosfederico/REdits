@@ -22,8 +22,14 @@ a frame, so each one appears on the frame nearest to its time.
 
 Every clip carries its own start, on the main video as on overlay tracks. The main video is the track at the back, and
 `moveTrack` can put another one there. Before 3.0 its clips followed one another and only their order counted, so
-`Project.upgraded` lays them out once when an old project is read; the flag `loose` tells the two apart. When clips change, captions stay on the footage they were spoken over. If several videos lie there, that is the main one, unless
-it is silent and another one is not (`Project.following`).
+`Project.upgraded` lays them out once when an old project is read; the flag `loose` tells the two apart.
+
+A generated caption knows the file it was written from (`Caption.mediaId`, by `Project.speaker`): the video heard there, and none if a
+song plays as well. When clips of that file move, `Project.following` shifts the caption by as much. It never cuts or removes one, so
+without its footage a caption stays where it is.
+
+`Project.marks` are moments of the timeline itself. They only join the list of things to snap to (`Project.markers`), so no
+edit of clips touches them.
 
 A project lasts until its last clip, song or caption ends. Past the video the picture is black.
 

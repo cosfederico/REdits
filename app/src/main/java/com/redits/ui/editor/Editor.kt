@@ -46,6 +46,7 @@ sealed interface Sel {
     /** The cut between the clip [id] and the one before it. */
     data class OfJoin(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
+    data class OfMark(val id: String) : Sel
     /** A text, or some of its words. */
     sealed interface OfWords : Sel { val id: String; val words: Set<String> }
     data class OfCaption(override val id: String, override val words: Set<String> = emptySet()) : OfWords
@@ -140,6 +141,9 @@ class Editor(private val context: Context, saved: Project) {
     /** The chosen word when it is only one. */
     val word: Word? get() = words.singleOrNull()
     val sound: Sound? get() = clip ?: audio
+    val mark: Mark? get() = (sel as? Sel.OfMark)?.let { s -> project.marks.find { it.id == s.id } }
+    /** The marker that is being given a name. */
+    var naming by mutableStateOf<Mark?>(null)
     val now: Long get() = project.toFrame(player.position.value)
     val style: CaptionStyle get() = words.firstOrNull().let { w -> textNow?.let { w?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> w?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style } }
 
@@ -188,7 +192,7 @@ class Editor(private val context: Context, saved: Project) {
         project = p
         // Selections of removed things go away, and panels about them
         val some = p.captions.items.isNotEmpty()
-        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; is Sel.OfJoin -> join == null; else -> clip == null && audio == null && caption == null && text == null }
+        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; is Sel.OfJoin -> join == null; else -> clip == null && audio == null && caption == null && text == null && mark == null }
         if (lost) {
             sel = if (some && sel.ofCaptions) Sel.Captions else Sel.None
             if (sel == Sel.None && panel !in listOf(Panel.LEVELS, Panel.CAPTIONS, Panel.LINES, Panel.FRAME)) panel = null
@@ -337,8 +341,16 @@ class Editor(private val context: Context, saved: Project) {
         }
     }
 
-    /** Clips moved from this project to [new]; the captions go along if they should. */
-    private fun Project.follow(new: Project) = if (Store.settings.value.captionsFollow) following(new, Store.media.value) else new
+    /** Marks the playhead, or selects the marker that is there already. */
+    fun addMark() {
+        val at = now
+        val there = project.marks.find { abs(it.us - at) <= touch }
+        if (there != null) select(Sel.OfMark(there.id)) else edit { it.copy(marks = it.marks + Mark(us = at)) }
+    }
+    fun changeMark(id: String, f: (Mark) -> Mark) = live { p -> p.copy(marks = p.marks.map { if (it.id == id) f(it) else it }) }
+
+    /** Clips moved from this project to [new]; the captions of their videos go along if they should. */
+    private fun Project.follow(new: Project) = if (Store.settings.value.captionsFollow) following(new) else new
 
     /** Changes place or part of a clip. Works from the state before the drag, so captions cut off on the way return when dragging back. */
     fun changeClip(id: String, f: (Clip) -> Clip) {
@@ -432,7 +444,7 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfCaption -> splitCaption()
             is Sel.OfText -> edit("Split text") { it.splitText(s.id, t) }
             is Sel.OfClip -> edit("Split clip") { it.splitClip(s.id, t) }
-            Sel.None, Sel.Captions, is Sel.OfTrack, is Sel.OfJoin -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit("Split everything") { new } }
+            Sel.None, Sel.Captions, is Sel.OfTrack, is Sel.OfJoin, is Sel.OfMark -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit("Split everything") { new } }
         }
     }
 
@@ -444,7 +456,7 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfAudio -> audio!!.let { a -> val (q, c) = p.duplicate(a); edit("Duplicate song") { q }; Triple(a.endUs, c.startUs, Sel.OfAudio(c.id)) }
             is Sel.OfText -> text!!.let { t -> val (q, c) = p.duplicate(t); edit("Duplicate text") { q }; Triple(t.endUs, c.startUs, Sel.OfText(c.id)) }
             is Sel.OfCaption -> caption!!.let { o -> val (q, c) = p.duplicate(o) ?: return say("No room for a copy"); edit("Duplicate caption") { q }; Triple(o.endUs, c.startUs, Sel.OfCaption(c.id)) }
-            Sel.Captions, Sel.None, is Sel.OfTrack, is Sel.OfJoin -> return
+            Sel.Captions, Sel.None, is Sel.OfTrack, is Sel.OfJoin, is Sel.OfMark -> return
         }
         select(new)
         // It may be far out of sight
@@ -462,6 +474,7 @@ class Editor(private val context: Context, saved: Project) {
                 else t.copy(items = t.items.filter { it.id != s.id })
             })
             is Sel.OfText -> p.copy(texts = p.texts.filter { it.id != s.id })
+            is Sel.OfMark -> p.copy(marks = p.marks.filter { it.id != s.id })
             Sel.Captions -> p.copy(captions = p.captions.copy(items = emptyList()))
             is Sel.OfJoin -> p.eachClip { if (it.id == s.id) it.copy(join = null) else it }
             Sel.None -> p
@@ -768,7 +781,7 @@ class Editor(private val context: Context, saved: Project) {
                 p.track { it.snapEnds(m, range, p.frameUs, only) } to
                     p.captions.items.indices.filter { only == null || p.captions.items[it].id == only }.mapNotNull { i -> p.captions.reach(i, range, p.frameUs)?.let { Edge(it, p.captions.landing(i, m, range, p.frameUs)) } }
             }
-            Sel.None, is Sel.OfJoin -> null
+            Sel.None, is Sel.OfJoin, is Sel.OfMark -> null
         }
     }
 
@@ -819,7 +832,7 @@ class Editor(private val context: Context, saved: Project) {
                     val style = if (t.items.isEmpty() && look != null) look.style else t.style
                     val q = t.copy(style = style)
                     val items = phrases(words, set.wordsPerCaption) { w -> fits(q, w, null) }
-                        .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w) }.withoutOverlap()
+                        .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w, mediaId = heard.speaker((w.first().startUs + w.last().endUs) / 2, Store.media.value)) }.withoutOverlap()
                         // Times are estimates; running past the last sound would add black frames at the end
                         .filter { it.startUs < q0.soundUs }.map { it.copy(endUs = minOf(it.endUs, q0.soundUs)) }
                     q.copy(items = items.linger(set.captionHoldMs * 1000L, q0.soundUs))

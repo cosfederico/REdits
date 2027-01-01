@@ -73,6 +73,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import com.redits.audio.dbToGain
 import com.redits.data.Store
 import com.redits.data.Strip
@@ -107,14 +111,18 @@ private sealed interface Hit {
     data class OnCaption(val id: String, val edge: Int) : Hit
     data class OnWord(val id: String, val word: String) : Hit
     data class OnText(val id: String, val edge: Int) : Hit
+    data class OnMark(val id: String) : Hit
 }
 
 /** Height of a row of keyframes, in dp. */
 const val KEY_ROW = 24
 
+/** Height of the row of markers, which is there when there are some. */
+const val MARK_ROW = 18
+
 /** Where rows sit, in pixels from the top. [keys] rows of keyframes unfold below the row whose top [open] finds. */
-private class Rows(private val d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, videos: Int, lanes: Int, scroll: Float, private val keys: Int = 0, open: (Rows) -> Pair<Float, Float> = { 0f to 0f }) {
-    val ruler = 22 * d
+private class Rows(private val d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, videos: Int, lanes: Int, scroll: Float, private val keys: Int = 0, marks: Boolean = false, open: (Rows) -> Pair<Float, Float> = { 0f to 0f }) {
+    val ruler = (if (marks) 22 + MARK_ROW else 22) * d
     private val gap = 5 * d
     val textH = 28 * d
     val capH = if (captions) 28 * d else 0f
@@ -171,7 +179,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
     fun usAt(x: Float) = at() + (x - width / 2) / d / e.zoom * 1e6
     fun rows(p: Project = e.project): Rows {
         val texts = textRows(p.texts)
-        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, p.overlays.size, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down, if (e.unfolded) e.keyed.size else 0) { r ->
+        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, p.overlays.size, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down, if (e.unfolded) e.keyed.size else 0, p.marks.isNotEmpty()) { r ->
             e.text?.let { t -> r.text(texts[t.id] ?: 0) to r.textH } ?: e.audio?.let { a -> r.lane(lanes(p.audio)[a.id] ?: 0) to r.laneH } ?: (r.video(p.tracks.lastIndex - p.tracks.indexOfFirst { it.id == e.track }.coerceAtLeast(0)) to r.clipH)
         }
     }
@@ -189,6 +197,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
     }
     /** The finger between the middles of these is on the button of a cut. */
     fun joins(q: Placed, before: Placed?) = before != null && touches(before, q) && min(q.clip.durationUs, before.clip.durationUs) / 1e6 * e.zoom > 26
+    /** The name of a marker, cut short where the next of [l] begins. */
+    fun tag(l: List<Mark>, i: Int): TextLayoutResult? {
+        val room = l.getOrNull(i + 1)?.let { px(it.us.toDouble()) - px(l[i].us.toDouble()) - 20 * d } ?: Float.MAX_VALUE
+        if (l[i].name.isEmpty() || room < 14 * d) return null
+        return texts.measure(l[i].name, TextStyle(if (l[i].id == e.mark?.id) Tone.Scene else Color.White, 11.sp, FontWeight.SemiBold), TextOverflow.Ellipsis, false, 1, Constraints(maxWidth = min(room, 1000 * d).toInt()))
+    }
     var ticked by remember { mutableLongStateOf(0L) }
     fun tick(strong: Boolean = false) {
         // Racing past a row of beats should not turn into a buzz
@@ -212,6 +226,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                 o.x in l..q -> 0
                 else -> null
             }
+        }
+        if (p.marks.isNotEmpty() && o.y in 16 * d..r.ruler) {
+            val l = p.marks.sortedBy { it.us }
+            l.minBy { abs(px(it.us.toDouble()) - o.x) }.takeIf { abs(px(it.us.toDouble()) - o.x) < grab }?.let { return Hit.OnMark(it.id) }
+            l.indices.lastOrNull { px(l[it].us.toDouble()) <= o.x }?.let { i -> tag(l, i)?.let { t -> if (o.x <= px(l[i].us.toDouble()) + 9 * d + t.size.width) return Hit.OnMark(l[i].id) } }
+            return Hit.Empty
         }
         e.caption?.let { c ->
             if (o.y in r.wordTop..r.wordTop + r.wordH) {
@@ -424,6 +444,17 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                             e.changeClip(c.id) { if (h.edge < 0) t.coerceIn(lo, c.endUs - p0.frameUs).let { s -> c.copy(startUs = s, inUs = s - zero) } else c.copy(outUs = t.coerceIn(c.startUs + p0.frameUs, max(hi, c.startUs + p0.frameUs)) - zero) }
                         }
                         release()
+                        return@awaitEachGesture
+                    }
+
+                    h is Hit.OnMark && h.id == e.mark?.id -> {
+                        val m = e.mark!!
+                        val from = usAt(start.x) - m.us
+                        val marks = fixed.filter { it.kind != MarkerKind.MARK || it.us != m.us }
+                        if (moves(start, h)) {
+                            drag(start.x) { x -> snap(usAt(x) - from, marks).coerceIn(0, max(p0.durationUs, m.us)).let { us -> e.changeMark(m.id) { it.copy(us = us) } } }
+                            release()
+                        }
                         return@awaitEachGesture
                     }
 
@@ -755,10 +786,20 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
         drawLine(Color.White, Offset(size.width / 2, r.ruler - 4 * d), Offset(size.width / 2, size.height), 2 * d)
         stuck?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.ruler - 4 * d), Offset(x, size.height), 2 * d) }
+        // Over the playhead, which often stands on one
+        p.marks.sortedBy { it.us }.let { l -> l.forEachIndexed { i, m ->
+            val x = px(m.us.toDouble()); val on = m.id == e.mark?.id
+            if (x > size.width + 10 * d) return@forEachIndexed
+            tag(l, i)?.let { drawText(it, topLeft = Offset(x + 9 * d, r.ruler - 10 * d - it.size.height / 2)) }
+            if (on) drawLine(Tone.Scene.copy(alpha = .6f), Offset(x, r.ruler), Offset(x, size.height), d)
+            val y = r.ruler - 2 * d; val s = 5 * d
+            drawPath(Path().apply { moveTo(x, y); lineTo(x - s, y - 6 * d); lineTo(x - s, y - 14 * d); lineTo(x + s, y - 14 * d); lineTo(x + s, y - 6 * d); close() }, if (on) Tone.Scene else Color.White)
+        } }
     }
     menu?.let { at ->
         Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
-            PopupMenu(true, { menu = null }, listOfNotNull(
+            val mark = e.mark
+            PopupMenu(true, { menu = null }, if (mark != null) listOf(MenuItem("Rename", Icons.Rounded.Edit) { e.naming = mark }, MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = e::delete)) else listOfNotNull(
                 MenuItem("Search", Icons.Rounded.Search, click = onSearch).takeIf { e.missing },
                 MenuItem("Replace", Icons.Rounded.Autorenew, click = onReplace).takeIf { e.sound != null },
                 MenuItem("Duplicate", Icons.Rounded.ContentCopy, click = e::duplicate), MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = e::delete)))
@@ -793,12 +834,13 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
 private const val HOLD_MS = 350L
 
-/** What a hit selects when it is on an item that can be copied and deleted. */
+/** What a hit selects when it is on an item that has a menu. */
 private val Hit.item: Sel? get() = when (this) {
     is Hit.OnClip -> Sel.OfClip(id)
     is Hit.OnAudio -> Sel.OfAudio(id)
     is Hit.OnCaption -> Sel.OfCaption(id)
     is Hit.OnText -> Sel.OfText(id)
+    is Hit.OnMark -> Sel.OfMark(id)
     else -> null
 }
 
@@ -815,6 +857,7 @@ private fun tap(h: Hit, e: Editor, add: (String) -> Unit) {
         Hit.OnCaptions -> e.select(if (e.sel == Sel.Captions) Sel.None else Sel.Captions)
         is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.words.isEmpty()) Sel.Captions else Sel.OfCaption(h.id))
         is Hit.OnText -> e.select(if (e.text?.id == h.id && e.words.isEmpty()) Sel.None else Sel.OfText(h.id))
+        is Hit.OnMark -> e.select(if (e.mark?.id == h.id) Sel.None else Sel.OfMark(h.id))
         is Hit.OnWord -> e.select(if (e.word?.id == h.word) Sel.OfCaption(h.id) else Sel.OfCaption(h.id, setOf(h.word)))
     }
 }
@@ -847,7 +890,7 @@ private fun DrawScope.ruler(p: Project, r: Rows, d: Float, zoom: Float, from: Do
     // Single frames once they are wide enough to aim at
     if (zoom / p.fps >= 5) {
         var f = p.frameAt(max(0.0, from).toLong())
-        while (p.frameToUs(f) <= to) { px(p.frameToUs(f).toDouble()).let { drawLine(Tone.Line, Offset(it, r.ruler - 4 * d), Offset(it, r.ruler), d) }; f++ }
+        while (p.frameToUs(f) <= to) { px(p.frameToUs(f).toDouble()).let { drawLine(Tone.Line, Offset(it, 18 * d), Offset(it, 22 * d), d) }; f++ }
     }
 }
 

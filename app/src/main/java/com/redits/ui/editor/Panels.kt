@@ -563,12 +563,12 @@ private fun LayerTextPanel(e: Editor) {
 }
 
 @Composable
-fun NameDialog(title: String, start: String, close: () -> Unit, done: (String) -> Unit) {
+fun NameDialog(title: String, start: String, close: () -> Unit, empty: Boolean = false, done: (String) -> Unit) {
     var text by remember { mutableStateOf(start) }
     AlertDialog(
         onDismissRequest = close, containerColor = Tone.Panel, title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
-        confirmButton = { TextButton({ close(); done(text.trim()) }, enabled = text.isNotBlank()) { Text("Save") } },
+        confirmButton = { TextButton({ close(); done(text.trim()) }, enabled = empty || text.isNotBlank()) { Text("Save") } },
         dismissButton = { TextButton(close) { Text("Cancel") } },
     )
 }

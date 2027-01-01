@@ -63,7 +63,7 @@ class TimelineUiTest {
         inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) }
         Store.save(probe(app, "test-sync", Uri.fromFile(f), "sync").copy(scenes = listOf(2 * S, 4 * S)))
         val p = Project(id = "test-ui", name = "t", clips = listOf(Clip("a", "test-sync", 0, 3 * S), Clip("b", "test-sync", 3 * S, 6 * S)),
-            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2)))))).upgraded()
+            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2)), mediaId = "test-sync")))).upgraded()
         scene = ActivityScenario.launch(MainActivity::class.java)
         scene.onActivity { a ->
             e = Editor(app, p)
@@ -124,6 +124,24 @@ class TimelineUiTest {
         send(t, MotionEvent.ACTION_POINTER_UP or s, mid - 240 to y, mid + 240 to y); send(t, MotionEvent.ACTION_UP, mid - 240 to y)
         idle()
         assertEquals(240f, e.zoom, 30f)
+    }
+
+    @Test fun markersAreTappedMovedNamedAndDeleted() {
+        fun marks() = e.project.marks.map { it.us to it.name }
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }; idle()
+        press("Add marker"); assertEquals(listOf(0L to ""), marks()); assertEquals(Sel.None, e.sel)
+        // There is one already
+        press("Add marker"); assertEquals(1, marks().size); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        SystemClock.sleep(700); val y = find("Timeline")!!.top + 30 * d
+        // It snaps to the cut, where others snap to it
+        drag(x(0), y, x(3 * S) - 6 * d); assertEquals(listOf(3 * S to ""), marks())
+        tap(x(3 * S), y); assertEquals(Sel.None, e.sel)
+        drag(x(3 * S), y, x(3 * S), 900); press("Rename"); sees("Save")
+        press("Cancel"); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        scene.onActivity { e.changeMark(e.mark!!.id) { it.copy(us = S, name = "A rather long name") }; e.end(); e.select(Sel.None) }; idle()
+        // Also its name selects it
+        tap(x(S) + 30 * d, y); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        press("Delete"); assertEquals(0, marks().size); assertEquals(Sel.None, e.sel)
     }
 
     @Test fun scrollMovesPlayhead() {
@@ -215,14 +233,14 @@ class TimelineUiTest {
         tap(x(2 * S), clipY); drag(x(3 * S) + 6 * d, clipY, x(3 * S) + 6 * d - 25 * d); assertTrue(e.project.clips[0].outUs < 3 * S); still("clip end")
     }
 
-    @Test fun leftTrimCutsCaptionAndRestores() {
+    @Test fun leftTrimLeavesTheCaption() {
         tap(x(2 * S), clipY)
         val t = SystemClock.uptimeMillis(); val x0 = x(0) - 6 * d; val y = clipY
         send(t, MotionEvent.ACTION_DOWN, x0 to y)
         for (i in 1..10) { send(t, MotionEvent.ACTION_MOVE, x0 + 9 * d * i to y); SystemClock.sleep(16) }
         idle()
         assertEquals(1.5, e.project.clips[0].inUs / 1e6, .05)
-        assertEquals("w2 w3", e.project.captions.items[0].text)
+        assertEquals("w1 w2 w3", e.project.captions.items[0].text)
         for (i in 9 downTo 0) { send(t, MotionEvent.ACTION_MOVE, x0 + 9 * d * i to y); SystemClock.sleep(16) }
         send(t, MotionEvent.ACTION_UP, x0 to y); SystemClock.sleep(500)
         assertEquals("w1 w2 w3", e.project.captions.items[0].text)
@@ -418,8 +436,8 @@ class TimelineUiTest {
             press("Duplicate"); assertEquals("$s", 6, size()); assertNotEquals(s, e.sel); assertEquals(s::class, e.sel::class)
             scene.onActivity { e.undo(); e.select(Sel.None) }; idle()
             hold(x(S), y); press("Delete")
-            // The caption goes with the clip it was spoken over
-            assertEquals("$s", if (s is Sel.OfClip) 3 else 4, size())
+            // Only that: the caption stays without the clip it was spoken in
+            assertEquals("$s", 4, size())
             scene.onActivity { e.undo() }
         }
         // The selected item too

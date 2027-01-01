@@ -38,6 +38,8 @@ data class Project(
     /** The clips of the main video lie where their [Clip.startUs] says. Before 3.0 they always followed one another; [upgraded] places those. */
     val loose: Boolean = false,
     val frame: VideoFrame = VideoFrame(),
+    /** Moments of the timeline itself, in order. */
+    val marks: List<Mark> = emptyList(),
 ) {
     /** End of the main video. */
     val clipsUs: Long get() = clips.maxOfOrNull { it.endUs } ?: 0
@@ -62,6 +64,10 @@ data class Project(
 
     fun mediaIds(): Set<String> = allClips.flatMap { c -> c.masks.mapNotNull { m -> m.matte?.takeIf { it.from == MatteFrom.MEDIA }?.mediaId } + c.mediaId }.toSet() + audio.map { it.mediaId }
 }
+
+/** A moment the user marked. It belongs to no item and nothing but the user moves it. */
+@Serializable
+data class Mark(val id: String = newId(), val us: Long, val name: String = "")
 
 @Serializable
 data class SnapTo(val on: Boolean = true, val cuts: Boolean = true, val scenes: Boolean = true, val beats: Boolean = true)
@@ -317,6 +323,8 @@ data class Caption(
     override val endUs: Long,
     val words: List<Word>,
     val style: CaptionStyle? = null,
+    /** The video it was written from, which takes it along. Null for songs, for what was typed, and before 3.1. */
+    val mediaId: String? = null,
 ) : Timed {
     val text: String get() = words.joinToString(" ") { it.text }
 }

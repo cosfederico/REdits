@@ -22,8 +22,13 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
   keyframes.
 - Choose the app to pick photos and videos with each time, such as your gallery, Google Photos, a cloud drive or the files of the
   phone. What is only in the cloud, or cannot be read in the gallery, is copied into the app.
+- Markers on the timeline. The button beside the timecode marks the playhead, also during playback. Tap a marker to select and
+  move it, or hold it to rename or delete it. Everything you drag snaps to them, and no edit moves them.
 
 ### Changed
+- Captions stay when you delete or trim the video below them.
+- Captions only move along with the video they were written from, and with no other. Those from before this version, from songs, or typed
+  by hand stay where they are. *Captions follow their video* in the settings turns it off.
 - Captions from *Music* and *All* are written from the isolated voice of the songs. What is missing is isolated first, in the same
   job. The songs themselves stay as they are.
 - Captions leave out the notes and remarks like *[Music]* that Whisper writes for music.

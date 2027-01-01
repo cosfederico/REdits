@@ -20,6 +20,7 @@ fun change(a: Project, b: Project): String {
             ?: edits("text", a.texts, b.texts, { it.id }, ::text)
             ?: "Order of texts".takeIf { a.texts != b.texts }
             ?: edits("caption", a.captions.items, b.captions.items, { it.id }, ::caption)
+            ?: edits("marker", a.marks, b.marks, { it.id }) { p, q -> verb("Move", p.us != q.us) + verb("Rename", p.name != q.name) }
             ?: whole(a, b)
     }
 }

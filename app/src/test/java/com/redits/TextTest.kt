@@ -139,7 +139,7 @@ class TextTest {
         val p = Project(name = "p", clips = listOf(Clip("a", "m", 0, 4 * S)), texts = listOf(layer("t", S, 9 * S), layer("s", S, S + 5)))
         assertEquals(9 * S, p.durationUs)
         assertEquals(listOf("t"), p.tidy().texts.map { it.id })
-        assertEquals(p.texts, p.withClips(emptyList(), true).texts)
+        assertEquals(p.texts, p.following(p.copy(clips = emptyList())).texts)
     }
 
     @Test fun swearWordsAreMasked() {
