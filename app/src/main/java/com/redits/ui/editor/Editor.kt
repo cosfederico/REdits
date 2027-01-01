@@ -66,8 +66,8 @@ enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All"
 /** What captions are written from. Of songs it is the isolated voice, whatever part of them plays; alone they are also heard at full volume. */
 fun Project.heard(from: Listen): Project = when (from) {
     Listen.VIDEO -> copy(audio = emptyList(), videoMuted = false)
-    Listen.MUSIC -> eachClip { it.copy(muted = true) }.copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f, gainDb = 0f, fadeInUs = 0, fadeOutUs = 0, keys = it.keys - VOLUME) })
-    Listen.ALL -> copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f) })
+    Listen.MUSIC -> eachClip { it.copy(muted = true) }.copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f, gainDb = 0f, fadeInUs = 0, fadeOutUs = 0, keys = it.keys - SOUND_DIALS) })
+    Listen.ALL -> copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f, keys = it.keys - VOICE) })
 }
 
 /** State and actions of one open project. Main thread only. */
@@ -490,7 +490,7 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Waveform of what is heard of a sound. */
     fun wave(s: Sound): ByteArray? = when (s.part) {
-        Part.ALL -> if (!s.split || !Store.isolated(s)) null else if (s.restDb <= OFF_DB) waves["${s.mediaId}/voice"] else if (s.voiceDb <= OFF_DB) waves["${s.mediaId}/rest"] else null
+        Part.ALL -> if (!s.split || VOICE in s.keys || REST in s.keys || !Store.isolated(s)) null else if (s.restDb <= OFF_DB) waves["${s.mediaId}/voice"] else if (s.voiceDb <= OFF_DB) waves["${s.mediaId}/rest"] else null
         Part.VOICE -> waves["${s.mediaId}/voice"]
         Part.REST -> waves["${s.mediaId}/rest"].takeIf { Store.isolated(s) }
     } ?: waves[s.mediaId]
@@ -508,17 +508,25 @@ class Editor(private val context: Context, saved: Project) {
         )
     }
 
-    /** Level of the [voice] or of the rest of a sound. A part that was left out comes back with it. */
-    fun setLevel(s: Sound, voice: Boolean, db: Float) {
+    /**
+     * Level of the [voice] or of the rest of a sound: as a [whole], else at the playhead when it has keyframes. A part that was
+     * left out comes back with it, and the one that was heard alone keeps its level.
+     */
+    fun setLevel(s: Sound, voice: Boolean, db: Float, whole: Boolean = false) {
         val part = if (s.part != (if (voice) Part.REST else Part.VOICE)) s.part else if (db <= OFF_DB) return else Part.ALL
-        // The one that was heard alone keeps its level, and the other comes in at the new one
-        val v = if (voice) db else s.voiceDb; val r = if (voice) s.restDb else db
-        levels(s.id, part, v, r)
+        fun keys(k: Map<String, List<Key>>, was: Float) = k.louder(db - was, if (voice) VOICE else REST)
+        fun clip(c: Clip) = c.copy(voiceOnly = false, stem = part, voiceDb = if (voice) db else c.voiceDb, restDb = if (voice) c.restDb else db)
+        fun song(a: AudioClip) = a.copy(voiceOnly = false, stem = part, voiceDb = if (voice) db else a.voiceDb, restDb = if (voice) a.restDb else db)
+        live { p ->
+            p.eachClip { c -> if (c.id != s.id) c else if (whole) clip(c).copy(keys = keys(c.keys, if (voice) c.voiceDb else c.restDb)) else c.tuned(spot(c), touch, ::clip) }
+                .copy(audio = p.audio.map { a -> if (a.id != s.id) a else if (whole) song(a).copy(keys = keys(a.keys, if (voice) a.voiceDb else a.restDb)) else a.tuned(spot(a), touch, ::song) })
+        }
     }
 
     private fun levels(id: String, part: Part, voice: Float, rest: Float) = live { p ->
-        p.eachClip { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest) else it }
-            .copy(audio = p.audio.map { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest) else it })
+        fun keys(k: Map<String, List<Key>>) = if (part == Part.ALL) k - VOICE - REST else k
+        p.eachClip { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest, keys = keys(it.keys)) else it }
+            .copy(audio = p.audio.map { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest, keys = keys(it.keys)) else it })
     }
 
     /** Isolates the voice of the selected sound without changing what plays. */

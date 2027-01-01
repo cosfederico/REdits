@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.redits.engine.FramePainter
+import com.redits.data.Store
 import com.redits.model.*
 import com.redits.ui.*
 
@@ -140,8 +141,9 @@ private fun Keyframes(e: Editor) {
     // Always there, so the panel keeps its size from one keyframe to the next
     if (some) Eases(e.keyNow?.ease, rememberClock(), e.keyNow != null) { e.easeKey(it) }
     Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) {
-        // Those that move come first
-        item.dials.sortedBy { it.id !in item.keys }.forEach { d ->
+        // Voice and the rest have to be known first. Those that move come first
+        val split = e.sound?.let { Store.isolated(it) } == true
+        item.dials.filter { split || it.id != VOICE && it.id != REST || it.id in item.keys }.sortedBy { it.id !in item.keys }.forEach { d ->
             val here = e.hasKey(d.id)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(d.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)

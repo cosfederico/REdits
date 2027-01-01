@@ -43,6 +43,10 @@ interface Keyed<T : Keyed<T>> : Timed {
 }
 
 const val VOLUME = "volume"
+const val VOICE = "voice"
+const val REST = "background"
+/** Those of the sound, which are not part of the look of a clip. */
+val SOUND_DIALS = setOf(VOLUME, VOICE, REST)
 const val PLACE = "place"
 const val SCALE = "scale"
 const val TURN = "turn"
@@ -96,7 +100,7 @@ fun <T : Keyed<T>> T.easeKey(id: String, us: Long, ease: Ease): T = with(keys.ma
 /** A sound with the volume [db]. One that changes over time gets louder or quieter as a whole. */
 fun Clip.leveled(db: Float) = copy(gainDb = db, keys = keys.louder(db - gainDb))
 fun AudioClip.leveled(db: Float) = copy(gainDb = db, keys = keys.louder(db - gainDb))
-private fun Map<String, List<Key>>.louder(by: Float) = mapValues { (id, l) -> if (id == VOLUME) l.map { it.copy(at = listOf(it.at[0] + by)) } else l }
+fun Map<String, List<Key>>.louder(by: Float, what: String = VOLUME) = mapValues { (id, l) -> if (id == what) l.map { it.copy(at = listOf(it.at[0] + by)) } else l }
 
 fun Map<String, List<Key>>.shifted(by: Long) = if (by == 0L) this else mapValues { (_, l) -> l.map { it.copy(us = it.us + by) } }
 
@@ -122,6 +126,8 @@ private val clipDials: List<Dial<Clip>> = listOf(
     dial("threshold", "Threshold", { it.adjust.threshold }) { c, v -> c.copy(adjust = c.adjust.copy(threshold = v)) },
     dial("detail", "Detail", { it.adjust.detail }) { c, v -> c.copy(adjust = c.adjust.copy(detail = v)) },
     dial(VOLUME, "Volume", { it.gainDb }) { c, v -> c.copy(gainDb = v) },
+    dial(VOICE, "Voice", { it.voiceDb }) { c, v -> c.copy(voiceDb = v) },
+    dial(REST, "Background", { it.restDb }) { c, v -> c.copy(restDb = v) },
 )
 
 /** Name of the [Dial] of a mask for what it does, like "size". */
@@ -159,7 +165,11 @@ private fun maskDials(n: Int, a: Mask): List<Dial<Clip>> {
 
 val Clip.allDials: List<Dial<Clip>> get() = if (masks.isEmpty()) clipDials else clipDials + masks.flatMapIndexed { i, m -> maskDials(i + 1, m) }
 
-val songDials: List<Dial<AudioClip>> = listOf(dial(VOLUME, "Volume", { it.gainDb }) { a, v -> a.copy(gainDb = v) })
+val songDials: List<Dial<AudioClip>> = listOf(
+    dial(VOLUME, "Volume", { it.gainDb }) { a, v -> a.copy(gainDb = v) },
+    dial(VOICE, "Voice", { it.voiceDb }) { a, v -> a.copy(voiceDb = v) },
+    dial(REST, "Music", { it.restDb }) { a, v -> a.copy(restDb = v) },
+)
 
 /** Words with a look of their own go along, as when the style is changed by hand. */
 private fun style(id: String, label: String, get: (CaptionStyle) -> List<Float>, set: (CaptionStyle, List<Float>) -> CaptionStyle) = Dial<TextLayer>(id, label, { get(it.style) }) { t, v -> t.restyle(emptySet()) { set(it, v) } }

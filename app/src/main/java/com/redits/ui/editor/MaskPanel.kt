@@ -313,7 +313,7 @@ private fun Mattes(e: Editor, c: Clip, a: Mask?) {
 
 /** A picture to take a color from, by a tap or while the finger moves over it. */
 @Composable
-private fun Dropper(b: ImageBitmap, pick: (Int) -> Unit, done: () -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+private fun Dropper(b: ImageBitmap, pick: (Int) -> Unit, done: () -> Unit) = Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), Alignment.Center) {
     var spot by remember { mutableStateOf<Offset?>(null) }
     Canvas(Modifier.height(130.dp).aspectRatio(b.width / b.height.toFloat()).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = "Pick a color" }.pointerInput(b) {
         val pixels = b.asAndroidBitmap()
@@ -333,5 +333,4 @@ private fun Dropper(b: ImageBitmap, pick: (Int) -> Unit, done: () -> Unit) = Col
         drawImage(b, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
         spot?.let { o -> Offset(o.x * size.width, o.y * size.height).let { drawCircle(Color.Black, 10.dp.toPx(), it, style = Stroke(4.dp.toPx())); drawCircle(Color.White, 10.dp.toPx(), it, style = Stroke(2.dp.toPx())) } }
     }
-    Text("Tap the picture to take a color from it", color = Tone.Dim, style = MaterialTheme.typography.labelMedium)
 }

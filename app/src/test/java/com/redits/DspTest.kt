@@ -226,6 +226,19 @@ class DspTest {
         assertArrayEquals(mix(kept.copy(voiceDb = -9f), Mixer { _, v -> if (v) voice else pcm }), mix(kept.copy(voiceDb = -9f)), 0f)
     }
 
+    @Test fun levelsOfVoiceAndRestFollowTheirKeyframes() {
+        val pcm = tone(); val voice = Pcm(constant(RATE * 6, 4000)); val mixer = Mixer { _, v -> if (v) voice else pcm }
+        // The voice rises from off to 0 dB over the second that is listened to, while the rest stays at -6 dB
+        val a = AudioClip("a", "s", 0, 0, 3_000_000, restDb = -6f, keys = mapOf(VOICE to listOf(Key(0, listOf(-40f)), Key(1_000_000, listOf(0f)))))
+        fun mix(a: AudioClip, at: Long) = FloatArray(960).also { mixer.mix(Project(name = "p", audio = listOf(a)), at, 480, it) }
+        for (b in listOf(a, a.copy(keepPitch = true, speed = .75f), a.copy(speed = .75f))) for ((at, db) in listOf(0L to -40f, 24_000L to -20f, 60_000L to 0f)) {
+            val still = b.copy(keys = emptyMap(), voiceDb = db)
+            val x = mix(b, at); val y = mix(still, at); assertTrue("$at", x.indices.all { abs(x[it] - y[it]) < 4e-3f })
+            assertTrue(mix(b.copy(stem = Part.VOICE), at).let { v -> v.indices.all { abs(v[it] - 4000 / 32768f * dbToGain(db)) < 4e-3f } })
+        }
+        assertEquals("Only the sound itself, not the look", setOf(VOICE), Clip("x", "m", 0, 9, keys = a.keys).look(Clip("y", "m", 0, 9, keys = mapOf(REST to a.keys.getValue(VOICE)))).keys.keys)
+    }
+
     @Test fun mutedVideoRowLeavesTheMusic() {
         val pcm = tone()
         fun peak(p: Project) = FloatArray(9600).also { Mixer { _, _ -> pcm }.mix(p, 4800, 4800, it) }.max()

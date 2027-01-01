@@ -96,7 +96,10 @@ class TimelineUiTest {
         send(t, MotionEvent.ACTION_UP, x1 to y1); SystemClock.sleep(700); inst.waitForIdleSync()
     }
 
-    private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); inst.waitForIdleSync() }
+    private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); idle() }
+
+    /** Samples that play can keep a slow device from ever being idle. */
+    private fun idle() { val done = java.util.concurrent.CountDownLatch(1); inst.waitForIdle { done.countDown() }; done.await(2, java.util.concurrent.TimeUnit.SECONDS) }
 
     /** Where something with this text or description is on screen, null when it is not there. */
     private fun find(label: String): android.graphics.Rect? {
@@ -780,6 +783,12 @@ class TimelineUiTest {
             on { e.setLevel(e.sound!!, true, OFF_DB); e.play(Part.REST) }; on { e.play(Part.VOICE) }; assertEquals("It is not silent", listOf(Part.VOICE, 0f, 0f), heard())
             on { e.setLevel(e.sound!!, false, -12f); e.open(Panel.VOICE) }; sees("Run again"); sees("-12.0 dB")
             press("Original"); assertEquals(listOf(Part.ALL, 0f, 0f), heard())
+            // Keyframes: the fader works at the playhead, in the levels it moves all of them
+            on { e.player.seek(S); e.toggleKey(VOICE); e.player.seek(2 * S); e.setLevel(e.sound!!, true, -10f) }
+            fun keys() = e.project.audio[0].keys[VOICE]?.map { it.us to it.at[0] }
+            assertEquals(listOf(S to 0f, 2 * S to -10f), keys()); assertEquals(-10f, e.soundNow!!.voiceDb)
+            on { e.setLevel(e.project.audio[0], true, e.project.audio[0].voiceDb - 5f, whole = true) }; assertEquals(listOf(S to -5f, 2 * S to -15f), keys())
+            press("Original"); assertNull(keys())
         }
     }
 

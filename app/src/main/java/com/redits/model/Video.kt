@@ -76,7 +76,7 @@ fun Project.eachClip(f: (Clip) -> Clip): Project = copy(clips = clips.map(f), ov
 
 /** Everything about the picture as in [o]. */
 fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks.shifted(inUs - o.inUs), move = o.move,
-    keys = (o.keys - VOLUME).shifted(inUs - o.inUs) + keys.filterKeys { it == VOLUME })
+    keys = (o.keys - SOUND_DIALS).shifted(inUs - o.inUs) + keys.filterKeys { it in SOUND_DIALS })
 
 /**
  * The clip with the file [m] in the place of [old], as long as before if that is long enough. The same footage goes on where it

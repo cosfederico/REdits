@@ -18,7 +18,8 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - Other pictures as masks: a photo or video from your phone, or another video track of the timeline, which can be hidden. A
   video that is shorter than the clip starts over.
 - *Voice* and *Background* or *Music* have a fader each once a clip or a song is split, in *Voice*, *Volume* and the levels of
-  the whole project. *Split* does that without changing what plays, and *Original* puts both back.
+  the whole project. *Split* does that without changing what plays, and *Original* puts both back. Both can have
+  keyframes.
 
 ### Changed
 - Captions from *Music* and *All* are written from the isolated voice of the songs. What is missing is isolated first, in the same

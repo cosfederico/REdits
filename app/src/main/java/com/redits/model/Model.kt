@@ -112,7 +112,7 @@ interface Sound {
     val voiceLevel: Float get() = if (part == Part.REST) OFF_DB else voiceDb
     val restLevel: Float get() = if (part == Part.VOICE) OFF_DB else restDb
     /** Whether the sound is needed in two parts. */
-    val split: Boolean get() = part != Part.ALL || voiceDb != 0f || restDb != 0f
+    val split: Boolean get() = part != Part.ALL || voiceDb != 0f || restDb != 0f || VOICE in keys || REST in keys
     val keys: Map<String, List<Key>>
     val durationUs: Long get() = outUs - inUs
 }
