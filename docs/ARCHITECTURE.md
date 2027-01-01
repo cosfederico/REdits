@@ -148,7 +148,8 @@ A scan of each imported video builds the filmstrip and compares every frame with
 stands out from its neighbours, which keeps fast motion from counting.
 
 Songs are analysed with spectral flux for transients and with dynamic programming for the beat. Transients keep their
-strength, and the sensitivity slider is a threshold on it.
+strength, and the sensitivity slider is a threshold on it. With `musicOnly` the isolated voice is subtracted first. Those results are
+kept next to the others in the `Media`, and dropped whenever more of the voice is isolated.
 
 ## Captions
 

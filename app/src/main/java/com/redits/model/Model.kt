@@ -200,6 +200,8 @@ data class AudioClip(
     override val voiceDb: Float = 0f,
     override val restDb: Float = 0f,
     override val keepPitch: Boolean = false,
+    /** Peaks and beats are those of the music without its voice, once that is isolated. */
+    val musicOnly: Boolean = false,
     /** In played time, like [inUs]. */
     override val keys: Map<String, List<Key>> = emptyMap(),
 ) : Sound, Keyed<AudioClip> {
@@ -384,6 +386,9 @@ data class Media(
     val scenes: List<Long>? = null,
     val peaks: List<Peak>? = null,
     val beats: List<Long> = emptyList(),
+    /** The same without the voice. Null until a project needs them, and again when more of the voice is isolated. */
+    val musicPeaks: List<Peak>? = null,
+    val musicBeats: List<Long> = emptyList(),
     /** Set by 1.0.0, which always isolated the whole file. */
     val hasVoice: Boolean = false,
     /** Parts of voice.pcm that hold the isolated voice; the rest is still the original sound. */

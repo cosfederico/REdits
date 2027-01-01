@@ -232,12 +232,14 @@ fun writeWave(id: String, pcm: String, wave: String, minus: String? = null) {
     Store.mediaFile(id, wave).writeBytes(out)
 }
 
-fun findBeats(id: String) {
+fun findBeats(id: String, musicOnly: Boolean = false) {
     val pcm = Store.pcm(id, false) ?: return
-    val env = onsetEnvelope(pcm.frames, pcm::mono)
+    val parts = Store.media.value[id]?.voice.orEmpty()
+    val env = onsetEnvelope(pcm.frames, if (musicOnly) pcm.without(Store.pcm(id, true) ?: return, parts) else pcm::mono)
     val peaks = pickPeaks(env)
     val beats = trackBeats(env)
-    Store.updateMedia(id) { it.copy(peaks = peaks, beats = beats) }
+    // More of the voice may have been isolated meanwhile
+    Store.updateMedia(id) { if (!musicOnly) it.copy(peaks = peaks, beats = beats) else if (it.voice == parts) it.copy(musicPeaks = peaks, musicBeats = beats) else it }
 }
 
 // ---- Picture

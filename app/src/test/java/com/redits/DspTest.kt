@@ -51,6 +51,21 @@ class DspTest {
 
     private fun env(x: FloatArray) = onsetEnvelope(x.size.toLong()) { f, o -> for (i in o.indices) o[i] = x.getOrElse((f + i).toInt()) { 0f } }
 
+    private fun file(s: ShortArray) = java.io.File.createTempFile("pcm", ".pcm").apply { deleteOnExit(); writeBytes(java.nio.ByteBuffer.allocate(s.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN).also { b -> s.forEach(b::putShort) }.array()) }
+
+    @Test fun peaksOfTheMusicLeaveOutTheVoice() {
+        fun pcm(vararg at: Double) = ShortArray(RATE * 4 * 2).let { s -> val r = Random(3); at.forEach { t -> for (i in 0 until 4000) { val v = ((r.nextFloat() - .5f) * 20_000 * exp(-i / 700f)).toInt().toShort(); val f = (t * RATE).toInt() + i; s[f * 2] = v; s[f * 2 + 1] = v } }; s }
+        val voice = pcm(1.5, 2.5); val music = pcm(1.0, 2.0, 3.0)
+        val all = Pcm(file(ShortArray(voice.size) { (voice[it] + music[it]).toShort() })); val own = Pcm(file(voice))
+        fun found(vararg parts: Span) = pickPeaks(onsetEnvelope(all.frames, all.without(own, parts.toList()))).filter { it.strength > .5f }.map { (it.us / 1e5).roundToInt() }
+        assertEquals(listOf(10, 20, 30), found(Span(0, 4_000_000)))
+        // Only known up to here
+        assertEquals(listOf(10, 20, 25, 30), found(Span(0, 2_200_000))); assertEquals(5, found().size)
+        val m = Media("m", "", "", false, 4_000_000, peaks = listOf(Peak(1, 1f)), beats = listOf(2)); val a = AudioClip("a", "m", 0, 0, 9); val b = m.copy(musicPeaks = listOf(Peak(3, 1f)), musicBeats = listOf(4))
+        assertEquals(listOf(listOf(1L), listOf(1L), listOf(3L)), listOf(a.beatTimes(b), a.copy(musicOnly = true).beatTimes(m), a.copy(musicOnly = true).beatTimes(b)))
+        assertEquals(listOf(4L), a.copy(musicOnly = true, markers = MarkerMode.BEATS).beatTimes(b))
+    }
+
     @Test fun transientsLandOnClicks() {
         val (x, times) = clicks(97.0, 12)
         val peaks = pickPeaks(env(x)).filter { it.strength > .5f }

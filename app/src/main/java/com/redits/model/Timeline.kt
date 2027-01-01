@@ -135,8 +135,8 @@ fun Project.duplicate(c: Caption): Pair<Project, Caption>? {
 
 fun AudioClip.beatTimes(media: Media): List<Long> = when (markers) {
     MarkerMode.OFF -> emptyList()
-    MarkerMode.BEATS -> media.beats
-    MarkerMode.PEAKS -> media.peaks.orEmpty().filter { it.strength >= 1f - sensitivity }.map { it.us }
+    MarkerMode.BEATS -> if (musicOnly && media.musicPeaks != null) media.musicBeats else media.beats
+    MarkerMode.PEAKS -> (media.musicPeaks.takeIf { musicOnly } ?: media.peaks.orEmpty()).filter { it.strength >= 1f - sensitivity }.map { it.us }
 }.map(::fromFile).filter { it in inUs until outUs }.map { it - inUs + startUs }
 
 fun Project.markers(media: Map<String, Media>, to: SnapTo = snap): List<Marker> = buildList {

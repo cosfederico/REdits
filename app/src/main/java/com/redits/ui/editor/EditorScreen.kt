@@ -228,7 +228,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
 @Composable
 private fun SyncAll(on: Boolean, change: (Boolean) -> Unit) {
     Text("Sync all", Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)
-    Toggle(on, change)
+    Toggle(on, change = change)
 }
 
 private val Panel.title get() = when (this) {

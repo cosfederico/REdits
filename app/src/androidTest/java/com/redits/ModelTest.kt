@@ -104,6 +104,12 @@ class ModelTest {
             fun mix(p: Part) = FloatArray(96_000).also { Mixer(Store::isolated, Store::pcm).mix(Project(name = "t", audio = listOf(sound.copy(stem = p))), 48_000, 48_000, it) }
             val all = mix(Part.ALL); val one = mix(Part.VOICE); val rest = mix(Part.REST)
             assertTrue(all.indices.all { kotlin.math.abs(all[it] - one[it] - rest[it]) < 1e-5 }); assertTrue(rest.any { it > .02f })
+            // Peaks of the music alone, found again when more of the voice is known
+            fun peaks() = Store.media.value.getValue(m.id).musicPeaks
+            assertNull(peaks()); inst.runOnMainSync { e.updateAudio { it.copy(musicOnly = true) }; e.end() }
+            until("peaks") { peaks() != null }
+            inst.runOnMainSync { e.updateAudio { it.copy(inUs = 0) }; e.end() }
+            until("more voice") { voice().missing(Span(0, 8_000_000)).isEmpty() }; until("peaks again") { Jobs.running.value.isEmpty() && peaks() != null }
         } finally {
             inst.runOnMainSync { e.close(); Store.deleteProject("test-voice-ui") }
             Store.setSettings { before }

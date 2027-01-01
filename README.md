@@ -308,6 +308,7 @@ a single 11 second mix of speech and music that started at 1.8 dB, so expect oth
   are sample peaks.
 - The meter covers -48 to 0 dBFS: green up to -12, amber up to -3, red above.
 - Transients come from spectral flux. The sensitivity slider decides how many of them become markers.
+  With the voice isolated, they can be found in the music alone.
 
 ### Sync
 

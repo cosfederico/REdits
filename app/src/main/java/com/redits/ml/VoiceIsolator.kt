@@ -73,7 +73,7 @@ object VoiceIsolator {
                 // Before the media update, which makes the editor reload it
                 writeWave(mediaId, "voice.pcm", "voice.bin")
                 writeWave(mediaId, "audio.pcm", "rest.bin", minus = "voice.pcm")
-                Store.updateMedia(mediaId) { it.copy(voiced = it.voice.with(Span(
+                Store.updateMedia(mediaId) { it.copy(musicPeaks = null, voiced = it.voice.with(Span(
                     if (a == 0L) 0 else framesToUs(a + BLEND), if (b == src.frames) maxOf(it.durationUs, framesToUs(b)) else framesToUs(b - BLEND),
                 ))) }
             }

@@ -15,6 +15,7 @@ import com.redits.audio.levelGains
 import com.redits.caption.CaptionPainter
 import com.redits.data.Finder
 import com.redits.data.Importer
+import com.redits.data.findBeats
 import com.redits.data.Store
 import com.redits.data.Strip
 import com.redits.data.writeWave
@@ -105,6 +106,8 @@ class Editor(private val context: Context, saved: Project) {
     /** Songs on their way, with the one in the timeline they are for if there is one. */
     private val waiting = mutableMapOf<String, String?>()
     private val tried = mutableSetOf<Pair<String, Span>>()
+    /** Songs whose music was looked at for beats, and how old their voice was. */
+    private val detected = mutableMapOf<String, Long>()
     private var voices = emptyMap<String, List<Span>>()
     /** The files that [strips] and [waves] were made from. */
     private var files = emptyMap<String, String?>()
@@ -582,12 +585,19 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Longer trims can reach sound that was never isolated; that part is added on its own, once. */
     private fun extendVoice() {
-        (project.allClips + project.audio).filter { it.split }.groupBy { it.mediaId }.forEach { (id, l) ->
+        (project.allClips + project.audio).filter { it.split || it is AudioClip && it.musicOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
             // A song on its way back has its sound before it is saved
             val have = Store.media.value[id]?.takeIf { !it.deleted }?.voice ?: return@forEach
             val parts = l.flatMap { have.missing(it.heard) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
             if (parts.isNotEmpty()) isolate(id, parts)
+        }
+        project.audio.filter { it.musicOnly && it.markers != MarkerMode.OFF }.map { it.mediaId }.distinct().forEach { id ->
+            val m = Store.media.value[id] ?: return@forEach
+            val voice = Store.mediaFile(id, "voice.pcm")
+            if (m.deleted || m.musicPeaks != null || m.voice.isEmpty() || "voice:$id" in Jobs.running.value || "beats:$id" in Jobs.running.value || !voice.isFile) return@forEach
+            // Once for each state of the voice, also when it fails
+            if (detected.put(id, voice.lastModified()) != voice.lastModified()) Jobs.start("beats:$id", "Beats", Lane.MEDIA, m.name) { findBeats(id, true) }
         }
     }
 

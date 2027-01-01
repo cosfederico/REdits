@@ -274,20 +274,20 @@ private fun BeatsPanel(e: Editor) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Chips(listOf(MarkerMode.PEAKS to "Peaks", MarkerMode.BEATS to "Beats", MarkerMode.OFF to "Off"), a.markers) { v -> e.updateAudio { it.copy(markers = v) }; e.end() }
         if (a.markers == MarkerMode.PEAKS) SlideRow("Sensitivity", a.sensitivity, 0.02f..1f, pct(a.sensitivity), done = e::end) { v -> e.updateAudio { it.copy(sensitivity = v) } }
+        // Needs the voice to leave out
+        val media by Store.media.collectAsState()
+        SwitchRow("Music only", a.musicOnly, enabled = a.markers != MarkerMode.OFF && (a.musicOnly || remember(media, a) { Store.isolated(a) })) { v -> e.updateAudio { it.copy(musicOnly = v) }; e.end() }
     }
 }
 
+/** The item itself is pulled in the timeline; here is only where it starts now. */
 @Composable
 private fun SlidePanel(e: Editor) {
-    e.clip?.let { c ->
-        val length = Store.media.value[c.mediaId]?.durationUs ?: return
-        SlideRow("Video start", c.inUs / 1e6f, 0f..(length - c.durationUs).coerceAtLeast(1) / 1e6f, clock(c.inUs), done = e::end) { v -> e.changeClip(c.id) { it.slide((v * 1e6).toLong() - it.inUs, length) } }
-        return
+    val (name, us) = e.clip?.let { "Video start" to it.inUs } ?: e.audio?.let { "Song start" to it.toFile(it.inUs) } ?: return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text("${clock(us)}.${us / 100_000 % 10}", color = Tone.Dim, style = MaterialTheme.typography.bodyLarge)
     }
-    val a = e.audio ?: return
-    val length = Store.media.value[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: return
-    val room = (length - a.durationUs).coerceAtLeast(1)
-    SlideRow("Song start", a.inUs / 1e6f, 0f..room / 1e6f, clock(a.toFile(a.inUs)), done = e::end) { v -> e.updateAudio { it.slide((v * 1e6).toLong() - it.inUs, length) } }
 }
 
 /** Loudness and peak as they come out after [gainDb]. */

@@ -262,17 +262,17 @@ fun SlideRow(
 }
 
 @Composable
-fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, mark: String? = null, change: (Boolean) -> Unit) = Row(
-    modifier.fillMaxWidth().clickable(role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
+fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, mark: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) = Row(
+    modifier.fillMaxWidth().alpha(if (enabled) 1f else .3f).clickable(enabled, role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     if (mark != null) Text(mark, Modifier.width(36.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-    Toggle(on, change)
+    Toggle(on, enabled, change)
 }
 
 @Composable
-fun Toggle(on: Boolean, change: (Boolean) -> Unit) = Switch(
-    on, change,
+fun Toggle(on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) = Switch(
+    on, change, enabled = enabled,
     colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Tone.Raised, uncheckedThumbColor = Tone.Dim, uncheckedBorderColor = Tone.Line),
 )
 

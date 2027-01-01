@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -406,14 +408,14 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
                 when {
                     // Another part of the footage in the same place
-                    h is Hit.OnClip && h.edge == 0 && h.id == e.clip?.id && e.panel == Panel.SLIDE -> {
+                    h is Hit.OnClip && h.id == e.clip?.id && e.panel == Panel.SLIDE -> {
                         val q = p0.placed().first { it.clip.id == h.id }
                         val m = media[q.clip.mediaId]
                         val scenes = if (p0.snap.scenes) m?.scenes.orEmpty() else emptyList()
                         val own = scenes.map { q.zeroUs + it }.toSet()
                         val marks = fixed.filter { it.kind != MarkerKind.SCENE || it.us !in own }
                         val from = usAt(start.x)
-                        if (moves(start, h)) {
+                        if (beyondSlop(start) == true) {
                             drag(start.x, scroll = false) { x ->
                                 val free = q.clip.slide(-(usAt(x) - from).toLong(), m?.durationUs ?: q.clip.outUs)
                                 val fit = stick(align(marks, scenes.filter { it > free.inUs && it < free.outUs }.map { q.startUs + it - free.inUs }, 5))
@@ -474,10 +476,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
                     h is Hit.OnAudio && h.id == e.audio?.id -> {
                         val a = e.audio!!
+                        val sliding = e.panel == Panel.SLIDE
                         val length = media[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: a.outUs
                         val own = media[a.mediaId]?.let(a::beatTimes).orEmpty().toSet()
                         val marks = fixed.filter { it.kind != MarkerKind.BEAT || it.us !in own }
-                        if (h.edge != 0) {
+                        if (h.edge != 0 && !sliding) {
                             val grab = usAt(start.x) - if (h.edge < 0) a.startUs else a.endUs
                             drag(start.x) { x ->
                                 val t = snap(usAt(x) - grab, if (h.edge > 0) fixed else marks)
@@ -489,22 +492,22 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                             release()
                             return@awaitEachGesture
                         }
-                        if (moves(start, h)) {
+                        if (if (sliding) beyondSlop(start) == true else moves(start, h)) {
                             val from = usAt(start.x)
                             val (beats, cuts) = marks.partition { it.kind == MarkerKind.BEAT }
                             fun times(q: AudioClip) = if (p0.snap.beats) media[q.mediaId]?.let(q::beatTimes).orEmpty() else emptyList()
                             // Cuts and the playhead pull stronger than the beats of other songs, which are everywhere
                             fun inside(q: AudioClip) = times(q).let { t -> align(cuts, t, 5) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), t, 5) ?: align(beats, t, 3) }
-                            drag(start.x, scroll = e.panel != Panel.SLIDE) { x ->
+                            drag(start.x, scroll = !sliding) { x ->
                                 val moved = (usAt(x) - from).toLong()
-                                val free = if (e.panel == Panel.SLIDE) a.slide(-moved, length) else a.copy(startUs = max(0L, a.startUs + moved))
+                                val free = if (sliding) a.slide(-moved, length) else a.copy(startUs = max(0L, a.startUs + moved))
                                 val ends = listOf(free.startUs, free.endUs)
                                 val fit = stick(
-                                    if (e.panel == Panel.SLIDE) inside(free)
+                                    if (sliding) inside(free)
                                     else align(marks, ends, 9) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), ends, 9) ?: inside(free),
                                 )
                                 e.updateAudio {
-                                    if (e.panel == Panel.SLIDE) free.slide(-(fit?.shift ?: 0), length)
+                                    if (sliding) free.slide(-(fit?.shift ?: 0), length)
                                     else free.copy(startUs = max(0L, if (fit != null) free.startUs + fit.shift else p0.toFrame(free.startUs)))
                                 }
                             }
@@ -765,6 +768,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                 list.forEach { a -> (e.key == k.id to a.us).let { on -> diamond(px((a.us + item.originUs).toDouble()), y, (if (on) 8 else 6) * d, if (on) Tone.Scene else Color.White, d) } }
             } }
 
+            // Only the inside of this one moves now
+            if (e.panel == Panel.SLIDE) (e.audio?.let { Triple(it.startUs to it.endUs, r.lane(lanes(p.audio).getValue(it.id)), r.laneH) } ?: e.clip?.let { c -> Triple(c.startUs to c.endUs, videoRows(p, r).first { it.first == e.track }.third, r.clipH) })?.let { (at, top, h) ->
+                sliding(px(at.first.toDouble()), px(at.second.toDouble()), top, h, r.ruler, d)
+            }
+
             // Where ends would look for something to snap to, and what they would take
             if (e.panel == Panel.SNAP) {
                 val (top, h) = e.text?.let { r.text(textRows(p.texts).getValue(it.id)) to r.textH } ?: e.audio?.let { r.lane(lanes(p.audio).getValue(it.id)) to r.laneH } ?: e.track?.let { t -> videoRows(p, r).first { it.first == t }.third to r.clipH } ?: (r.capTop to r.capH)
@@ -809,6 +817,8 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
         }
     }
     val p = e.project
+    // They would lie under the arrows, and other rows are not what this is about
+    if (e.panel == Panel.SLIDE) return@Box
     @Composable
     fun Switch(row: String, sees: Boolean, on: Boolean, top: (Rows) -> Float, tall: Int, change: (Project) -> Project) = IconBtn(
         if (sees) (if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) else if (on) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
@@ -923,6 +933,20 @@ private fun DrawScope.frame(l: Float, q: Float, top: Float, h: Float, d: Float) 
     drawRoundRect(Color.White, Offset(q - 3 * d, top), Size(bar + 3 * d, h), CornerRadius(6 * d))
     drawRect(Color.White, Offset(l, top), Size(q - l, h), style = Stroke(2 * d))
     for (x in listOf(l - bar / 2, q + bar / 2)) drawLine(Color.Black, Offset(x, top + h * .32f), Offset(x, top + h * .68f), 2 * d)
+}
+
+/** Arrows on both sides of an item whose inside can be pulled, in sight also when its ends are not. Everything else is dimmed. */
+private fun DrawScope.sliding(l: Float, q: Float, top: Float, h: Float, from: Float, d: Float) {
+    clipRect(l, top, q, top + h, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .6f), Offset(0f, from), Size(size.width, size.height - from)) }
+    if (q < 0 || l > size.width) return
+    drawRect(Tone.Scene.copy(alpha = .16f), Offset(l, top), Size(q - l, h))
+    drawRect(Tone.Scene, Offset(l, top), Size(q - l, h), style = Stroke(2.5f * d))
+    val w = 24 * d
+    for ((x, by) in listOf(max(l - w, 0f) to -1, min(q, size.width - w) to 1)) {
+        drawRoundRect(Tone.Scene, Offset(x, top - d), Size(w, h + 2 * d), CornerRadius(7 * d))
+        val c = Offset(x + w / 2, top + h / 2)
+        drawPath(Path().apply { moveTo(c.x - 3 * d * by, c.y - 7 * d); lineTo(c.x + 4 * d * by, c.y); lineTo(c.x - 3 * d * by, c.y + 7 * d) }, Color.Black, style = Stroke(3 * d, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }
 
 /** Marks an item whose file is missing. The sign stays in sight for as long as the item is. */

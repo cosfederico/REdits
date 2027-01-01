@@ -25,8 +25,11 @@ Versions follow [semantic versioning](https://semver.org). Every version is on t
 - Markers on the timeline. The button beside the timecode marks the playhead, also during playback. Tap a marker to select and
   move it, or hold it to rename or delete it. *Previous* and
   *Next* go from one to another. Everything you drag snaps to them, and no edit moves them.
+- *Music only* in *Beats* finds the peaks and beats of a song without its voice, once that is isolated.
 
 ### Changed
+- *Slide* has no slider any more: pull the clip or song itself. Arrows at its ends and a bright frame show that only its inside moves,
+  until you close the panel.
 - Fades of the sound show in the timeline: what they take away is darker, above the curve you hear.
 - Captions stay when you delete or trim the video below them.
 - Captions only move along with the video they were written from, and with no other. Those from before this version, from songs, or typed

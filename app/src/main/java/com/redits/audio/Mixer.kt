@@ -1,5 +1,6 @@
 package com.redits.audio
 
+import com.redits.model.Span
 import com.redits.model.Fade
 import com.redits.model.OFF_DB
 import com.redits.model.REST
@@ -39,6 +40,17 @@ class Pcm(file: File) {
             val k = g * fade.at((t + i).toDouble())
             out[o + i * 2] += tmp[i * 2] * k
             out[o + i * 2 + 1] += tmp[i * 2 + 1] * k
+        }
+    }
+
+    /** Like [mono], without the [voice] in those [parts] where that was isolated. Elsewhere it is the whole sound. */
+    fun without(voice: Pcm, parts: List<Span>): (Long, FloatArray) -> Unit {
+        val spans = parts.map { usToFrames(it.from) to usToFrames(it.to) }
+        var tmp = FloatArray(0)
+        return { first, out ->
+            if (tmp.size != out.size) tmp = FloatArray(out.size)
+            mono(first, out); voice.mono(first, tmp)
+            spans.forEach { (a, b) -> for (i in maxOf(0L, a - first).toInt() until minOf(out.size.toLong(), b - first).toInt()) out[i] -= tmp[i] }
         }
     }
 

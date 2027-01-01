@@ -199,6 +199,10 @@ class TimelineUiTest {
         drag(x(S), songY, x(S) + .17f * 60 * d)
         val a = e.project.audio[0]
         assertEquals(0, a.startUs); assertEquals(300_000, a.inUs); assertEquals(2_300_000, a.outUs)
+        // Its ends do not trim here, a tap does not end it, and after it the song moves again
+        drag(x(2 * S) + 6 * d, songY, x(2 * S) - 54 * d); e.project.audio[0].let { assertEquals(0, it.startUs); assertEquals(2 * S, it.durationUs); assertTrue(it.inUs > S) }
+        tap(x(S), songY); assertEquals(Panel.SLIDE, e.panel)
+        scene.onActivity { e.open(null) }; drag(x(S), songY, x(S) + 60 * d); assertTrue(e.project.audio[0].startUs > S / 2)
     }
 
     @Test fun cutInsideTrimmedClipMeetsBeat() {
