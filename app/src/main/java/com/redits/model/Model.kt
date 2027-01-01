@@ -60,7 +60,7 @@ data class Project(
     val frameUs: Long get() = frameToUs(1)
     val frameCount: Long get() = (durationUs * fps / 1_000_000.0).roundToLong().coerceAtLeast(1)
 
-    fun mediaIds(): Set<String> = allClips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
+    fun mediaIds(): Set<String> = allClips.flatMap { c -> c.masks.mapNotNull { m -> m.matte?.takeIf { it.from == MatteFrom.MEDIA }?.mediaId } + c.mediaId }.toSet() + audio.map { it.mediaId }
 }
 
 @Serializable

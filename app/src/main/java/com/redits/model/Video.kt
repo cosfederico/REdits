@@ -37,7 +37,10 @@ val Project.tracks: List<VideoTrack> get() = listOf(VideoTrack(MAIN, clips, vide
 /** Puts [l] in place of all tracks. The first one is the main video, and the one that was hands its id over to it. */
 fun Project.withTracks(l: List<VideoTrack>): Project {
     val first = l[0]
-    return copy(clips = first.clips, videoSync = first.syncAll, videoMuted = first.muted, videoHidden = first.hidden, overlays = l.drop(1).map { if (it.id == MAIN) it.copy(id = first.id) else it })
+    // Masks go on using the track they were made with
+    fun new(id: String?) = if (id == MAIN) first.id else if (id == first.id) MAIN else id
+    val p = copy(clips = first.clips, videoSync = first.syncAll, videoMuted = first.muted, videoHidden = first.hidden, overlays = l.drop(1).map { if (it.id == MAIN) it.copy(id = first.id) else it })
+    return if (first.id == MAIN || allClips.none { c -> c.masks.any { it.matte?.track != null } }) p else p.eachClip { c -> c.copy(masks = c.masks.map { m -> m.copy(matte = m.matte?.let { it.copy(track = new(it.track)) }) }) }
 }
 
 /** The clips of all tracks, back to front. */
@@ -72,7 +75,7 @@ fun Project.onTrack(track: String, f: (List<Clip>) -> List<Clip>): Project {
 fun Project.eachClip(f: (Clip) -> Clip): Project = copy(clips = clips.map(f), overlays = overlays.map { it.copy(clips = it.clips.map(f)) })
 
 /** Everything about the picture as in [o]. */
-fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks, move = o.move,
+fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks.shifted(inUs - o.inUs), move = o.move,
     keys = (o.keys - VOLUME).shifted(inUs - o.inUs) + keys.filterKeys { it == VOLUME })
 
 /**
@@ -81,7 +84,7 @@ fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scal
  */
 fun Clip.over(m: Media, old: Media?): Clip {
     val from = if (old != null && m.like(old)) inUs.coerceIn(0, maxOf(0, m.durationUs - durationUs)) else if (m.isImage) IMAGE_US / 2 else 0
-    return copy(mediaId = m.id, inUs = from, outUs = minOf(from + durationUs, m.durationUs), keys = keys.shifted(from - inUs))
+    return copy(mediaId = m.id, inUs = from, outUs = minOf(from + durationUs, m.durationUs), keys = keys.shifted(from - inUs), masks = masks.shifted(from - inUs))
 }
 
 /** Changes a clip. On a synced track all others then look like it. */

@@ -97,14 +97,17 @@ private val COLD = listOf(Color(0xFF6FC3FF), Color(0xFF1C2B5E))
 
 /** A small picture of [c] at [us] of its file, the one in the timeline. */
 @Composable
-private fun Editor.still(c: Clip?, us: Long): ImageBitmap? {
-    val s = c?.let { strips[it.mediaId] } ?: return null
+fun Editor.still(c: Clip?, us: Long): ImageBitmap? = still(c?.mediaId, us)
+
+@Composable
+fun Editor.still(media: String?, us: Long): ImageBitmap? {
+    val s = strips[media ?: return null] ?: return null
     val i = ((us + s.stepUs / 2) / s.stepUs).toInt()
     return remember(s, i) { s.picture(i).asImageBitmap() }
 }
 
 /** Draws [b] over all of the card, placed like [c] and colored by [v], as the renderer would. */
-private fun DrawScope.scene(b: ImageBitmap?, c: Clip, v: Veil, instead: List<Color>, alpha: Float = 1f) {
+fun DrawScope.scene(b: ImageBitmap?, c: Clip, v: Veil, instead: List<Color>, alpha: Float = 1f) {
     val tint = if (v.keep == 1f && v.add == 0f) null else ColorFilter.colorMatrix(ColorMatrix(FloatArray(20) { if (it == 18) 1f else if (it < 15 && it % 6 == 0) v.keep else if (it < 15 && it % 5 == 4) v.add * 255 else 0f }))
     withTransform({ translate(c.x * size.width, c.y * size.height); scale(c.scale, c.scale) }) {
         if (b == null) return@withTransform drawRect(Brush.linearGradient(instead), alpha = alpha * v.alpha, colorFilter = tint)

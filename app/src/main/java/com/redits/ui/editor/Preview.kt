@@ -290,7 +290,8 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
     fun Pair<Float, Float>.offset() = Offset(first, second)
     fun space(s: Size) = MaskSpace((e.clipNow ?: clip).let { it.moving(e.spot(it)) }, m, s.width, s.height)
     fun MaskSpace.grips(a: Mask) = GRIPS.associateWith { at(a, it.x * a.width / 2, it.y * a.height / 2).offset() }
-    fun MaskSpace.covers(a: Mask, o: Offset) = (o - at(a).offset()).turned(-turn(a)).let { abs(it.x) < a.width * unit / 2 && abs(it.y) < a.height * unit / 2 }
+    // Patterns and pictures are everywhere, so wherever they are pulled it is them while they are chosen
+    fun MaskSpace.covers(a: Mask, o: Offset) = if (a.kind != MaskKind.SHAPE) a.id == e.mask?.id else (o - at(a).offset()).turned(-turn(a)).let { abs(it.x) < a.width * unit / 2 && abs(it.y) < a.height * unit / 2 }
 
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Masks" }.pointerInput(clip.id) {
         awaitEachGesture {
@@ -302,7 +303,7 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
             val inside = hits.any { it.id == a0.id }
             // Handles reach less far into a small mask, or it could not be moved any more
             val reach = if (inside) min(24 * d, min(a0.width, a0.height) * s0.unit * .3f) else 24 * d
-            val pulled = s0.grips(a0).minBy { (it.value - start).getDistance() }.takeIf { (it.value - start).getDistance() < reach }?.key
+            val pulled = s0.grips(a0).minBy { (it.value - start).getDistance() }.takeIf { a0.kind == MaskKind.SHAPE && (it.value - start).getDistance() < reach }?.key
             var last = start
             var turn = 0f
             var moved = false
@@ -318,6 +319,7 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
                     turn = e.mask?.rotation ?: 0f
                 }
                 val a = e.mask ?: break
+                if (!a.free) continue
                 val s = space(whole)
                 if (pulled != null && pulled != IntOffset(1, 1)) {
                     // The opposite side stays where it is
@@ -354,10 +356,11 @@ private fun MaskOverlay(e: Editor, clip: Clip) {
             drawPath(path, Color.Black.copy(alpha = color.alpha / 2), style = Stroke((width + 1.5f) * d))
             drawPath(path, color, style = Stroke(width * d))
         }
-        (e.clipNow?.masks.orEmpty().filter { it.id != on.id } + on).forEach { a ->
+        (e.clipNow?.masks.orEmpty().filter { it.id != on.id } + on).filter { it.kind == MaskKind.SHAPE }.forEach { a ->
             val o = s.points(a)
             outline(List(o.size / 2) { Offset(o[it * 2], o[it * 2 + 1]) }, Color.White.copy(alpha = if (a.id == on.id) 1f else .5f), 1.5f)
         }
+        if (on.kind != MaskKind.SHAPE) return@Canvas
         if (on.shape != MaskShape.RECTANGLE) outline(listOf(-1 to -1, 1 to -1, 1 to 1, -1 to 1).map { (x, y) -> s.at(on, x * on.width / 2, y * on.height / 2).offset() }, Color.White.copy(alpha = .35f), 1f)
         s.grips(on).forEach { (k, at) -> val r = if (k == IntOffset(1, 1)) 7.5f else 4f; drawCircle(Color.Black, (r + 1.5f) * d, at); drawCircle(Color.White, r * d, at) }
     }

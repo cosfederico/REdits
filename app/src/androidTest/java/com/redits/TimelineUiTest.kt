@@ -112,7 +112,7 @@ class TimelineUiTest {
         while ((find(label) != null) != there) { assertTrue("$label, expected $there", SystemClock.uptimeMillis() < end); SystemClock.sleep(100) }
     }
 
-    private fun press(label: String) { val r = find(label) ?: error("No $label"); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400) }
+    private fun press(label: String) { sees(label); val r = find(label) ?: error("No $label"); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400) }
 
     @Test fun pinchZooms() {
         val t = SystemClock.uptimeMillis(); val y = clipY; val s = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
@@ -761,6 +761,25 @@ class TimelineUiTest {
         val second = e.mask!!.id; press("Order"); press("Move earlier"); assertEquals(second, e.clip!!.masks[0].id); assertEquals(second, e.mask!!.id)
         press("Mask 2"); assertEquals(a.id, e.mask!!.id); press("Delete mask"); assertEquals(second, e.clip!!.masks.single().id)
         scene.onActivity { e.undo() }; assertEquals(2, e.clip!!.masks.size)
+    }
+
+    @Test fun patternsAndPicturesAreMasksToo() {
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.edit { it.copy(overlays = listOf(VideoTrack("o", listOf(Clip("x", "test-sync", 0, 2 * S))))) }; e.select(Sel.OfClip("a")); e.open(Panel.MASK) }
+        inst.waitForIdleSync(); SystemClock.sleep(700)
+        press("Patterns"); assertTrue("Looking changes nothing", e.clip!!.masks.isEmpty())
+        press("Spiral"); val id = e.mask!!.id; assertEquals(PatternKind.SPIRAL, e.mask!!.pattern!!.kind); sees("Arms")
+        press("Animation"); press("Rotate"); press("Grow"); assertEquals(setOf(PatternMove.ROTATE, PatternMove.GROW), e.mask!!.pattern!!.moves.keys)
+        press("Rings"); assertEquals("It cannot rotate", setOf(PatternMove.GROW), e.mask!!.pattern!!.moves.keys); press("Pulse"); assertEquals(2, e.mask!!.pattern!!.moves.size); scene.onActivity { e.undo() }; assertEquals(1, e.mask!!.pattern!!.moves.size)
+        // It is pulled anywhere in the picture
+        val r = find("Masks")!!; val x = e.mask!!.x; drag(r.exactCenterX() + 30 * d, r.exactCenterY() + 20 * d, r.exactCenterX() + 60 * d); assertTrue(e.mask!!.x > x)
+        // Every section adds a mask of its own, and shapes lie on top
+        press("Media"); press("This clip"); assertEquals(2, e.clip!!.masks.size); assertEquals(Channel.LUMA, e.mask!!.matte!!.channel)
+        press("Overlay 1"); assertEquals("o", e.mask!!.matte!!.track)
+        press("Green"); assertEquals(Channel.GREEN, e.mask!!.matte!!.channel)
+        scene.onActivity { e.updateMask { it.through(Channel.COLOR) }; e.end() }; sees("Pick a color")
+        press("Shapes"); press("Star"); assertEquals(listOf(MaskKind.PATTERN, MaskKind.MEDIA, MaskKind.SHAPE), e.clip!!.masks.map { it.kind })
+        press("Patterns"); assertEquals("The one that is there is chosen", id, e.mask!!.id); press("Delete mask"); press("Patterns"); press("Rings")
+        assertEquals(listOf(MaskKind.MEDIA, MaskKind.PATTERN, MaskKind.SHAPE), e.clip!!.masks.map { it.kind })
     }
 
     @Test fun repeatedSplitsStayUsable() {

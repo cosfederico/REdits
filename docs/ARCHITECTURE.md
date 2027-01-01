@@ -91,6 +91,13 @@ A mask is kept as a fraction of the uncropped picture, so it stays on what it co
 Its outline is a list of points, which the preview draws and the shader measures the distance to; the feather is a ramp over that
 distance. The masks of a clip are blended into one texture in their order, and only again when the clip changes.
 
+A pattern and a matte are masks too, so order, modes, keyframes and undo are the same for all. Patterns are formulas in one
+shader, which also draws the cards in the panel. Their animations are not keyframes: `shownAt` turns speed and time into plain
+values before the renderer sees the clip. Time counts from `zeroUs`, in the time of the file, so a split does not restart them.
+A matte is a picture drawn first, whose channel becomes the mask: the clip itself without adjustments, a file with a decoder of
+its own, or all of another track, which is decoded even when it is hidden. When two tracks use each other, the matte of the
+second is left out. Mattes change with every frame and are never kept.
+
 AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be
 43 ms late.
 

@@ -208,9 +208,9 @@ fun rememberClock(): LongState {
 
 /** One card per choice that shows what it looks like, with its name below. */
 @Composable
-fun <T> Samples(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, size: DpSize = DpSize(112.dp, 62.dp), enabled: Boolean = true, pick: (T) -> Unit, show: @Composable (T) -> Unit) {
+fun <T> Samples(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, size: DpSize = DpSize(112.dp, 62.dp), enabled: Boolean = true, pick: (T) -> Unit, chosen: (T) -> Boolean = { it == value }, show: @Composable (T) -> Unit) {
     ChoiceRow(items, value, modifier.alpha(if (enabled) 1f else .35f)) { v, name, mark ->
-        val on = v == value
+        val on = chosen(v)
         val shape = RoundedCornerShape(12.dp)
         Column(mark.clip(shape).selectable(on, enabled, Role.RadioButton) { pick(v) }, Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
             Box(Modifier.size(size).clip(shape).background(Tone.Raised).border(2.dp, if (on) Color.White else Color.Transparent, shape)) { show(v) }

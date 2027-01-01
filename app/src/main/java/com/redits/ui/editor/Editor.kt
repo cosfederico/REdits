@@ -380,6 +380,29 @@ class Editor(private val context: Context, saved: Project) {
         (if (by > 0) l.firstOrNull { it > now + touch } else l.lastOrNull { it < now - touch })?.let { player.pause(); player.seek(it); key = null }
     }
 
+    /** Turns the chosen mask into what [make] gives, or adds one when there is none or a [new] one is wanted. */
+    fun makeMask(new: Boolean = false, make: (Mask) -> Mask) {
+        val c = clip ?: return
+        val old = mask.takeIf { !new }
+        val m = make(Mask(old?.id ?: newId(), x = (c.crop.left + c.crop.right) / 2, y = (c.crop.top + c.crop.bottom) / 2, mode = old?.mode ?: MaskMode.ADD, invert = old?.invert ?: false, zeroUs = c.inUs))
+        // Another pattern has other properties
+        updateClip { q -> q.copy(masks = if (old == null) q.masks.with(m) else q.masks.map { if (it.id == m.id) m else it }, keys = q.keys.filterKeys { !it.startsWith(maskDial(m.id, "")) }) }; end()
+        maskId = m.id
+    }
+
+    /** Masks the clip with a file from the phone. */
+    fun maskWith(uri: Uri) = scope.launch {
+        val m = withContext(Dispatchers.IO) { runCatching { Importer.media(context, uri) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrNull() } ?: return@launch
+        matte { it.copy(from = MatteFrom.MEDIA, mediaId = m.id) }
+        refresh()
+    }
+
+    /** Changes the picture the chosen mask works with. */
+    fun matte(f: (Matte) -> Matte) {
+        if (mask?.matte == null) makeMask(true) { it.copy(matte = f(Matte()), width = 1f, height = 1f, feather = 1f) }
+        else { updateMask { m -> m.copy(matte = f(m.matte!!)) }; end() }
+    }
+
     /** In the middle of what shows of the clip, a little aside from the masks already there. */
     fun addMask(shape: MaskShape) {
         val c = clip ?: return
@@ -387,9 +410,7 @@ class Editor(private val context: Context, saved: Project) {
         val w = m.displayWidth.toFloat(); val h = m.displayHeight.toFloat()
         val side = .6f * minOf(c.crop.width * w, c.crop.height * h) / minOf(w, h)
         val off = .06f * (c.masks.size % 5)
-        val new = Mask(shape = shape, x = c.crop.left + c.crop.width * (.5f + off), y = c.crop.top + c.crop.height * (.5f + off), width = side, height = side)
-        updateClip { it.copy(masks = it.masks + new) }; end()
-        maskId = new.id
+        makeMask(true) { it.copy(shape = shape, x = c.crop.left + c.crop.width * (.5f + off), y = c.crop.top + c.crop.height * (.5f + off), width = side, height = side) }
     }
     fun updateMask(f: (Mask) -> Mask) { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.map { if (it.id == id) f(it) else it }) } }
     fun removeMask() { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.filter { it.id != id }, keys = c.keys.filterKeys { !it.startsWith(maskDial(id, "")) }) }; end() }

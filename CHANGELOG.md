@@ -3,6 +3,24 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [Unreleased]
+
+### Added
+- Patterns as masks, which fill the whole picture: sunburst, spiral, concentric rings, stripes, waves, zigzag, checkerboard, dots, halftone,
+  honeycomb, triangles, bricks, pixels and clouds. Each has sliders for what it is made of, such as the number of rays,
+  thickness, size, twist, position and soft edges, and can vary its parts at random.
+- Patterns can rotate, pan, grow, pulse and evolve. Combine as many as you like, each with its own speed, or set keyframes for
+  every slider.
+- Shapes, patterns and media masks combine: each section adds its own, and shapes lie on top, so a circle set to *Subtract*
+  leaves a hole in a pattern.
+- Channels as masks: brightness, red, green, blue, opacity, or a color you pick from the picture. The color is removed, like a
+  green screen, or kept with *Invert*.
+- Other pictures as masks: a photo or video from your phone, or another video track of the timeline, which can be hidden. A
+  video that is shorter than the clip starts over.
+
+### Changed
+- *Mask* has three sections: shapes, patterns and media. Patterns, animations and channels are shown with the picture of your clip.
+
 ## [3.0.0] - 2026-12-30
 
 ### Added

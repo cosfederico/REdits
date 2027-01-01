@@ -226,6 +226,21 @@ cut → caption → add music → level → export
       even in all of them.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/pattern.webp" alt="Two videos merged by a twisted sunburst, with the patterns and their animations below" width="100%">
+      <h3>Patterns that merge videos</h3>
+      Sunbursts, spirals, checkerboards, halftone, clouds and nine more. Set thickness, size and twist, and let them rotate,
+      pan, pulse or evolve at your speed.
+    </td>
+    <td valign="top">
+      <img src="docs/images/chroma.webp" alt="The sky of a photo replaced by a video, with the color picked from the picture below" width="100%">
+      <h3>Green screens and mattes</h3>
+      Tap a colour to remove it, or mask by brightness, red, green or blue. The mask can also come from another photo or video,
+      or from a track of the timeline.
+    </td>
+    <td></td>
+  </tr>
 </table>
 
 When a video or an image was deleted or moved, REdits marks its clips and looks for the file by name and length. Once it is back,
