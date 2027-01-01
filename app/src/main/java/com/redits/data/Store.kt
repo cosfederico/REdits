@@ -1,6 +1,7 @@
 package com.redits.data
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.redits.audio.Pcm
 import com.redits.model.CaptionStyle
@@ -149,10 +150,18 @@ object Store {
 
     fun deleteMedia(id: String) {
         listOf("audio", "scan", "beats", "voice").forEach { Jobs.cancel("$it:$id") }
+        val uri = media.value[id]?.uri
         _media.update { it - id }
+        uri?.let(::dropCopy)
         pcms.keys.removeAll { it.startsWith("$id/") }
         mediaDir(id).deleteRecursively()
     }
+
+    /** Files other apps only lent are kept here. */
+    const val COPIES = "copies"
+
+    /** Deletes the file at [uri] if it is such a copy and nothing uses it any more. */
+    fun dropCopy(uri: String) { Uri.parse(uri).path?.let(::File)?.takeIf { it.parentFile == dir(COPIES) && media.value.values.none { m -> m.uri == uri } }?.delete() }
 
     /** Notes whether the file at [uri] is gone. Only the file system knows, so it is not saved. */
     @Synchronized

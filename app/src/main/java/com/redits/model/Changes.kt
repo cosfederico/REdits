@@ -20,6 +20,7 @@ fun change(a: Project, b: Project): String {
             ?: edits("text", a.texts, b.texts, { it.id }, ::text)
             ?: "Order of texts".takeIf { a.texts != b.texts }
             ?: edits("caption", a.captions.items, b.captions.items, { it.id }, ::caption)
+            ?: edits("marker", a.marks, b.marks, { it.id }) { p, q -> verb("Move", p.us != q.us) + verb("Rename", p.name != q.name) }
             ?: whole(a, b)
     }
 }
@@ -78,7 +79,7 @@ private fun <T> timing(a: T, b: T, from: Long = 0, to: Long = 0): List<Did> wher
 }
 
 private fun sound(a: Sound, b: Sound): List<Did> = switch("Mute", "Unmute", a.muted, b.muted) + nouns(
-    "volume" to (a.gainDb != b.gainDb), "voice" to (a.part != b.part), "fade in" to (a.fadeInUs != b.fadeInUs), "fade out" to (a.fadeOutUs != b.fadeOutUs),
+    "volume" to (a.gainDb != b.gainDb), "voice" to (a.part != b.part), "voice volume" to (a.part == b.part && a.voiceDb != b.voiceDb), "background volume" to (a.part == b.part && a.restDb != b.restDb), "fade in" to (a.fadeInUs != b.fadeInUs), "fade out" to (a.fadeOutUs != b.fadeOutUs),
 )
 
 private fun clip(a: Clip, b: Clip): List<Did> = verb("Replace", a.mediaId != b.mediaId) + timing(a, b, a.inUs, b.inUs) + keyed(a, b) + sound(a, b) +
@@ -90,7 +91,7 @@ private fun clip(a: Clip, b: Clip): List<Did> = verb("Replace", a.mediaId != b.m
         nouns("brightness" to (p.brightness != q.brightness), "contrast" to (p.contrast != q.contrast), "saturation" to (p.saturation != q.saturation), "sharpness" to (p.sharpness != q.sharpness), "radius" to (p.radius != q.radius), "threshold" to (p.threshold != q.threshold), "detail" to (p.detail != q.detail)) }
 
 private fun song(a: AudioClip, b: AudioClip): List<Did> = verb("Replace", a.mediaId != b.mediaId) +
-    (if (a.speed != b.speed) nouns("speed" to true) else timing(a, b, a.inUs, b.inUs) + keyed(a, b) + sound(a, b) + nouns("pitch" to (a.keepPitch != b.keepPitch), "beats" to (a.markers != b.markers || a.sensitivity != b.sensitivity)))
+    (if (a.speed != b.speed) nouns("speed" to true) else timing(a, b, a.inUs, b.inUs) + keyed(a, b) + sound(a, b) + nouns("pitch" to (a.keepPitch != b.keepPitch), "beats" to (a.markers != b.markers || a.sensitivity != b.sensitivity || a.musicOnly != b.musicOnly)))
 
 private fun words(a: List<Word>, b: List<Word>): List<Did> = verb("Edit", a.map { it.text to it.breaks } != b.map { it.text to it.breaks }) + verb("Highlight words of", a.map { it.marked } != b.map { it.marked }) +
     nouns("word timing" to (a.map { it.startUs } != b.map { it.startUs })) + a.zip(b).filter { (o, n) -> o.style != n.style }.let { l -> if (l.isEmpty()) emptyList() else listOf(Did("word style")) }

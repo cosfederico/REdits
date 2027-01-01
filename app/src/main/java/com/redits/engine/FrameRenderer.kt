@@ -12,7 +12,10 @@ import com.redits.model.CaptionTrack
 import com.redits.model.Adjust
 import com.redits.model.Clip
 import com.redits.model.Mask
+import com.redits.model.MaskKind
 import com.redits.model.MaskMode
+import com.redits.model.MatteFrom
+import com.redits.model.loop
 import com.redits.model.MASK_POINTS
 import com.redits.model.Crop
 import com.redits.model.Media
@@ -50,8 +53,9 @@ fun Clip.sizeOn(m: Media, w: Float, h: Float): Pair<Float, Float> {
 /** Where the masks of a clip lie on a canvas of [w] × [h]. They hold on to the footage, so a crop does not move them. */
 class MaskSpace(private val c: Clip, m: Media, private val w: Float, private val h: Float) {
     private val scale = c.sizeOn(m, w, h).first / (c.crop.width * m.displayWidth)
-    private val fullW = m.displayWidth * scale
-    private val fullH = m.displayHeight * scale
+    /** Size of the whole uncropped picture. */
+    val fullW = m.displayWidth * scale
+    val fullH = m.displayHeight * scale
     /** Pixels of the length 1. */
     val unit = min(fullW, fullH)
 
@@ -88,6 +92,8 @@ class FrameRenderer(private val context: Context) {
     private val picture = Program(PICTURE)
     private val still = Program(STILL)
     private val shape = Program(SHAPE)
+    private val pattern = Program(PATTERN)
+    private val key = Program(KEY)
     private val blur = Program(BLUR)
     private val sharpen = Program(SHARPEN)
     private val copy = Program(COPY)
@@ -107,6 +113,14 @@ class FrameRenderer(private val context: Context) {
     private val behind = Target()
     /** Two clips on their way from one to the other. */
     private val pair = Target()
+    /** The picture a clip is masked with. */
+    private val matte = Target()
+    /** The track a clip is masked with. Its own clips can need [matte] meanwhile. */
+    private val layer = Target()
+    /** What the current frame has for masks: clips of the tracks they use, and files by [slot]. */
+    private var layers = emptyMap<String, List<Part>>()
+    private var mattes = emptyMap<String, Source?>()
+    private var media = emptyMap<String, Media>()
     private val around = Painting()
     private val paintings = HashMap<String, Painting>()
     private var pixels: Bitmap? = null
@@ -119,34 +133,49 @@ class FrameRenderer(private val context: Context) {
 
     /** [uncropped] names a clip to show whole and without the other videos, for the crop tool. */
     fun draw(p: Project, media: Map<String, Media>, us: Long, w: Int, h: Int, output: Int = 0, uncropped: String? = null) {
+        this.media = media
         val all = p.placed()
         val hidden = p.tracks.filter { it.hidden }.map { it.id }
         val shown = all.filter { it.shows(us) && if (uncropped != null) it.clip.id == uncropped else it.track !in hidden }
+        // Tracks that others are masked with are needed even when they are hidden
+        val masking = if (uncropped != null) emptySet() else all.filter { it.track !in hidden }.flatMap { q -> q.clip.masks.mapNotNull { m -> m.matte?.takeIf { it.from == MatteFrom.TRACK }?.track } }.toSet()
+        val under = all.filter { it.track in masking && it.shows(us) && it !in shown }
         // The next one of every track gets its decoder a second early
-        val soon = all.filter { it.track !in hidden && it.startUs - it.leadUs > us && it.startUs - it.leadUs - us < 1_000_000 }.groupBy { it.track }.map { (_, l) -> l.minBy { it.startUs } }
-        val keep = (shown + soon).map { it.clip.id }.toSet()
+        val soon = all.filter { (it.track !in hidden || it.track in masking) && it.startUs - it.leadUs > us && it.startUs - it.leadUs - us < 1_000_000 }.groupBy { it.track }.map { (_, l) -> l.minBy { it.startUs } }
+        /** Files the masks of a clip use, by their slots, with the time each of them is at. */
+        fun files(q: Placed, us: Long) = if (uncropped != null) emptyList() else q.clip.masks.mapNotNull { a -> a.matte?.takeIf { it.from == MatteFrom.MEDIA }?.let { media[it.mediaId] }?.takeIf { !it.lost }?.let { m -> Triple(slot(q.clip, a), m, if (m.isImage) 0 else a.loop(us - q.zeroUs + p.frameUs / 2, m.durationUs)) } }
+        val drawn = shown + under
+        val loaded = drawn.flatMap { files(it, us) }
+        val later = soon.flatMap { files(it, it.startUs - it.leadUs) }
+        val keep = ((drawn + soon).map { it.clip.id } + (loaded + later).map { it.first }).toSet()
         // What went missing, came back or was replaced needs another source
-        if (slots.isNotEmpty()) all.forEach { q -> slots[q.clip.id]?.let { s -> if (media[q.clip.mediaId].let { it == null || it.lost || it.id != s.mediaId || it.uri != s.uri }) slots.remove(q.clip.id)?.source?.get()?.release() } }
+        fun check(key: String, mediaId: String?) { slots[key]?.let { s -> if (media[mediaId].let { it == null || it.lost || it.id != s.mediaId || it.uri != s.uri }) slots.remove(key)?.source?.get()?.release() } }
+        if (slots.isNotEmpty()) all.forEach { q -> check(q.clip.id, q.clip.mediaId); q.clip.masks.forEach { a -> a.matte?.let { check(slot(q.clip, a), it.mediaId) } } }
         // Sampling mid-frame picks the nearest source frame, so equal rates never stutter
-        val sources = shown.map { q -> media[q.clip.mediaId]?.takeIf { !it.lost }?.let { m -> (us - q.zeroUs + p.frameUs / 2).coerceIn(0, max(q.clip.outUs, min(q.clip.outUs + q.trailUs, m.durationUs)) - 1).let { at -> open(q.clip, m, at, keep)?.also { it.show(at) } } } }
-        soon.forEach { n -> if (n.leadUs > 0 || shown.none { it.track == n.track && continues(it, n) }) media[n.clip.mediaId]?.takeIf { !it.lost }?.let { preload(n.clip, it, max(0, n.clip.inUs - n.leadUs) + p.frameUs / 2) } }
-        if (shown.isNotEmpty() || soon.isNotEmpty()) trim(keep)
+        val sources = drawn.associate { q -> q.clip.id to media[q.clip.mediaId]?.takeIf { !it.lost }?.let { m -> (us - q.zeroUs + p.frameUs / 2).coerceIn(0, max(q.clip.outUs, min(q.clip.outUs + q.trailUs, m.durationUs)) - 1).let { at -> open(q.clip.id, m, at, keep)?.also { it.show(at) } } } }
+        soon.forEach { n -> if (n.leadUs > 0 || shown.none { it.track == n.track && continues(it, n) }) media[n.clip.mediaId]?.takeIf { !it.lost }?.let { preload(n.clip.id, it, max(0, n.clip.inUs - n.leadUs) + p.frameUs / 2) } }
+        mattes = loaded.associate { (id, m, at) -> id to open(id, m, at, keep)?.also { it.show(at) } }
+        later.forEach { (id, m, at) -> preload(id, m, at) }
+        if (drawn.isNotEmpty() || soon.isNotEmpty()) trim(keep)
+
+        /** The clips of a track as they are now, two of them in a crossfade. */
+        fun parts(l: List<Placed>) = l.mapNotNull { q ->
+            val source = sources[q.clip.id]; val track = q.track
+            val clip = q.clip.shownAt(us).let { if (track == MAIN) it.copy(blend = Blend.NORMAL) else it }
+            if (source == null && media[clip.mediaId]?.lost != true) null
+            else if (uncropped != null) Part(clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL, masks = emptyList()), media.getValue(clip.mediaId), source, Veil(), track)
+            else Part(clip, media.getValue(clip.mediaId), source, q.veil(us), track, if (l.size < 2) null else l[1].weight(us).let { if (q === l[1]) it else 1 - it })
+        }
+        // A track without a clip at this time hides everything, one that was deleted does nothing
+        layers = masking.filter { t -> p.tracks.any { it.id == t } }.associateWith { t -> parts(drawn.filter { it.track == t }) }
 
         glDisable(GL_BLEND)
         bindOutput(output, w, h)
         glClearColor(0f, 0f, 0f, 1f)
         glClear(GL_COLOR_BUFFER_BIT)
-        shown.zip(sources).groupBy { it.first.track }.forEach { (track, l) ->
-            val parts = l.mapNotNull { (q, source) ->
-                val clip = q.clip.shownAt(us).let { if (track == MAIN) it.copy(blend = Blend.NORMAL) else it }
-                if (source == null && media[clip.mediaId]?.lost != true) null
-                else if (uncropped != null) Part(clip.copy(crop = Crop(), scale = 1f, x = 0f, y = 0f, rotation = 0f, fill = false, opacity = 1f, blend = Blend.NORMAL, masks = emptyList()), media.getValue(clip.mediaId), source, Veil())
-                else Part(clip, media.getValue(clip.mediaId), source, q.veil(us))
-            }
-            if (l.size == 2 && uncropped == null) cross(parts, l[1].first.weight(us), l[1].first.clip.id, w, h, output) else parts.forEach { video(it, w, h, output) }
-        }
-        (stencils.keys - shown.map { it.clip.id }.toSet()).forEach { stencils.remove(it)!!.target.delete() }
-        (banners.keys - shown.map { it.clip.id }.toSet()).forEach { glDeleteTextures(1, intArrayOf(banners.remove(it)!!.texture), 0) }
+        shown.groupBy { it.track }.values.forEach { l -> parts(l).let { if (l.size == 2 && uncropped == null) cross(it, w, h, output) else it.forEach { q -> video(q, w, h, output) } } }
+        (stencils.keys - drawn.map { it.clip.id }.toSet()).forEach { stencils.remove(it)!!.target.delete() }
+        (banners.keys - drawn.map { it.clip.id }.toSet()).forEach { glDeleteTextures(1, intArrayOf(banners.remove(it)!!.texture), 0) }
         val framed = uncropped == null && p.frame.kind != FrameKind.NONE && p.frame.opacity > 0f
         if (framed && !p.frame.above) frame(p.frame, w, h, output)
         texts(p, us, w, h, output)
@@ -166,24 +195,30 @@ class FrameRenderer(private val context: Context) {
         compose(around.texture, turned, f.opacity, Blend.NORMAL, w, h, output)
     }
 
-    /** A clip as it is at one moment. Without a [source] its file is missing. */
-    private class Part(val clip: Clip, val media: Media, val source: Source?, val veil: Veil)
+    /** A clip as it is at one moment. Without a [source] its file is missing. [share] is how much of it there is in a crossfade. */
+    private class Part(val clip: Clip, val media: Media, val source: Source?, val veil: Veil, val track: String = "", val share: Float? = null)
+    private fun slot(c: Clip, a: Mask) = "${c.id}:${a.id}"
 
     /** Adds up both clips of a crossfade before they go over the picture, or it would show through halfway. */
-    private fun cross(parts: List<Part>, weight: Float, later: String, w: Int, h: Int, output: Int) {
-        pair.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
+    private fun cross(parts: List<Part>, w: Int, h: Int, output: Int) {
+        sum(parts, pair, w, h)
+        compose(pair.texture, full, 1f, parts.lastOrNull()?.clip?.blend ?: return, w, h, output)
+    }
+
+    /** Draws the clips of one track into [into]. */
+    private fun sum(parts: List<Part>, into: Target, w: Int, h: Int) {
+        into.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
         parts.forEach { q ->
             val own = apart(q, w, h)
-            pair.bind(w, h)
+            into.bind(w, h)
             glEnable(GL_BLEND)
-            glBlendFunc(GL_ONE, GL_ONE)
+            glBlendFunc(GL_ONE, if (q.share != null) GL_ONE else GL_ONE_MINUS_SRC_ALPHA)
             copy.use()
             copy.texture("tex", 0, own)
-            copy.set("alpha", q.clip.opacity * q.veil.alpha * if (q.clip.id == later) weight else 1 - weight)
+            copy.set("alpha", q.clip.opacity * q.veil.alpha * (q.share ?: 1f))
             copy.quad(full)
             glDisable(GL_BLEND)
         }
-        compose(pair.texture, full, 1f, parts.lastOrNull()?.clip?.blend ?: return, w, h, output)
     }
 
     private fun video(q: Part, w: Int, h: Int, output: Int) {
@@ -240,7 +275,7 @@ class FrameRenderer(private val context: Context) {
     /** Draws the clip with its filters and masks into a texture, which stays until the next one. */
     private fun apart(q: Part, w: Int, h: Int): Int {
         val a = q.clip.adjust
-        val stencil = if (q.clip.masks.isEmpty()) null else stencil(q.clip, q.media, w, h)
+        val stencil = stencil(q, w, h)
         base.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
         fill(q, 1f, w, h)
         val filtered = a.sharpness > 0f || a.detail > 0f
@@ -259,27 +294,65 @@ class FrameRenderer(private val context: Context) {
         return own.texture
     }
 
-    /** Texture that tells how much of the clip shows at every place of the canvas. */
-    private fun stencil(clip: Clip, m: Media, w: Int, h: Int): Int {
+    /** Whether [a] has a picture to work with. Masks without one do nothing. */
+    private fun works(q: Part, a: Mask) = when (a.matte?.from) {
+        null -> true
+        MatteFrom.SELF -> q.source != null
+        MatteFrom.MEDIA -> mattes[slot(q.clip, a)] != null
+        MatteFrom.TRACK -> a.matte.track != q.track && a.matte.track in layers
+    }
+
+    /** Draws the picture that [a] takes its channel from, and returns its texture. */
+    private fun matte(q: Part, a: Mask, space: MaskSpace, w: Int, h: Int): Int {
+        val t = a.matte!!
+        // Masked tracks can use each other, but not in turns without an end
+        if (t.from == MatteFrom.TRACK) { sum(layers.getValue(t.track!!).map { o -> Part(o.clip.copy(masks = o.clip.masks.filter { it.matte?.from != MatteFrom.TRACK }), o.media, o.source, o.veil, o.track, o.share) }, layer, w, h); return layer.texture }
+        matte.bind(w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
+        // As it was recorded, so adjusting the clip does not change what is found
+        if (t.from == MatteFrom.SELF) { fill(Part(q.clip.copy(adjust = Adjust()), q.media, q.source, Veil()), 1f, w, h); return matte.texture }
+        val m = media.getValue(t.mediaId!!)
+        val (x, y) = space.at(a)
+        // Covers the whole picture at 100 %
+        val c = Clip(mediaId = m.id, inUs = 0, outUs = 1, x = x / w - .5f, y = y / h - .5f, rotation = space.turn(a))
+        fill(Part(c.copy(scale = a.size * max(space.fullW / m.displayWidth, space.fullH / m.displayHeight) * m.displayWidth / c.sizeOn(m, w.toFloat(), h.toFloat()).first), m, mattes[slot(q.clip, a)], Veil()), 1f, w, h)
+        return matte.texture
+    }
+
+    /** Texture that tells how much of the clip shows at every place of the canvas, null when it is all of it. */
+    private fun stencil(q: Part, w: Int, h: Int): Int? {
+        val clip = q.clip
+        val masks = clip.masks.filter { works(q, it) }
+        if (masks.isEmpty()) return null
         val s = stencils.getOrPut(clip.id) { Stencil() }
-        val key = listOf(w, h, clip)
-        if (key == s.key) return s.target.texture
-        s.key = key
-        val space = MaskSpace(clip, m, w.toFloat(), h.toFloat())
+        // Other pictures change with every frame
+        val now = if (masks.any { it.kind == MaskKind.MEDIA }) null else listOf(w, h, clip)
+        if (now != null && now == s.key) return s.target.texture
+        s.key = now
+        val space = MaskSpace(clip, q.media, w.toFloat(), h.toFloat())
         s.target.bind(w, h)
         // The first one is added to nothing, or takes away from the whole picture
-        val start = if (clip.masks[0].mode == MaskMode.ADD) 0f else 1f
+        val start = if (masks[0].mode == MaskMode.ADD) 0f else 1f
         glClearColor(start, start, start, start)
         glClear(GL_COLOR_BUFFER_BIT)
-        glEnable(GL_BLEND)
-        shape.use()
-        shape.set("size", w.toFloat(), h.toFloat())
-        clip.masks.forEach { a ->
+        masks.forEach { a ->
+            val from = if (a.matte != null) matte(q, a, space, w, h).also { s.target.bind(w, h) } else 0
+            glEnable(GL_BLEND)
             when (a.mode) {
                 MaskMode.ADD -> glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
                 MaskMode.SUBTRACT -> glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)
                 MaskMode.INTERSECT -> glBlendFunc(GL_ZERO, GL_SRC_ALPHA)
             }
+            if (a.kind == MaskKind.PATTERN) return@forEach pattern.pattern(a, space.at(a), space.turn(a), space.unit, space.fullH, w, h, full)
+            a.matte?.let { t ->
+                key.use()
+                key.texture("tex", 0, from)
+                glUniform1i(key.at("channel"), t.channel.ordinal)
+                key.set("pick", (t.color shr 16 and 255) / 255f, (t.color shr 8 and 255) / 255f, (t.color and 255) / 255f, 1f)
+                key.set("k", t.level, a.feather, if (a.invert) 1f else 0f, 0f)
+                return@forEach key.quad(full)
+            }
+            shape.use()
+            shape.set("size", w.toFloat(), h.toFloat())
             val points = space.points(a)
             glUniform2fv(shape.at("points"), points.size / 2, points, 0)
             glUniform1i(shape.at("count"), points.size / 2)
@@ -301,19 +374,19 @@ class FrameRenderer(private val context: Context) {
 
     private fun continues(a: Placed, b: Placed) = b.startUs - a.endUs < 1000 && a.clip.mediaId == b.clip.mediaId && b.clip.inUs >= a.clip.outUs && b.clip.inUs - a.clip.outUs < 1_000_000
 
-    private fun open(clip: Clip, m: Media, at: Long, keep: Set<String>): Source? {
-        if (clip.id !in slots) {
+    private fun open(id: String, m: Media, at: Long, keep: Set<String>): Source? {
+        if (id !in slots) {
             // A clip that carries on in the same file takes over the running decoder, unless another track still needs that
             slots.entries.lastOrNull { it.key !in keep && it.value.mediaId == m.id && it.value.uri == m.uri && it.value.source.isDone && it.value.source.get()?.covers(at) == true }
-                ?.let { slots.remove(it.key); slots[clip.id] = it.value }
-                ?: preload(clip, m, at)
+                ?.let { slots.remove(it.key); slots[id] = it.value }
+                ?: preload(id, m, at)
         }
-        return slots.getValue(clip.id).source.get()
+        return slots.getValue(id).source.get()
     }
 
-    private fun preload(clip: Clip, m: Media, at: Long) {
-        if (clip.id in slots) return
-        slots[clip.id] = Slot(m.id, m.uri, opener.submit<Source?> {
+    private fun preload(id: String, m: Media, at: Long) {
+        if (id in slots) return
+        slots[id] = Slot(m.id, m.uri, opener.submit<Source?> {
             // A file that was moved or revoked renders as black instead of taking the editor down
             runCatching { (if (m.isImage) ImageSource(context, Uri.parse(m.uri)) else VideoSource(context, Uri.parse(m.uri))).also { it.prepare(at) } }
                 .onFailure { Log.e("FrameRenderer", "Cannot open ${m.name}", it) }.getOrNull()
@@ -449,8 +522,8 @@ class FrameRenderer(private val context: Context) {
     fun release() {
         closeSources()
         opener.shutdown()
-        listOf(picture, still, shape, blur, sharpen, copy, mixer).forEach { it.delete() }
-        listOf(base, sharp, t1, t2, t3, t4, behind, pair).forEach { it.delete() }
+        listOf(picture, still, shape, pattern, key, blur, sharpen, copy, mixer).forEach { it.delete() }
+        listOf(base, sharp, t1, t2, t3, t4, behind, pair, matte, layer).forEach { it.delete() }
         stencils.values.forEach { it.target.delete() }
         (paintings.values + banners.values + around).forEach { glDeleteTextures(1, intArrayOf(it.texture), 0) }
     }

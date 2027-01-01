@@ -70,7 +70,7 @@ fun SettingsScreen(modifier: Modifier) {
 
         Heading("Editing")
         SlideRow("Image length", s.imageMs / 1000f, .5f..15f, "%.1f s".format(s.imageMs / 1000f)) { v -> set { it.copy(imageMs = (v * 10).roundToInt() * 100) } }
-        SwitchRow("Captions follow clips", s.captionsFollow) { v -> set { it.copy(captionsFollow = v) } }
+        SwitchRow("Captions follow their video", s.captionsFollow) { v -> set { it.copy(captionsFollow = v) } }
         SwitchRow("Loop playback", s.loop) { v -> set { it.copy(loop = v) } }
         SwitchRow("Haptics", s.haptics) { v -> set { it.copy(haptics = v) } }
         fun rescan() = scope.launch(Dispatchers.IO) { Store.media.value.values.filter { it.isVideo }.forEach { rescanCuts(it.id) } }

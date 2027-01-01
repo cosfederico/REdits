@@ -38,6 +38,8 @@ data class Project(
     /** The clips of the main video lie where their [Clip.startUs] says. Before 3.0 they always followed one another; [upgraded] places those. */
     val loose: Boolean = false,
     val frame: VideoFrame = VideoFrame(),
+    /** Moments of the timeline itself, in order. */
+    val marks: List<Mark> = emptyList(),
 ) {
     /** End of the main video. */
     val clipsUs: Long get() = clips.maxOfOrNull { it.endUs } ?: 0
@@ -60,8 +62,12 @@ data class Project(
     val frameUs: Long get() = frameToUs(1)
     val frameCount: Long get() = (durationUs * fps / 1_000_000.0).roundToLong().coerceAtLeast(1)
 
-    fun mediaIds(): Set<String> = allClips.map { it.mediaId }.toSet() + audio.map { it.mediaId }
+    fun mediaIds(): Set<String> = allClips.flatMap { c -> c.masks.mapNotNull { m -> m.matte?.takeIf { it.from == MatteFrom.MEDIA }?.mediaId } + c.mediaId }.toSet() + audio.map { it.mediaId }
 }
+
+/** A moment the user marked. It belongs to no item and nothing but the user moves it. */
+@Serializable
+data class Mark(val id: String = newId(), val us: Long, val name: String = "")
 
 @Serializable
 data class SnapTo(val on: Boolean = true, val cuts: Boolean = true, val scenes: Boolean = true, val beats: Boolean = true)
@@ -87,6 +93,8 @@ data class Adjust(
 /** What is heard of a recording: everything, its isolated voice, or what is left without the voice. */
 enum class Part { ALL, VOICE, REST }
 
+const val OFF_DB = -60f
+
 interface Sound {
     val id: String
     val mediaId: String
@@ -103,6 +111,14 @@ interface Sound {
     val speed: Float get() = 1f
     val keepPitch: Boolean get() = false
     val part: Part get() = if (voiceOnly) Part.VOICE else stem
+    /** Levels of the voice and of the rest, on top of [gainDb]. [OFF_DB] is silent. */
+    val voiceDb: Float get() = 0f
+    val restDb: Float get() = 0f
+    /** Those two with what [part] leaves out. */
+    val voiceLevel: Float get() = if (part == Part.REST) OFF_DB else voiceDb
+    val restLevel: Float get() = if (part == Part.VOICE) OFF_DB else restDb
+    /** Whether the sound is needed in two parts. */
+    val split: Boolean get() = part != Part.ALL || voiceDb != 0f || restDb != 0f || VOICE in keys || REST in keys
     val keys: Map<String, List<Key>>
     val durationUs: Long get() = outUs - inUs
 }
@@ -139,6 +155,8 @@ data class Clip(
     val blend: Blend = Blend.NORMAL,
     override val startUs: Long = 0,
     override val stem: Part = Part.ALL,
+    override val voiceDb: Float = 0f,
+    override val restDb: Float = 0f,
     /** Each works on what the ones before it left. */
     val masks: List<Mask> = emptyList(),
     /** In the time of the file, so they stay on the footage when an end is trimmed. */
@@ -179,7 +197,11 @@ data class AudioClip(
     /** Highest lane it may take, so that a copy stays in the one of its original. */
     val row: Int = 0,
     override val stem: Part = Part.ALL,
+    override val voiceDb: Float = 0f,
+    override val restDb: Float = 0f,
     override val keepPitch: Boolean = false,
+    /** Peaks and beats are those of the music without its voice, once that is isolated. */
+    val musicOnly: Boolean = false,
     /** In played time, like [inUs]. */
     override val keys: Map<String, List<Key>> = emptyMap(),
 ) : Sound, Keyed<AudioClip> {
@@ -303,6 +325,8 @@ data class Caption(
     override val endUs: Long,
     val words: List<Word>,
     val style: CaptionStyle? = null,
+    /** The video it was written from, which takes it along. Null for songs, for what was typed, and before 3.1. */
+    val mediaId: String? = null,
 ) : Timed {
     val text: String get() = words.joinToString(" ") { it.text }
 }
@@ -362,6 +386,9 @@ data class Media(
     val scenes: List<Long>? = null,
     val peaks: List<Peak>? = null,
     val beats: List<Long> = emptyList(),
+    /** The same without the voice. Null until a project needs them, and again when more of the voice is isolated. */
+    val musicPeaks: List<Peak>? = null,
+    val musicBeats: List<Long> = emptyList(),
     /** Set by 1.0.0, which always isolated the whole file. */
     val hasVoice: Boolean = false,
     /** Parts of voice.pcm that hold the isolated voice; the rest is still the original sound. */

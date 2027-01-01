@@ -3,6 +3,42 @@
 Versions follow [semantic versioning](https://semver.org). Every version is on the
 [releases page](https://github.com/cosfederico/REdits/releases) with its APK.
 
+## [3.1.0] - 2027-01-02
+
+### Added
+- Patterns as masks, which fill the whole picture: sunburst, spiral, concentric rings, stripes, waves, zigzag, checkerboard, dots, halftone,
+  honeycomb, triangles, bricks, pixels and clouds. Each has sliders for what it is made of, such as the number of rays,
+  thickness, size, twist, position and soft edges, and can vary its parts at random.
+- Patterns can rotate, pan, grow, pulse and evolve. Combine as many as you like, each with its own speed, or set keyframes for
+  every slider.
+- Shapes, patterns and media masks combine: each section adds its own, and shapes lie on top, so a circle set to *Subtract*
+  leaves a hole in a pattern.
+- Channels as masks: brightness, red, green, blue, opacity, or a color you pick from the picture. The color is removed, like a
+  green screen, or kept with *Invert*.
+- Other pictures as masks: a photo or video from your phone, or another video track of the timeline, which can be hidden. A
+  video that is shorter than the clip starts over.
+- *Voice* and *Background* or *Music* have a fader each once a clip or a song is split, in *Voice*, *Volume* and the levels of
+  the whole project. *Split* does that without changing what plays, and *Original* puts both back. Both can have
+  keyframes.
+- Choose the app to pick photos and videos with each time, such as your gallery, Google Photos, a cloud drive or the files of the
+  phone. What is only in the cloud, or cannot be read in the gallery, is copied into the app.
+- Markers on the timeline. The button beside the timecode marks the playhead, also during playback. Tap a marker to select and
+  move it, or hold it to rename or delete it. *Previous* and *Next* go from one to another.
+  Everything you drag snaps to them, and no edit moves them.
+- *Music only* in *Beats* finds the peaks and beats of a song without its voice, once that is isolated.
+
+### Changed
+- *Slide* has no slider any more: pull the clip or song itself. Arrows at its ends and a bright frame show that only its inside moves,
+  until you close the panel.
+- Fades of the sound show in the timeline: what they take away is darker, above the curve you hear.
+- Captions stay when you delete or trim the video below them.
+- Captions only move along with the video they were written from, and with no other. Those from before this version, from songs, or typed
+  by hand stay where they are. *Captions follow their video* in the settings turns it off.
+- Captions from *Music* and *All* are written from the isolated voice of the songs. What is missing is isolated first, in the same
+  job. The songs themselves stay as they are.
+- Captions leave out the notes and remarks like *[Music]* that Whisper writes for music.
+- *Mask* has three sections: shapes, patterns and media. Patterns, animations and channels are shown with the picture of your clip.
+
 ## [3.0.0] - 2026-12-30
 
 ### Added

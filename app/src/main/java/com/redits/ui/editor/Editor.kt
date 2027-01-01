@@ -15,6 +15,7 @@ import com.redits.audio.levelGains
 import com.redits.caption.CaptionPainter
 import com.redits.data.Finder
 import com.redits.data.Importer
+import com.redits.data.findBeats
 import com.redits.data.Store
 import com.redits.data.Strip
 import com.redits.data.writeWave
@@ -46,6 +47,7 @@ sealed interface Sel {
     /** The cut between the clip [id] and the one before it. */
     data class OfJoin(val id: String) : Sel
     data class OfAudio(val id: String) : Sel
+    data class OfMark(val id: String) : Sel
     /** A text, or some of its words. */
     sealed interface OfWords : Sel { val id: String; val words: Set<String> }
     data class OfCaption(override val id: String, override val words: Set<String> = emptySet()) : OfWords
@@ -62,6 +64,13 @@ enum class Page(val label: String, val word: Boolean = true) { TEMPLATES("Templa
 const val MIN_AREA = 0.06f
 
 enum class Listen(val label: String) { VIDEO("Video"), MUSIC("Music"), ALL("All") }
+
+/** What captions are written from. Of songs it is the isolated voice, whatever part of them plays; alone they are also heard at full volume. */
+fun Project.heard(from: Listen): Project = when (from) {
+    Listen.VIDEO -> copy(audio = emptyList(), videoMuted = false)
+    Listen.MUSIC -> eachClip { it.copy(muted = true) }.copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f, gainDb = 0f, fadeInUs = 0, fadeOutUs = 0, keys = it.keys - SOUND_DIALS) })
+    Listen.ALL -> copy(audio = audio.map { it.copy(voiceOnly = false, stem = Part.VOICE, voiceDb = 0f, keys = it.keys - VOICE) })
+}
 
 /** State and actions of one open project. Main thread only. */
 class Editor(private val context: Context, saved: Project) {
@@ -97,6 +106,8 @@ class Editor(private val context: Context, saved: Project) {
     /** Songs on their way, with the one in the timeline they are for if there is one. */
     private val waiting = mutableMapOf<String, String?>()
     private val tried = mutableSetOf<Pair<String, Span>>()
+    /** Songs whose music was looked at for beats, and how old their voice was. */
+    private val detected = mutableMapOf<String, Long>()
     private var voices = emptyMap<String, List<Span>>()
     /** The files that [strips] and [waves] were made from. */
     private var files = emptyMap<String, String?>()
@@ -133,6 +144,9 @@ class Editor(private val context: Context, saved: Project) {
     /** The chosen word when it is only one. */
     val word: Word? get() = words.singleOrNull()
     val sound: Sound? get() = clip ?: audio
+    val mark: Mark? get() = (sel as? Sel.OfMark)?.let { s -> project.marks.find { it.id == s.id } }
+    /** The marker that is being given a name. */
+    var naming by mutableStateOf<Mark?>(null)
     val now: Long get() = project.toFrame(player.position.value)
     val style: CaptionStyle get() = words.firstOrNull().let { w -> textNow?.let { w?.style ?: it.style } ?: project.captions.let { t -> caption?.let { c -> w?.let { t.styleOf(c, it) } ?: t.styleOf(c) } ?: t.style } }
 
@@ -181,7 +195,7 @@ class Editor(private val context: Context, saved: Project) {
         project = p
         // Selections of removed things go away, and panels about them
         val some = p.captions.items.isNotEmpty()
-        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; is Sel.OfJoin -> join == null; else -> clip == null && audio == null && caption == null && text == null }
+        val lost = when (val s = sel) { Sel.None -> false; is Sel.OfTrack -> s.id != MAIN && p.overlays.none { it.id == s.id }; is Sel.OfJoin -> join == null; else -> clip == null && audio == null && caption == null && text == null && mark == null }
         if (lost) {
             sel = if (some && sel.ofCaptions) Sel.Captions else Sel.None
             if (sel == Sel.None && panel !in listOf(Panel.LEVELS, Panel.CAPTIONS, Panel.LINES, Panel.FRAME)) panel = null
@@ -322,7 +336,7 @@ class Editor(private val context: Context, saved: Project) {
         scope.launch {
             val new = withContext(Dispatchers.IO) {
                 if (old?.lost == true && Finder.relink(context, old, uri)) null
-                else runCatching { Importer.media(context, uri) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrElse { return@withContext old }
+                else runCatching { Importer.media(context, uri) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrNull() ?: return@withContext old
             }
             if (new == null) say("Found ${old?.name}")
             else if (new.id != c.mediaId) edit("Replace clip") { p -> p.eachClip { if (it.id == c.id) it.over(new, old) else it } }
@@ -330,8 +344,20 @@ class Editor(private val context: Context, saved: Project) {
         }
     }
 
-    /** Clips moved from this project to [new]; the captions go along if they should. */
-    private fun Project.follow(new: Project) = if (Store.settings.value.captionsFollow) following(new, Store.media.value) else new
+    /** Marks the playhead, or selects the marker that is there already. */
+    fun addMark() {
+        val at = now
+        val there = project.marks.find { abs(it.us - at) <= touch }
+        if (there != null) select(Sel.OfMark(there.id)) else edit { it.copy(marks = it.marks + Mark(us = at)) }
+    }
+    /** The marker [by] places after the selected one. */
+    fun markBeside(by: Int): Mark? = project.marks.sortedBy { it.us }.let { l -> l.indexOfFirst { it.id == mark?.id }.takeIf { it >= 0 }?.let { l.getOrNull(it + by) } }
+    /** Selects that one and takes the playhead there. */
+    fun goToMark(by: Int) { val m = markBeside(by) ?: return; player.pause(); player.seek(m.us.coerceAtMost(project.durationUs)); select(Sel.OfMark(m.id)) }
+    fun changeMark(id: String, f: (Mark) -> Mark) = live { p -> p.copy(marks = p.marks.map { if (it.id == id) f(it) else it }) }
+
+    /** Clips moved from this project to [new]; the captions of their videos go along if they should. */
+    private fun Project.follow(new: Project) = if (Store.settings.value.captionsFollow) following(new) else new
 
     /** Changes place or part of a clip. Works from the state before the drag, so captions cut off on the way return when dragging back. */
     fun changeClip(id: String, f: (Clip) -> Clip) {
@@ -380,6 +406,29 @@ class Editor(private val context: Context, saved: Project) {
         (if (by > 0) l.firstOrNull { it > now + touch } else l.lastOrNull { it < now - touch })?.let { player.pause(); player.seek(it); key = null }
     }
 
+    /** Turns the chosen mask into what [make] gives, or adds one when there is none or a [new] one is wanted. */
+    fun makeMask(new: Boolean = false, make: (Mask) -> Mask) {
+        val c = clip ?: return
+        val old = mask.takeIf { !new }
+        val m = make(Mask(old?.id ?: newId(), x = (c.crop.left + c.crop.right) / 2, y = (c.crop.top + c.crop.bottom) / 2, mode = old?.mode ?: MaskMode.ADD, invert = old?.invert ?: false, zeroUs = c.inUs))
+        // Another pattern has other properties
+        updateClip { q -> q.copy(masks = if (old == null) q.masks.with(m) else q.masks.map { if (it.id == m.id) m else it }, keys = q.keys.filterKeys { !it.startsWith(maskDial(m.id, "")) }) }; end()
+        maskId = m.id
+    }
+
+    /** Masks the clip with a file from the phone. */
+    fun maskWith(uri: Uri) = scope.launch {
+        val m = withContext(Dispatchers.IO) { runCatching { Importer.media(context, uri) }.onFailure { Jobs.fail(it.message ?: "Cannot open file") }.getOrNull() } ?: return@launch
+        matte { it.copy(from = MatteFrom.MEDIA, mediaId = m.id) }
+        refresh()
+    }
+
+    /** Changes the picture the chosen mask works with. */
+    fun matte(f: (Matte) -> Matte) {
+        if (mask?.matte == null) makeMask(true) { it.copy(matte = f(Matte()), width = 1f, height = 1f, feather = 1f) }
+        else { updateMask { m -> m.copy(matte = f(m.matte!!)) }; end() }
+    }
+
     /** In the middle of what shows of the clip, a little aside from the masks already there. */
     fun addMask(shape: MaskShape) {
         val c = clip ?: return
@@ -387,9 +436,7 @@ class Editor(private val context: Context, saved: Project) {
         val w = m.displayWidth.toFloat(); val h = m.displayHeight.toFloat()
         val side = .6f * minOf(c.crop.width * w, c.crop.height * h) / minOf(w, h)
         val off = .06f * (c.masks.size % 5)
-        val new = Mask(shape = shape, x = c.crop.left + c.crop.width * (.5f + off), y = c.crop.top + c.crop.height * (.5f + off), width = side, height = side)
-        updateClip { it.copy(masks = it.masks + new) }; end()
-        maskId = new.id
+        makeMask(true) { it.copy(shape = shape, x = c.crop.left + c.crop.width * (.5f + off), y = c.crop.top + c.crop.height * (.5f + off), width = side, height = side) }
     }
     fun updateMask(f: (Mask) -> Mask) { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.map { if (it.id == id) f(it) else it }) } }
     fun removeMask() { val id = mask?.id ?: return; updateClip { c -> c.copy(masks = c.masks.filter { it.id != id }, keys = c.keys.filterKeys { !it.startsWith(maskDial(id, "")) }) }; end() }
@@ -404,7 +451,7 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfCaption -> splitCaption()
             is Sel.OfText -> edit("Split text") { it.splitText(s.id, t) }
             is Sel.OfClip -> edit("Split clip") { it.splitClip(s.id, t) }
-            Sel.None, Sel.Captions, is Sel.OfTrack, is Sel.OfJoin -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit("Split everything") { new } }
+            Sel.None, Sel.Captions, is Sel.OfTrack, is Sel.OfJoin, is Sel.OfMark -> project.splitAll(t).let { new -> if (new == project) say("Nothing to split here") else edit("Split everything") { new } }
         }
     }
 
@@ -416,7 +463,7 @@ class Editor(private val context: Context, saved: Project) {
             is Sel.OfAudio -> audio!!.let { a -> val (q, c) = p.duplicate(a); edit("Duplicate song") { q }; Triple(a.endUs, c.startUs, Sel.OfAudio(c.id)) }
             is Sel.OfText -> text!!.let { t -> val (q, c) = p.duplicate(t); edit("Duplicate text") { q }; Triple(t.endUs, c.startUs, Sel.OfText(c.id)) }
             is Sel.OfCaption -> caption!!.let { o -> val (q, c) = p.duplicate(o) ?: return say("No room for a copy"); edit("Duplicate caption") { q }; Triple(o.endUs, c.startUs, Sel.OfCaption(c.id)) }
-            Sel.Captions, Sel.None, is Sel.OfTrack, is Sel.OfJoin -> return
+            Sel.Captions, Sel.None, is Sel.OfTrack, is Sel.OfJoin, is Sel.OfMark -> return
         }
         select(new)
         // It may be far out of sight
@@ -434,6 +481,7 @@ class Editor(private val context: Context, saved: Project) {
                 else t.copy(items = t.items.filter { it.id != s.id })
             })
             is Sel.OfText -> p.copy(texts = p.texts.filter { it.id != s.id })
+            is Sel.OfMark -> p.copy(marks = p.marks.filter { it.id != s.id })
             Sel.Captions -> p.copy(captions = p.captions.copy(items = emptyList()))
             is Sel.OfJoin -> p.eachClip { if (it.id == s.id) it.copy(join = null) else it }
             Sel.None -> p
@@ -462,7 +510,7 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Waveform of what is heard of a sound. */
     fun wave(s: Sound): ByteArray? = when (s.part) {
-        Part.ALL -> null
+        Part.ALL -> if (!s.split || VOICE in s.keys || REST in s.keys || !Store.isolated(s)) null else if (s.restDb <= OFF_DB) waves["${s.mediaId}/voice"] else if (s.voiceDb <= OFF_DB) waves["${s.mediaId}/rest"] else null
         Part.VOICE -> waves["${s.mediaId}/voice"]
         Part.REST -> waves["${s.mediaId}/rest"].takeIf { Store.isolated(s) }
     } ?: waves[s.mediaId]
@@ -480,6 +528,30 @@ class Editor(private val context: Context, saved: Project) {
         )
     }
 
+    /**
+     * Level of the [voice] or of the rest of a sound: as a [whole], else at the playhead when it has keyframes. A part that was
+     * left out comes back with it, and the one that was heard alone keeps its level.
+     */
+    fun setLevel(s: Sound, voice: Boolean, db: Float, whole: Boolean = false) {
+        val part = if (s.part != (if (voice) Part.REST else Part.VOICE)) s.part else if (db <= OFF_DB) return else Part.ALL
+        fun keys(k: Map<String, List<Key>>, was: Float) = k.louder(db - was, if (voice) VOICE else REST)
+        fun clip(c: Clip) = c.copy(voiceOnly = false, stem = part, voiceDb = if (voice) db else c.voiceDb, restDb = if (voice) c.restDb else db)
+        fun song(a: AudioClip) = a.copy(voiceOnly = false, stem = part, voiceDb = if (voice) db else a.voiceDb, restDb = if (voice) a.restDb else db)
+        live { p ->
+            p.eachClip { c -> if (c.id != s.id) c else if (whole) clip(c).copy(keys = keys(c.keys, if (voice) c.voiceDb else c.restDb)) else c.tuned(spot(c), touch, ::clip) }
+                .copy(audio = p.audio.map { a -> if (a.id != s.id) a else if (whole) song(a).copy(keys = keys(a.keys, if (voice) a.voiceDb else a.restDb)) else a.tuned(spot(a), touch, ::song) })
+        }
+    }
+
+    private fun levels(id: String, part: Part, voice: Float, rest: Float) = live { p ->
+        fun keys(k: Map<String, List<Key>>) = if (part == Part.ALL) k - VOICE - REST else k
+        p.eachClip { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest, keys = keys(it.keys)) else it }
+            .copy(audio = p.audio.map { if (it.id == id) it.copy(voiceOnly = false, stem = part, voiceDb = voice, restDb = rest, keys = keys(it.keys)) else it })
+    }
+
+    /** Isolates the voice of the selected sound without changing what plays. */
+    fun splitVoice() { sound?.let { s -> isolate(s.mediaId, Store.media.value[s.mediaId]?.voice.orEmpty().missing(wanted(s))) } }
+
     private fun wanted(s: Sound): Span {
         val whole = Store.media.value[s.mediaId]?.durationUs ?: s.outUs
         return if (Store.settings.value.voiceCutOnly) s.heard else Span(0, whole)
@@ -488,16 +560,22 @@ class Editor(private val context: Context, saved: Project) {
     /** Plays only a part of the selected sound, isolating the voice where that is still missing. [redo] runs again with the chosen model. */
     fun play(part: Part, redo: Boolean = false) {
         val s = sound ?: return
-        setSound(part = part); end()
-        if (part == Part.ALL) return
+        if (!redo) {
+            // The original is as it was recorded, and a part that was turned off comes back when it is chosen
+            fun on(db: Float) = if (part == Part.ALL || db <= OFF_DB) 0f else db
+            levels(s.id, part, on(s.voiceDb), on(s.restDb)); end()
+            if (part == Part.ALL) return
+        }
         val have = Store.media.value[s.mediaId]?.voice.orEmpty()
         val parts = if (redo) listOf(wanted(s)) else if (Store.isolated(s)) emptyList() else have.missing(wanted(s))
         if (parts.isNotEmpty()) isolate(s.mediaId, parts)
     }
 
+    private fun voiceModel() = Models.voice.find { it.id == Store.settings.value.voiceModel } ?: Models.voice.last()
+
     private fun isolate(mediaId: String, parts: List<Span>) {
         tried += parts.map { mediaId to it }
-        val m = Models.voice.find { it.id == Store.settings.value.voiceModel } ?: Models.voice.last()
+        val m = voiceModel()
         Jobs.start("voice:$mediaId", "Voice", Lane.MODEL, Store.media.value[mediaId]?.name.orEmpty()) { progress ->
             val get = m.id !in Models.ready.value
             if (get) Models.fetch(context, m) { progress(it * 0.3f) }
@@ -507,12 +585,19 @@ class Editor(private val context: Context, saved: Project) {
 
     /** Longer trims can reach sound that was never isolated; that part is added on its own, once. */
     private fun extendVoice() {
-        (project.allClips + project.audio).filter { it.part != Part.ALL }.groupBy { it.mediaId }.forEach { (id, l) ->
+        (project.allClips + project.audio).filter { it.split || it is AudioClip && it.musicOnly }.groupBy { it.mediaId }.forEach { (id, l) ->
             if (Jobs.running.value.containsKey("voice:$id") || !Store.mediaFile(id, "audio.pcm").isFile) return@forEach
             // A song on its way back has its sound before it is saved
             val have = Store.media.value[id]?.takeIf { !it.deleted }?.voice ?: return@forEach
             val parts = l.flatMap { have.missing(it.heard) }.fold(emptyList<Span>()) { out, s -> out.with(s) }.filter { (id to it) !in tried }
             if (parts.isNotEmpty()) isolate(id, parts)
+        }
+        project.audio.filter { it.musicOnly && it.markers != MarkerMode.OFF }.map { it.mediaId }.distinct().forEach { id ->
+            val m = Store.media.value[id] ?: return@forEach
+            val voice = Store.mediaFile(id, "voice.pcm")
+            if (m.deleted || m.musicPeaks != null || m.voice.isEmpty() || "voice:$id" in Jobs.running.value || "beats:$id" in Jobs.running.value || !voice.isFile) return@forEach
+            // Once for each state of the voice, also when it fails
+            if (detected.put(id, voice.lastModified()) != voice.lastModified()) Jobs.start("beats:$id", "Beats", Lane.MEDIA, m.name) { findBeats(id, true) }
         }
     }
 
@@ -710,7 +795,7 @@ class Editor(private val context: Context, saved: Project) {
                 p.track { it.snapEnds(m, range, p.frameUs, only) } to
                     p.captions.items.indices.filter { only == null || p.captions.items[it].id == only }.mapNotNull { i -> p.captions.reach(i, range, p.frameUs)?.let { Edge(it, p.captions.landing(i, m, range, p.frameUs)) } }
             }
-            Sel.None, is Sel.OfJoin -> null
+            Sel.None, is Sel.OfJoin, is Sel.OfMark -> null
         }
     }
 
@@ -737,15 +822,23 @@ class Editor(private val context: Context, saved: Project) {
         val p = project
         val set = Store.settings.value
         val m = Models.speech.firstOrNull { it.id == set.speechModel } ?: Models.speech[0]
-        val heard = when (from) {
-            Listen.VIDEO -> p.copy(audio = emptyList(), videoMuted = false)
-            Listen.MUSIC -> p.eachClip { it.copy(muted = true) }
-            Listen.ALL -> p
-        }
+        val heard = p.heard(from)
+        val voice = voiceModel()
         Jobs.start("captions:${p.id}", "Captions", Lane.MODEL, p.name) { progress ->
-            val get = m.id !in Models.ready.value
-            if (get) Models.fetch(context, m) { progress(it * 0.5f) }
-            val words = Transcriber.run(context, heard, m, set.language, set.threads) { progress(if (get) 0.5f + it * 0.5f else it) }
+            // Looked up only now, as a job before this one may have isolated some of it
+            val missing = heard.audio.filter { !it.muted && !Store.isolated(it) && Store.mediaFile(it.mediaId, "audio.pcm").isFile }.groupBy { it.mediaId }
+                .mapValues { (id, l) -> Store.media.value[id]?.voice.orEmpty().let { have -> l.flatMap { have.missing(wanted(it)) }.fold(emptyList<Span>()) { out, s -> out.with(s) } } }.filterValues { it.isNotEmpty() }
+            withContext(Dispatchers.Main) { missing.forEach { (id, l) -> tried += l.map { id to it } } }
+            // Each step with its share of the time
+            val steps = buildList<Pair<Float, suspend ((Float) -> Unit) -> Unit>> {
+                if (missing.isNotEmpty() && voice.id !in Models.ready.value) add(1f to { Models.fetch(context, voice, it) })
+                missing.forEach { (id, l) -> add(3f / missing.size to { VoiceIsolator.run(id, l, voice, set.threads, it) }) }
+                if (m.id !in Models.ready.value) add(1f to { Models.fetch(context, m, it) })
+            }
+            val total = steps.sumOf { it.first.toDouble() }.toFloat() + 1f
+            var done = 0f
+            steps.forEach { (share, run) -> val at = done; run { progress((at + it * share) / total) }; done += share }
+            val words = Transcriber.run(context, heard, m, set.language, set.threads) { progress((done + it) / total) }
             check(words.isNotEmpty()) { "No speech" }
             withContext(Dispatchers.Main) {
                 val look = set.template?.let { id -> Store.templates.value.find { it.id == id } }
@@ -753,7 +846,7 @@ class Editor(private val context: Context, saved: Project) {
                     val style = if (t.items.isEmpty() && look != null) look.style else t.style
                     val q = t.copy(style = style)
                     val items = phrases(words, set.wordsPerCaption) { w -> fits(q, w, null) }
-                        .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w) }.withoutOverlap()
+                        .map { w -> Caption(startUs = w.first().startUs, endUs = maxOf(w.last().endUs, w.first().startUs + MIN_CAPTION_US), words = w, mediaId = heard.speaker((w.first().startUs + w.last().endUs) / 2, Store.media.value)) }.withoutOverlap()
                         // Times are estimates; running past the last sound would add black frames at the end
                         .filter { it.startUs < q0.soundUs }.map { it.copy(endUs = minOf(it.endUs, q0.soundUs)) }
                     q.copy(items = items.linger(set.captionHoldMs * 1000L, q0.soundUs))

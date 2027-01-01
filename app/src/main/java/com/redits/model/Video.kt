@@ -37,7 +37,10 @@ val Project.tracks: List<VideoTrack> get() = listOf(VideoTrack(MAIN, clips, vide
 /** Puts [l] in place of all tracks. The first one is the main video, and the one that was hands its id over to it. */
 fun Project.withTracks(l: List<VideoTrack>): Project {
     val first = l[0]
-    return copy(clips = first.clips, videoSync = first.syncAll, videoMuted = first.muted, videoHidden = first.hidden, overlays = l.drop(1).map { if (it.id == MAIN) it.copy(id = first.id) else it })
+    // Masks go on using the track they were made with
+    fun new(id: String?) = if (id == MAIN) first.id else if (id == first.id) MAIN else id
+    val p = copy(clips = first.clips, videoSync = first.syncAll, videoMuted = first.muted, videoHidden = first.hidden, overlays = l.drop(1).map { if (it.id == MAIN) it.copy(id = first.id) else it })
+    return if (first.id == MAIN || allClips.none { c -> c.masks.any { it.matte?.track != null } }) p else p.eachClip { c -> c.copy(masks = c.masks.map { m -> m.copy(matte = m.matte?.let { it.copy(track = new(it.track)) }) }) }
 }
 
 /** The clips of all tracks, back to front. */
@@ -72,8 +75,8 @@ fun Project.onTrack(track: String, f: (List<Clip>) -> List<Clip>): Project {
 fun Project.eachClip(f: (Clip) -> Clip): Project = copy(clips = clips.map(f), overlays = overlays.map { it.copy(clips = it.clips.map(f)) })
 
 /** Everything about the picture as in [o]. */
-fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks, move = o.move,
-    keys = (o.keys - VOLUME).shifted(inUs - o.inUs) + keys.filterKeys { it == VOLUME })
+fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scale, x = o.x, y = o.y, rotation = o.rotation, adjust = o.adjust, opacity = o.opacity, blend = o.blend, masks = o.masks.shifted(inUs - o.inUs), move = o.move,
+    keys = (o.keys - SOUND_DIALS).shifted(inUs - o.inUs) + keys.filterKeys { it in SOUND_DIALS })
 
 /**
  * The clip with the file [m] in the place of [old], as long as before if that is long enough. The same footage goes on where it
@@ -81,7 +84,7 @@ fun Clip.look(o: Clip): Clip = copy(crop = o.crop, fill = o.fill, scale = o.scal
  */
 fun Clip.over(m: Media, old: Media?): Clip {
     val from = if (old != null && m.like(old)) inUs.coerceIn(0, maxOf(0, m.durationUs - durationUs)) else if (m.isImage) IMAGE_US / 2 else 0
-    return copy(mediaId = m.id, inUs = from, outUs = minOf(from + durationUs, m.durationUs), keys = keys.shifted(from - inUs))
+    return copy(mediaId = m.id, inUs = from, outUs = minOf(from + durationUs, m.durationUs), keys = keys.shifted(from - inUs), masks = masks.shifted(from - inUs))
 }
 
 /** Changes a clip. On a synced track all others then look like it. */
@@ -191,30 +194,27 @@ fun Project.snapClips(track: String, id: String?, media: Map<String, Media>, ran
     return onTrack(track) { l -> l.zip(spans) { c, s -> c.copy(startUs = s.from, inUs = s.from - c.zeroUs, outUs = s.to - c.zeroUs) } } to edges
 }
 
-// ---- Captions stay on the footage they were spoken over
+// ---- Captions stay on the video they were written from
 
-/** The clip heard at [us]: the main video, unless that is silent and another one is not. */
-private fun Project.speaker(us: Long, all: List<Placed>, media: Map<String, Media>): Placed? {
-    val here = all.filter { us in it }
-    val loud = here.filter { p -> !p.clip.muted && media[p.clip.mediaId]?.hasAudio != false && if (p.track == MAIN) !videoMuted else overlays.none { it.id == p.track && it.muted } }
-    return loud.firstOrNull { it.track == MAIN } ?: loud.lastOrNull() ?: here.firstOrNull { it.track == MAIN }
+/** The file of the clip heard at [us]: the main video, unless that is silent and another one is not. Null where a song plays as well, as it could be either. */
+fun Project.speaker(us: Long, media: Map<String, Media>): String? {
+    if (audio.any { !it.muted && us in it.startUs until it.endUs }) return null
+    val loud = placed().filter { p -> us in p && !p.clip.muted && media[p.clip.mediaId]?.hasAudio != false && if (p.track == MAIN) !videoMuted else overlays.none { it.id == p.track && it.muted } }
+    return (loud.firstOrNull { it.track == MAIN } ?: loud.lastOrNull())?.clip?.mediaId
 }
 
-/** [new], which has the same captions as this but other clips, with every caption moved along with its clip. */
-fun Project.following(new: Project, media: Map<String, Media> = emptyMap()): Project {
-    if (captions.items.isEmpty()) return new
+/** [new], which has the same captions as this but other clips, with every caption moved along with the video it was written from. None of them gets lost, whatever happens to the clips. */
+fun Project.following(new: Project): Project {
+    if (captions.items.none { it.mediaId != null }) return new
     val old = placed()
     val now = new.placed().associateBy { it.clip.id }
-    val moved = captions.items.mapNotNull { c ->
+    val moved = captions.items.map { c ->
         // Anchor on whatever part of the caption survives the edit
-        val spoken = listOf(c.startUs, (c.startUs + c.endUs) / 2, c.endUs - 1).mapNotNull { us -> speaker(us, old, media)?.let { us to it } }
-        if (spoken.isEmpty()) return@mapNotNull c
-        val (was, to) = spoken.firstNotNullOfOrNull { (us, p) -> now[p.clip.id]?.takeIf { us - p.zeroUs in it.clip.inUs until it.clip.outUs }?.let { p to it } } ?: return@mapNotNull null
-        val s = c.shift(to.zeroUs - was.zeroUs)
-        val from = if (c.startUs >= was.startUs) maxOf(s.startUs, to.startUs) else maxOf(s.startUs, 0)
-        val end = if (c.endUs <= was.endUs) minOf(s.endUs, to.endUs) else s.endUs
-        val words = s.words.filter { it.endUs > from && it.startUs < end }
-        if (words.isEmpty() || end - from < MIN_CAPTION_US * 9 / 10) null else s.copy(startUs = from, endUs = end, words = words)
+        val by = if (c.mediaId == null) null else listOf(c.startUs, (c.startUs + c.endUs) / 2, c.endUs - 1).firstNotNullOfOrNull { us ->
+            val p = old.filter { us in it && it.clip.mediaId == c.mediaId }.let { l -> l.find { it.track == MAIN } ?: l.lastOrNull() } ?: return@firstNotNullOfOrNull null
+            now[p.clip.id]?.takeIf { us - p.zeroUs in it.clip.inUs until it.clip.outUs }?.let { it.zeroUs - p.zeroUs }
+        }
+        if (by == null || by == 0L) c else c.shift(by).let { s -> if (s.startUs >= 0) s else s.copy(startUs = 0, words = s.words.map { it.copy(startUs = maxOf(0, it.startUs), endUs = maxOf(0, it.endUs)) }) }
     }
-    return new.copy(captions = new.captions.copy(items = moved.sortedBy { it.startUs }.withoutOverlap()))
+    return if (moved == captions.items) new else new.copy(captions = new.captions.copy(items = moved.sortedBy { it.startUs }.withoutOverlap()))
 }

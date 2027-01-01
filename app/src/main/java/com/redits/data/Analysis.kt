@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import android.opengl.GLES30
 import androidx.core.graphics.scale
 import com.redits.audio.Pcm
@@ -43,7 +44,7 @@ const val WAVE_RATE = 100
 
 /** Reads size, length and rotation. Throws when the file is not playable. */
 fun probe(context: Context, id: String, uri: Uri, name: String): Media {
-    val type = context.contentResolver.getType(uri) ?: URLConnection.guessContentTypeFromName(uri.path.orEmpty())
+    val type = context.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(uri.path.orEmpty().substringAfterLast('.').lowercase()) ?: URLConnection.guessContentTypeFromName(uri.path.orEmpty())
     if (type?.startsWith("image/") == true) return decodeImage(context, uri).let { Media(id, uri.toString(), name, false, IMAGE_US, it.width, it.height, hasAudio = false, isImage = true) }
     val x = MediaExtractor()
     try {
@@ -231,12 +232,14 @@ fun writeWave(id: String, pcm: String, wave: String, minus: String? = null) {
     Store.mediaFile(id, wave).writeBytes(out)
 }
 
-fun findBeats(id: String) {
+fun findBeats(id: String, musicOnly: Boolean = false) {
     val pcm = Store.pcm(id, false) ?: return
-    val env = onsetEnvelope(pcm.frames, pcm::mono)
+    val parts = Store.media.value[id]?.voice.orEmpty()
+    val env = onsetEnvelope(pcm.frames, if (musicOnly) pcm.without(Store.pcm(id, true) ?: return, parts) else pcm::mono)
     val peaks = pickPeaks(env)
     val beats = trackBeats(env)
-    Store.updateMedia(id) { it.copy(peaks = peaks, beats = beats) }
+    // More of the voice may have been isolated meanwhile
+    Store.updateMedia(id) { if (!musicOnly) it.copy(peaks = peaks, beats = beats) else if (it.voice == parts) it.copy(musicPeaks = peaks, musicBeats = beats) else it }
 }
 
 // ---- Picture

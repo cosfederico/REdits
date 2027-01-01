@@ -48,21 +48,18 @@ class VideoTest {
         assertEquals(0f, both.syncVideo("t", false).addTo("t", listOf(Clip("n", "o", 0, S)), 9 * S).clipsOf("t").last().x)
     }
 
-    @Test fun captionsFollowTheVideoThatSpeaks() {
-        val q = p.copy(captions = CaptionTrack(items = listOf(cap("c", 2 * S + S / 2, 3 * S))))
-        fun moved(r: Project) = r.following(r.onTrack("t") { l -> l.map { if (it.id == "x") it.copy(startUs = it.startUs + S) else it } }, media).captions.items.singleOrNull()?.startUs
+    @Test fun captionsBelongToTheVideoThatSpeaks() {
+        val main = p.clips[0].mediaId; val other = p.allClips.first { it.id == "x" }.mediaId
+        fun Project.heard() = speaker(2 * S + S / 2, media)
         // Sound of the main video wins
-        assertEquals(2 * S + S / 2, moved(q))
-        val muted = q.copy(videoMuted = true)
-        assertEquals(3 * S + S / 2, moved(muted)); assertEquals(3 * S + S / 2, moved(q.copy(clips = listOf(Clip("a", "silent", 0, 10 * S)))))
-        assertEquals(2 * S + S / 2, moved(muted.copy(overlays = muted.overlays.map { it.copy(muted = true) })))
-        // A slide takes them along and cuts them at the edge, in both kinds of track
-        fun slide(r: Project, id: String, by: Long) = r.following(r.onTrack(r.trackOf(id)!!) { l -> l.map { if (it.id == id) it.slide(by, 60 * S) else it } }, media).captions.items.map { it.startUs to it.endUs }
-        assertEquals(listOf(2 * S + 200_000 to 2 * S + 700_000), slide(muted, "x", 300_000))
-        assertEquals(listOf(2 * S to 2 * S + 200_000), slide(muted, "x", 800_000)); assertEquals(emptyList<Any>(), slide(muted, "x", 2 * S))
-        assertEquals(listOf(S to S + S / 2), slide(q, "a", S + S / 2)); assertEquals(listOf(2 * S + S / 2 to 3 * S), slide(q, "x", S))
-        // Trims of the main video leave captions of the other one alone
-        assertEquals(2 * S + S / 2, muted.following(muted.copy(clips = listOf(Clip("a", "m", 5 * S, 10 * S))), media).captions.items.single().startUs)
+        assertEquals(main, p.heard())
+        val muted = p.copy(videoMuted = true)
+        assertEquals(other, muted.heard()); assertEquals(other, p.copy(clips = listOf(Clip("a", "silent", 0, 10 * S))).heard())
+        assertNull(muted.copy(overlays = muted.overlays.map { it.copy(muted = true) }).heard())
+        // With a song over it, it could be either
+        assertNull(p.copy(audio = listOf(AudioClip("s", "s", 0, 0, 9 * S))).heard())
+        fun moved(from: String?, id: String): Long { val q = p.copy(captions = CaptionTrack(items = listOf(cap("c", 2 * S + S / 2, 3 * S).copy(mediaId = from)))); return q.following(q.eachClip { if (it.id == id) it.copy(startUs = it.startUs + S) else it }).captions.items.single().startUs }
+        assertEquals(3 * S + S / 2, moved(other, "x")); assertEquals(2 * S + S / 2, moved(main, "x")); assertEquals(2 * S + S / 2, moved(null, "x"))
     }
 
     @Test fun overlayClipsSplitCopyAndSnap() {

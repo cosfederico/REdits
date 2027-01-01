@@ -63,14 +63,14 @@ class TimelineUiTest {
         inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) }
         Store.save(probe(app, "test-sync", Uri.fromFile(f), "sync").copy(scenes = listOf(2 * S, 4 * S)))
         val p = Project(id = "test-ui", name = "t", clips = listOf(Clip("a", "test-sync", 0, 3 * S), Clip("b", "test-sync", 3 * S, 6 * S)),
-            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2)))))).upgraded()
+            captions = CaptionTrack(items = listOf(Caption("c", S / 2, 2 * S + S / 2, listOf(word("w1", S / 2, S), word("w2", S, 2 * S), word("w3", 2 * S, 5 * S / 2)), mediaId = "test-sync")))).upgraded()
         scene = ActivityScenario.launch(MainActivity::class.java)
         scene.onActivity { a ->
             e = Editor(app, p)
             mid = a.resources.displayMetrics.widthPixels / 2f; d = a.resources.displayMetrics.density
             a.setContent { REditsTheme { Column { Timeline(e, Modifier.fillMaxWidth().height(260.dp)) {}; Preview(e, Modifier.fillMaxWidth().height(300.dp)) } } }
         }
-        inst.waitForIdleSync(); SystemClock.sleep(400)
+        idle(); SystemClock.sleep(400)
     }
 
     @After fun close() { scene.onActivity { e.close(); Store.deleteProject("test-ui"); Store.deleteMedia("test-song"); Store.media.value.values.filter { it.name == "image" || it.uri.endsWith("image.png") }.forEach { Store.deleteMedia(it.id) }; Store.deleteMedia("test-image") }; scene.close(); SystemClock.sleep(500) }
@@ -93,10 +93,13 @@ class TimelineUiTest {
         send(t, MotionEvent.ACTION_DOWN, x0 to y); SystemClock.sleep(hold)
         for (i in 1..12) { send(t, MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 12 to y + (y1 - y) * i / 12); SystemClock.sleep(16) }
         SystemClock.sleep(120)
-        send(t, MotionEvent.ACTION_UP, x1 to y1); SystemClock.sleep(700); inst.waitForIdleSync()
+        send(t, MotionEvent.ACTION_UP, x1 to y1); SystemClock.sleep(700); idle()
     }
 
-    private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); inst.waitForIdleSync() }
+    private fun tap(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(250); idle() }
+
+    /** Samples that play can keep a slow device from ever being idle. */
+    private fun idle() { val done = java.util.concurrent.CountDownLatch(1); inst.waitForIdle { done.countDown() }; done.await(2, java.util.concurrent.TimeUnit.SECONDS) }
 
     /** Where something with this text or description is on screen, null when it is not there. */
     private fun find(label: String): android.graphics.Rect? {
@@ -112,15 +115,40 @@ class TimelineUiTest {
         while ((find(label) != null) != there) { assertTrue("$label, expected $there", SystemClock.uptimeMillis() < end); SystemClock.sleep(100) }
     }
 
-    private fun press(label: String) { val r = find(label) ?: error("No $label"); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400) }
+    private fun press(label: String) { sees(label); val r = find(label) ?: error("No $label"); tap(r.exactCenterX(), r.exactCenterY()); SystemClock.sleep(400) }
 
     @Test fun pinchZooms() {
         val t = SystemClock.uptimeMillis(); val y = clipY; val s = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
         send(t, MotionEvent.ACTION_DOWN, mid - 60 to y); send(t, MotionEvent.ACTION_POINTER_DOWN or s, mid - 60 to y, mid + 60 to y)
         for (i in 1..12) { send(t, MotionEvent.ACTION_MOVE, mid - 60 - i * 15 to y, mid + 60 + i * 15 to y); SystemClock.sleep(16) }
         send(t, MotionEvent.ACTION_POINTER_UP or s, mid - 240 to y, mid + 240 to y); send(t, MotionEvent.ACTION_UP, mid - 240 to y)
-        inst.waitForIdleSync()
+        idle()
         assertEquals(240f, e.zoom, 30f)
+    }
+
+    @Test fun markersAreTappedMovedNamedAndDeleted() {
+        fun marks() = e.project.marks.map { it.us to it.name }
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }; idle()
+        press("Add marker"); assertEquals(listOf(0L to ""), marks()); assertEquals(Sel.None, e.sel)
+        // There is one already
+        press("Add marker"); assertEquals(1, marks().size); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        SystemClock.sleep(700); val y = find("Timeline")!!.top + 30 * d
+        // It snaps to the cut, where others snap to it
+        drag(x(0), y, x(3 * S) - 6 * d); assertEquals(listOf(3 * S to ""), marks())
+        tap(x(3 * S), y); assertEquals(Sel.None, e.sel)
+        drag(x(3 * S), y, x(3 * S), 900); press("Rename"); sees("Save")
+        press("Cancel"); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        scene.onActivity { e.changeMark(e.mark!!.id) { it.copy(us = S, name = "A rather long name") }; e.end(); e.select(Sel.None) }; idle()
+        // Also its name selects it
+        tap(x(S) + 30 * d, y); assertEquals(Sel.OfMark(e.project.marks[0].id), e.sel)
+        // From one to the next, and no further
+        scene.onActivity { e.edit { it.copy(marks = it.marks + Mark("m2", 2 * S)) } }; idle()
+        press("Previous"); assertEquals(S, e.mark!!.us)
+        press("Next"); assertEquals("m2", e.mark!!.id); assertEquals(2 * S, e.player.position.value)
+        press("Next"); assertEquals("m2", e.mark!!.id)
+        val button = find("Add marker"); press("Previous"); assertEquals(S, e.player.position.value); assertEquals("It stays beside any timecode", button, find("Add marker"))
+        scene.onActivity { e.edit { it.copy(marks = it.marks.filter { m -> m.id != "m2" }) } }; idle()
+        press("Delete"); assertEquals(0, marks().size); assertEquals(Sel.None, e.sel)
     }
 
     @Test fun scrollMovesPlayhead() {
@@ -135,7 +163,7 @@ class TimelineUiTest {
         send(t, MotionEvent.ACTION_DOWN, x0 to y); SystemClock.sleep(100); send(t, MotionEvent.ACTION_MOVE, x1 to y); SystemClock.sleep(100)
         for (i in 1..12) { SystemClock.sleep(16); send(t, MotionEvent.ACTION_MOVE, x1 - us / 1e6f * 60 * d * i / 12 to y) }
         SystemClock.sleep(120)
-        send(t, MotionEvent.ACTION_UP, x1 - us / 1e6f * 60 * d to y); SystemClock.sleep(500); inst.waitForIdleSync()
+        send(t, MotionEvent.ACTION_UP, x1 - us / 1e6f * 60 * d to y); SystemClock.sleep(500); idle()
     }
 
     @Test fun playheadStaysOnFramesAndSnaps() {
@@ -154,7 +182,7 @@ class TimelineUiTest {
     private fun song(inUs: Long, outUs: Long, vararg beats: Long) {
         Store.save(Media("test-song", "", "s", false, 6 * S, beats = beats.toList(), song = Song("s", "s", "")))
         scene.onActivity { e.edit { it.copy(audio = listOf(AudioClip("m", "test-song", 0, inUs, outUs, markers = MarkerMode.BEATS))) }; e.select(Sel.OfAudio("m")) }
-        inst.waitForIdleSync()
+        idle()
     }
     private val songY get() = 141 * d
 
@@ -171,6 +199,10 @@ class TimelineUiTest {
         drag(x(S), songY, x(S) + .17f * 60 * d)
         val a = e.project.audio[0]
         assertEquals(0, a.startUs); assertEquals(300_000, a.inUs); assertEquals(2_300_000, a.outUs)
+        // Its ends do not trim here, a tap does not end it, and after it the song moves again
+        drag(x(2 * S) + 6 * d, songY, x(2 * S) - 54 * d); e.project.audio[0].let { assertEquals(0, it.startUs); assertEquals(2 * S, it.durationUs); assertTrue(it.inUs > S) }
+        tap(x(S), songY); assertEquals(Panel.SLIDE, e.panel)
+        scene.onActivity { e.open(null) }; drag(x(S), songY, x(S) + 60 * d); assertTrue(e.project.audio[0].startUs > S / 2)
     }
 
     @Test fun cutInsideTrimmedClipMeetsBeat() {
@@ -195,13 +227,13 @@ class TimelineUiTest {
 
     @Test fun playheadStaysWhenOthersMove() {
         scene.onActivity { e.player.seek(S / 5) }
-        inst.waitForIdleSync(); SystemClock.sleep(200)
+        idle(); SystemClock.sleep(200)
         val at = e.player.position.value
         scene.onActivity { e.open(Panel.LINES); e.select(Sel.OfCaption("c")) }
         assertEquals(Panel.LINES, e.panel)
         scene.onActivity { e.select(Sel.None) }
         assertNull(e.panel)
-        inst.waitForIdleSync()
+        idle()
         fun still(what: String) = assertEquals(what, at, e.player.position.value)
         tap(x(3 * S + S / 5), clipY); assertEquals(Sel.OfClip("b"), e.sel); still("clip")
         tap(x(S), captionY); assertEquals("c", e.caption?.id); still("caption")
@@ -212,14 +244,14 @@ class TimelineUiTest {
         tap(x(2 * S), clipY); drag(x(3 * S) + 6 * d, clipY, x(3 * S) + 6 * d - 25 * d); assertTrue(e.project.clips[0].outUs < 3 * S); still("clip end")
     }
 
-    @Test fun leftTrimCutsCaptionAndRestores() {
+    @Test fun leftTrimLeavesTheCaption() {
         tap(x(2 * S), clipY)
         val t = SystemClock.uptimeMillis(); val x0 = x(0) - 6 * d; val y = clipY
         send(t, MotionEvent.ACTION_DOWN, x0 to y)
         for (i in 1..10) { send(t, MotionEvent.ACTION_MOVE, x0 + 9 * d * i to y); SystemClock.sleep(16) }
-        inst.waitForIdleSync()
+        idle()
         assertEquals(1.5, e.project.clips[0].inUs / 1e6, .05)
-        assertEquals("w2 w3", e.project.captions.items[0].text)
+        assertEquals("w1 w2 w3", e.project.captions.items[0].text)
         for (i in 9 downTo 0) { send(t, MotionEvent.ACTION_MOVE, x0 + 9 * d * i to y); SystemClock.sleep(16) }
         send(t, MotionEvent.ACTION_UP, x0 to y); SystemClock.sleep(500)
         assertEquals("w1 w2 w3", e.project.captions.items[0].text)
@@ -227,7 +259,7 @@ class TimelineUiTest {
 
     @Test fun holdReorders() {
         scene.onActivity { e.zoom = 25f }
-        inst.waitForIdleSync()
+        idle()
         drag(mid + 25 * d, clipY, mid + 5 * 25 * d, hold = 600)
         assertEquals(listOf("b", "a"), e.project.clips.map { it.id })
         // The caption went along with its clip
@@ -250,7 +282,7 @@ class TimelineUiTest {
 
     @Test fun textsMoveAndStackInTheTimeline() {
         scene.onActivity { e.edit { it.copy(texts = listOf(layer("t", 3 * S / 2, 5 * S / 2), layer("u", 0, S / 2))) } }
-        inst.waitForIdleSync()
+        idle()
         // Rows of captions, then texts
         val y = 73 * d
         tap(x(2 * S), y); assertEquals(Sel.OfText("t"), e.sel)
@@ -270,14 +302,14 @@ class TimelineUiTest {
 
     @Test fun textMovesGrowsAndTurnsInThePreview() {
         scene.onActivity { e.edit { it.copy(captions = CaptionTrack(), texts = listOf(layer("under", 0, 3 * S), layer("over", 0, 3 * S))) } }
-        inst.waitForIdleSync()
+        idle()
         val h = 300 * d; val w = h * 1080 / 1920; val top = 260 * d
         fun text() = e.project.texts.last()
         tap(mid, top + h / 2); assertEquals(Sel.OfText("over"), e.sel)
         drag(mid, top + h / 2, mid + w * .2f, y1 = top + h * .7f)
         assertEquals(.7f, text().style.x, .06f); assertEquals(.7f, text().style.y, .06f)
         scene.onActivity { e.edit { p -> p.text("over") { it.copy(style = it.style.copy(x = .5f, y = .5f)) } } }
-        inst.waitForIdleSync()
+        idle()
         val l = CaptionPainter.layout(text().track, text().caption, w.toInt(), h.toInt())
         val cx = l.width / 2 + 8 * d; val cy = l.height / 2 + 8 * d
         drag(mid + cx, top + h / 2 + cy, mid + 2 * cx, y1 = top + h / 2 + 2 * cy)
@@ -294,7 +326,7 @@ class TimelineUiTest {
     @Test fun areaIsPulledAtItsSides() {
         val style = CaptionStyle(y = .5f, width = .6f, height = .3f, fit = TextFit.DYNAMIC, reveal = Reveal.ALL)
         scene.onActivity { e.edit { it.copy(captions = CaptionTrack(style, items = it.captions.items.map { c -> c.copy(startUs = 0) } + Caption("z", 5 * S / 2, 3 * S, listOf(word("w9", 5 * S / 2, 3 * S))))) }; e.select(Sel.OfCaption("c")) }
-        inst.waitForIdleSync()
+        idle()
         val h = 300 * d; val w = h * 1080 / 1920; val top = 260 * d; val cy = top + h / 2
         fun area() = e.project.captions.let { t -> t.styleOf(t.items[0]) }
         // Right side outwards by a tenth: the left one stays
@@ -328,7 +360,7 @@ class TimelineUiTest {
 
     @Test fun tapsInThePreviewChooseWordsToStyle() {
         scene.onActivity { e.edit { it.copy(captions = CaptionTrack(), texts = listOf(TextLayer("t", 0, 3 * S, listOf(word("a", 0, 0), word("b", 0, 0), word("c", 0, 0)), CaptionStyle(size = 200f, y = .5f, wordSpacing = 80f, reveal = Reveal.ALL)))) }; e.select(Sel.OfText("t")); e.open(Panel.STYLE) }
-        inst.waitForIdleSync()
+        idle()
         val h = 300 * d; val w = h * 1080 / 1920
         val boxes = e.text!!.let { CaptionPainter.layout(it.track, it.caption, w.toInt(), h.toInt()).boxes }
         fun tapWord(i: Int) = tap(mid + boxes[i].cx, 260 * d + h / 2 + boxes[i].cy)
@@ -350,7 +382,7 @@ class TimelineUiTest {
     @Test fun switchesLeftOfTheRowsHideAndMute() {
         song(0, 3 * S)
         scene.onActivity { e.select(Sel.None); e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))) }; e.player.seek(0) }
-        inst.waitForIdleSync(); SystemClock.sleep(200)
+        idle(); SystemClock.sleep(200)
         val x = 30 * d
         // Rows: captions, two of texts, video, music
         tap(x, captionY); assertTrue(e.project.captions.hidden); assertEquals(Sel.None, e.sel)
@@ -366,7 +398,7 @@ class TimelineUiTest {
         assertFalse(e.project.videoMuted || e.project.videoHidden || e.project.captions.hidden || e.project.audio.single().muted || e.project.texts.any { it.hidden })
         // Out of the way once the row starts further left
         scene.onActivity { e.player.seek(6 * S) }
-        inst.waitForIdleSync(); SystemClock.sleep(200)
+        idle(); SystemClock.sleep(200)
         tap(x, 139 * d); tap(x, 168 * d); assertFalse(e.project.videoMuted || e.project.videoHidden)
     }
 
@@ -404,23 +436,23 @@ class TimelineUiTest {
 
     @Test fun holdingAnItemOpensItsMenu() {
         song(0, 2 * S)
-        scene.onActivity { e.select(Sel.None); e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; inst.waitForIdleSync()
-        fun hold(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); SystemClock.sleep(600); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(600); inst.waitForIdleSync() }
+        scene.onActivity { e.select(Sel.None); e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; idle()
+        fun hold(x: Float, y: Float) { val t = SystemClock.uptimeMillis(); send(t, MotionEvent.ACTION_DOWN, x to y); SystemClock.sleep(600); send(t, MotionEvent.ACTION_UP, x to y); SystemClock.sleep(600); idle() }
         // Rows with nothing selected: captions, text, video, music. At rest a hold moves nothing
         val before = e.project
         for ((y, s) in listOf(captionY to Sel.OfCaption("c"), 73 * d to Sel.OfText("t"), 121 * d to Sel.OfClip("a"), 174 * d to Sel.OfAudio("m"))) {
             fun size() = e.project.let { listOf(it.captions.items.size, it.texts.size, it.clips.size, it.audio.size).sum() }
-            scene.onActivity { e.select(Sel.None) }; inst.waitForIdleSync()
+            scene.onActivity { e.select(Sel.None) }; idle()
             hold(x(S), y); assertEquals(s, e.sel); assertEquals(before, e.project.copy(modifiedAt = before.modifiedAt))
             press("Duplicate"); assertEquals("$s", 6, size()); assertNotEquals(s, e.sel); assertEquals(s::class, e.sel::class)
-            scene.onActivity { e.undo(); e.select(Sel.None) }; inst.waitForIdleSync()
+            scene.onActivity { e.undo(); e.select(Sel.None) }; idle()
             hold(x(S), y); press("Delete")
-            // The caption goes with the clip it was spoken over
-            assertEquals("$s", if (s is Sel.OfClip) 3 else 4, size())
+            // Only that: the caption stays without the clip it was spoken in
+            assertEquals("$s", 4, size())
             scene.onActivity { e.undo() }
         }
         // The selected item too
-        scene.onActivity { e.select(Sel.OfText("t")) }; inst.waitForIdleSync()
+        scene.onActivity { e.select(Sel.OfText("t")) }; idle()
         hold(x(S), 73 * d); press("Delete"); assertTrue(e.project.texts.isEmpty())
     }
 
@@ -439,9 +471,9 @@ class TimelineUiTest {
     }
 
     @Test fun rowsInFrontOfTheCaptionsAreAboveThem() {
-        scene.onActivity { e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; inst.waitForIdleSync()
+        scene.onActivity { e.edit { it.copy(texts = listOf(layer("t", 0, 2 * S))) } }; idle()
         tap(x(S), 73 * d); assertEquals(Sel.OfText("t"), e.sel)
-        scene.onActivity { e.reorder(1); e.select(Sel.None) }; inst.waitForIdleSync()
+        scene.onActivity { e.reorder(1); e.select(Sel.None) }; idle()
         assertTrue(e.project.texts[0].above)
         tap(x(S), captionY); assertEquals(Sel.OfText("t"), e.sel)
         tap(x(S), 73 * d); assertEquals("c", e.caption?.id)
@@ -452,7 +484,7 @@ class TimelineUiTest {
     /** One second of the same footage from 1.5 s on, over the main video at 1 s. Its row is where the main one was. */
     private fun overlay(f: (Clip) -> Clip = { it }) {
         scene.onActivity { e.edit { it.copy(overlays = listOf(VideoTrack("v", listOf(f(Clip("o", "test-sync", 3 * S / 2, 5 * S / 2, startUs = S)))))) }; e.select(Sel.None) }
-        inst.waitForIdleSync(); SystemClock.sleep(200)
+        idle(); SystemClock.sleep(200)
     }
     private val overY get() = if (e.caption == null) 88 * d else 121 * d
 
@@ -477,7 +509,7 @@ class TimelineUiTest {
         drag(x(3 * S / 2), overY, x(3 * S / 2) + 56 * d)
         val c = e.clip!!; assertEquals(2 * S, c.startUs); assertEquals(3 * S / 2, c.inUs)
         // The end stops at the join of the main clips; its own footage stays
-        scene.onActivity { e.undo(); e.player.seek(3 * S / 2) }; inst.waitForIdleSync(); SystemClock.sleep(200)
+        scene.onActivity { e.undo(); e.player.seek(3 * S / 2) }; idle(); SystemClock.sleep(200)
         drag(x(2 * S) + 6 * d, overY, x(3 * S) + 2 * d)
         assertEquals(3 * S, e.clip!!.endUs); assertEquals(S, e.clip!!.startUs); assertEquals(7 * S / 2, e.clip!!.outUs)
         // The start cannot go back further than its file or the start of the timeline
@@ -488,19 +520,19 @@ class TimelineUiTest {
 
     @Test fun clipsAndTracksMoveUpAndDown() {
         overlay()
-        scene.onActivity { e.zoom = 30f }; inst.waitForIdleSync()
+        scene.onActivity { e.zoom = 30f }; idle()
         val main = overY + 63 * d
         fun ids() = e.project.tracks.map { t -> t.clips.map { it.id } }
         // Held and pulled up into the row above, behind what is there
         drag(x(5 * S), main, x(5 * S), hold = 600, y1 = overY)
         assertEquals(listOf(listOf("a"), listOf("o", "b")), ids()); assertEquals(3 * S, e.clip!!.startUs)
         // Over all rows it gets one of its own, and a gap in the main video is fine
-        scene.onActivity { e.undo() }; inst.waitForIdleSync(); assertEquals(listOf(listOf("a", "b"), listOf("o")), ids())
+        scene.onActivity { e.undo() }; idle(); assertEquals(listOf(listOf("a", "b"), listOf("o")), ids())
         drag(x(S / 2), main, x(S / 2), hold = 600, y1 = -30 * d)
         assertEquals(listOf(listOf("b"), listOf("o"), listOf("a")), ids()); assertEquals(3 * S, e.project.clips[0].startUs)
         // The caption stays with its clip
         assertEquals(S / 2, e.project.captions.items[0].startUs)
-        scene.onActivity { e.undo(); e.select(Sel.None) }; inst.waitForIdleSync()
+        scene.onActivity { e.undo(); e.select(Sel.None) }; idle()
         // The row of the overlay, held beside its clip, goes behind the main video
         drag(x(5 * S), overY, x(5 * S), hold = 600, y1 = main + 5 * d)
         assertEquals(listOf(listOf("o"), listOf("a", "b")), ids()); assertEquals(Sel.OfTrack(MAIN), e.sel)
@@ -520,7 +552,7 @@ class TimelineUiTest {
 
     @Test fun keyframesUnfoldAndSnap() {
         scene.onActivity { e.select(Sel.OfClip("a")); e.toggleKey(OPACITY); e.player.seek(S); e.updateClip { it.copy(opacity = .2f) }; e.end(); e.player.seek(0) }
-        inst.waitForIdleSync(); SystemClock.sleep(200)
+        idle(); SystemClock.sleep(200)
         fun keys() = e.project.clips[0].keys.getValue(OPACITY).map { it.us }
         assertEquals(listOf(0L, S), keys())
         // Below the clip, whose lower end is at 117 dp
@@ -536,7 +568,7 @@ class TimelineUiTest {
 
     @Test fun slidingAVideoTakesItsCaptionsAlong() {
         tap(x(2 * S + S / 4), clipY); assertEquals(Sel.OfClip("a"), e.sel)
-        scene.onActivity { e.changeClip("a") { it.copy(outUs = 5 * S / 2) }; e.end(); e.open(Panel.SLIDE) }; inst.waitForIdleSync()
+        scene.onActivity { e.changeClip("a") { it.copy(outUs = 5 * S / 2) }; e.end(); e.open(Panel.SLIDE) }; idle()
         drag(x(S), clipY, x(S) - 30 * d)
         val c = e.project.clips[0]; val by = c.inUs
         assertEquals(.5, by / 1e6, .1); assertEquals(5 * S / 2 + by, c.outUs)
@@ -549,7 +581,7 @@ class TimelineUiTest {
         song(0, 3 * S)
         overlay()
         scene.onActivity { a -> e.edit { it.copy(texts = listOf(layer("t", 0, S), layer("u", S / 2, 2 * S))).onTrack(MAIN) { l -> l.map { c -> if (c.id == "b") c.copy(join = Transition(Cut.BLACK)) else c } } }; a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }
-        inst.waitForIdleSync(); SystemClock.sleep(400)
+        idle(); SystemClock.sleep(400)
         val all = listOf(Sel.OfText("t"), Sel.Captions, Sel.OfCaption("c"), Sel.OfClip("a"), Sel.OfJoin("b"), Sel.OfClip("o"), Sel.OfTrack("v"), Sel.OfTrack(MAIN), Sel.OfAudio("m"))
         for (s in all + all.reversed()) {
             for (next in listOf(Sel.None, s)) { scene.onActivity { e.select(next) }; SystemClock.sleep(120) }
@@ -568,10 +600,10 @@ class TimelineUiTest {
         try {
             Store.setSettings { it.copy(styleHeight = 0f) }
             scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.OfCaption("c")) }
-            inst.waitForIdleSync(); SystemClock.sleep(700)
+            idle(); SystemClock.sleep(700)
             fun top() = find("Resize panel")!!.top
             assertNotNull(find("Timeline"))
-            scene.onActivity { e.open(Panel.STYLE) }; inst.waitForIdleSync(); SystemClock.sleep(700)
+            scene.onActivity { e.open(Panel.STYLE) }; idle(); SystemClock.sleep(700)
             // It lies over the timeline
             assertNull(find("Timeline"))
             val start = top()
@@ -581,19 +613,19 @@ class TimelineUiTest {
             pull(-150f); val high = top(); assertEquals(150f, (start - high) / d, 14f)
             press("Look"); press("Outline"); assertTrue(e.project.captions.style.outline.on); assertEquals(high, top())
             press("Animate"); press("One word"); assertEquals(Reveal.WORD, e.project.captions.style.reveal)
-            scene.onActivity { e.open(null) }; inst.waitForIdleSync(); SystemClock.sleep(500); assertNotNull(find("Timeline"))
-            scene.onActivity { e.open(Panel.STYLE) }; inst.waitForIdleSync(); SystemClock.sleep(700); assertEquals(high.toFloat(), top().toFloat(), 2f)
+            scene.onActivity { e.open(null) }; idle(); SystemClock.sleep(500); assertNotNull(find("Timeline"))
+            scene.onActivity { e.open(Panel.STYLE) }; idle(); SystemClock.sleep(700); assertEquals(high.toFloat(), top().toFloat(), 2f)
             pull(-250f); assertEquals("room of the player", 120f, find("Preview")!!.height() / d, 3f)
             pull(420f); assertTrue("${top()} $start", top() > start); press("Animate"); assertNotNull(find("Reveal"))
             // Animations are for a text as a whole, so chosen words get another page instead
-            scene.onActivity { e.choose("w2") }; inst.waitForIdleSync(); SystemClock.sleep(300)
+            scene.onActivity { e.choose("w2") }; idle(); SystemClock.sleep(300)
             assertNull(find("Animate")); assertNotNull(find("Color"))
         } finally { Store.setSettings { set } }
     }
 
     @Test fun wordsAreHighlightedInTheListAndStyled() {
         scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.select(Sel.Captions); e.open(Panel.LINES) }
-        inst.waitForIdleSync(); SystemClock.sleep(900)
+        idle(); SystemClock.sleep(900)
         fun marked() = e.project.captions.items.flatMap { it.words }.filter { it.marked }.map { it.text }
         fun look(i: Int) = e.project.captions.let { t -> t.styleOf(t.items[0], t.items[0].words[i]) }
         press("Highlight"); press("w2"); press("w3"); assertEquals(listOf("w2", "w3"), marked())
@@ -622,10 +654,10 @@ class TimelineUiTest {
             // Shorter than the free room, so it comes in whole
             Store.setSettings { it.copy(imageMs = 1500) }
             scene.onActivity { e.addMedia(listOf(Uri.fromFile(f)), null); e.addMedia(listOf(Uri.fromFile(f)), MAIN) }
-            SystemClock.sleep(1500); inst.waitForIdleSync()
+            SystemClock.sleep(1500); idle()
             assertEquals(listOf(3 * S, 3 * S, 3 * S / 2), e.project.clips.map { it.durationUs })
             val id = e.project.overlays.single().clips.single().id
-            scene.onActivity { e.player.seek(2 * S); e.changeClip(id) { it.copy(startUs = S) }; e.end(); e.select(Sel.OfClip(id)) }; inst.waitForIdleSync(); SystemClock.sleep(200)
+            scene.onActivity { e.player.seek(2 * S); e.changeClip(id) { it.copy(startUs = S) }; e.end(); e.select(Sel.OfClip(id)) }; idle(); SystemClock.sleep(200)
             assertEquals(S to 5 * S / 2, e.clip!!.let { it.startUs to it.endUs })
             // Both ends, although nothing of the file would be left at either
             drag(x(S) - 6 * d, overY, x(S) - 36 * d); assertEquals(.5, e.clip!!.startUs / 1e6, .1); assertEquals(5 * S / 2, e.clip!!.endUs)
@@ -636,7 +668,7 @@ class TimelineUiTest {
     @Test fun projectsGoIntoTheArchiveAndBack() {
         // The newest one is the first in the list
         Store.save(Project(id = "test-ui", name = "to archive", modifiedAt = Long.MAX_VALUE))
-        scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) {} } } }; inst.waitForIdleSync(); SystemClock.sleep(500)
+        scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) {} } } }; idle(); SystemClock.sleep(500)
         press("More"); press("Archive"); sees("Archived"); assertTrue(Store.project("test-ui")!!.archived); sees("to archive", false)
         press("Archived"); sees("New project", false); sees("to archive")
         press("More"); press("Unarchive"); SystemClock.sleep(500)
@@ -651,7 +683,7 @@ class TimelineUiTest {
         val ids = listOf("test-ui", "test-ui-2")
         ids.forEachIndexed { i, id -> Store.save(Project(id = id, name = "many $i", modifiedAt = Long.MAX_VALUE - i)) }
         try {
-            scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) { error("opened") } } } }; inst.waitForIdleSync(); SystemClock.sleep(500)
+            scene.onActivity { a -> a.setContent { REditsTheme { HomeScreen(Modifier) { error("opened") } } } }; idle(); SystemClock.sleep(500)
             val r = find("many 0")!!; hold(r)
             sees("Cancel selection"); press("many 1"); sees("2")
             // The circle takes all and none
@@ -669,13 +701,13 @@ class TimelineUiTest {
     @Test fun missingMediaIsAnnouncedAndUndoSaysWhatItDid() {
         val m = Store.media.value.getValue("test-sync")
         try {
-            scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }; inst.waitForIdleSync()
+            scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } } }; idle()
             Store.setLost(m.id, m.uri, true)
             sees("Missing media"); press("Not now"); sees("Missing media", false)
             scene.onActivity { e.select(Sel.OfClip("a")) }; sees("Replace"); sees("Search")
             // Back again, and nothing is left of it
             Store.setLost(m.id, m.uri, false); sees("Replace", false); assertEquals(2, e.project.clips.size)
-            scene.onActivity { e.updateClip { it.copy(opacity = .5f) }; e.end() }; inst.waitForIdleSync()
+            scene.onActivity { e.updateClip { it.copy(opacity = .5f) }; e.end() }; idle()
             press("Undo"); sees("Undo: Clip opacity"); assertEquals(1f, e.clip!!.opacity); sees("Undo: Clip opacity", false)
             press("Redo"); sees("Redo: Clip opacity"); assertEquals(.5f, e.clip!!.opacity)
         } finally { Store.setLost(m.id, m.uri, false) }
@@ -740,8 +772,8 @@ class TimelineUiTest {
 
     @Test fun masksAreMadeInThePanelAndPulledInThePicture() {
         scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.player.seek(4 * S); e.select(Sel.OfClip("a")) }
-        inst.waitForIdleSync(); SystemClock.sleep(700)
-        scene.onActivity { e.open(Panel.MASK) }; inst.waitForIdleSync(); SystemClock.sleep(700)
+        idle(); SystemClock.sleep(700)
+        scene.onActivity { e.open(Panel.MASK) }; idle(); SystemClock.sleep(700)
         // Goes to where the clip can be seen
         assertEquals(0L, e.player.position.value)
         press("Circle"); val a = e.mask!!; assertEquals(MaskShape.ELLIPSE, a.shape)
@@ -761,6 +793,51 @@ class TimelineUiTest {
         val second = e.mask!!.id; press("Order"); press("Move earlier"); assertEquals(second, e.clip!!.masks[0].id); assertEquals(second, e.mask!!.id)
         press("Mask 2"); assertEquals(a.id, e.mask!!.id); press("Delete mask"); assertEquals(second, e.clip!!.masks.single().id)
         scene.onActivity { e.undo() }; assertEquals(2, e.clip!!.masks.size)
+    }
+
+    @Test fun voiceAndMusicHaveFaders() {
+        val id = "test-song"; Store.save(Media(id, "", "s", false, 6 * S, song = Song("s", "s", "")))
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.edit { it.copy(audio = listOf(AudioClip("m", id, 0, 0, 3 * S))) }; e.select(Sel.OfAudio("m")); e.open(Panel.VOLUME) }
+        fun heard() = e.project.audio[0].let { listOf(it.part, it.voiceDb, it.restDb) }
+        fun on(f: () -> Unit) { scene.onActivity { f(); e.end() }; idle() }
+        run {
+            sees("Fade in"); sees("Music", false)
+            Store.updateMedia(id) { it.copy(voiced = listOf(Span(0, it.durationUs))) }
+            sees("Music"); sees("Voice")
+            on { e.play(Part.VOICE) }; sees("Off"); on { e.setLevel(e.sound!!, false, OFF_DB) }; assertEquals(Part.VOICE, e.sound!!.part)
+            on { e.setLevel(e.sound!!, true, 3f) }; assertEquals(listOf(Part.VOICE, 3f, 0f), heard())
+            // The music comes back at the level its fader was pulled to
+            on { e.setLevel(e.sound!!, false, -12f) }; assertEquals(listOf(Part.ALL, 3f, -12f), heard()); sees("-12.0 dB")
+            on { e.undo() }; assertEquals(listOf(Part.VOICE, 3f, 0f), heard())
+            on { e.setLevel(e.sound!!, true, OFF_DB); e.play(Part.REST) }; on { e.play(Part.VOICE) }; assertEquals("It is not silent", listOf(Part.VOICE, 0f, 0f), heard())
+            on { e.setLevel(e.sound!!, false, -12f); e.open(Panel.VOICE) }; sees("Run again"); sees("-12.0 dB")
+            press("Original"); assertEquals(listOf(Part.ALL, 0f, 0f), heard())
+            // Keyframes: the fader works at the playhead, in the levels it moves all of them
+            on { e.player.seek(S); e.toggleKey(VOICE); e.player.seek(2 * S); e.setLevel(e.sound!!, true, -10f) }
+            fun keys() = e.project.audio[0].keys[VOICE]?.map { it.us to it.at[0] }
+            assertEquals(listOf(S to 0f, 2 * S to -10f), keys()); assertEquals(-10f, e.soundNow!!.voiceDb)
+            on { e.setLevel(e.project.audio[0], true, e.project.audio[0].voiceDb - 5f, whole = true) }; assertEquals(listOf(S to -5f, 2 * S to -15f), keys())
+            press("Original"); assertNull(keys())
+        }
+    }
+
+    @Test fun patternsAndPicturesAreMasksToo() {
+        scene.onActivity { a -> a.setContent { REditsTheme { EditorScreen(e.project, e) {} } }; e.edit { it.copy(overlays = listOf(VideoTrack("o", listOf(Clip("x", "test-sync", 0, 2 * S))))) }; e.select(Sel.OfClip("a")); e.open(Panel.MASK) }
+        idle(); SystemClock.sleep(700)
+        press("Patterns"); assertTrue("Looking changes nothing", e.clip!!.masks.isEmpty())
+        press("Spiral"); val id = e.mask!!.id; assertEquals(PatternKind.SPIRAL, e.mask!!.pattern!!.kind); sees("Arms")
+        press("Animation"); press("Rotate"); press("Grow"); assertEquals(setOf(PatternMove.ROTATE, PatternMove.GROW), e.mask!!.pattern!!.moves.keys)
+        press("Rings"); assertEquals("It cannot rotate", setOf(PatternMove.GROW), e.mask!!.pattern!!.moves.keys); press("Pulse"); assertEquals(2, e.mask!!.pattern!!.moves.size); scene.onActivity { e.undo() }; assertEquals(1, e.mask!!.pattern!!.moves.size)
+        // It is pulled anywhere in the picture
+        val r = find("Masks")!!; val x = e.mask!!.x; drag(r.exactCenterX() + 30 * d, r.exactCenterY() + 20 * d, r.exactCenterX() + 60 * d); assertTrue(e.mask!!.x > x)
+        // Every section adds a mask of its own, and shapes lie on top
+        press("Media"); press("This clip"); assertEquals(2, e.clip!!.masks.size); assertEquals(Channel.LUMA, e.mask!!.matte!!.channel)
+        press("Overlay 1"); assertEquals("o", e.mask!!.matte!!.track)
+        press("Green"); assertEquals(Channel.GREEN, e.mask!!.matte!!.channel)
+        scene.onActivity { e.updateMask { it.through(Channel.COLOR) }; e.end() }; sees("Pick a color")
+        press("Shapes"); press("Star"); assertEquals(listOf(MaskKind.PATTERN, MaskKind.MEDIA, MaskKind.SHAPE), e.clip!!.masks.map { it.kind })
+        press("Patterns"); assertEquals("The one that is there is chosen", id, e.mask!!.id); press("Delete mask"); press("Patterns"); press("Rings")
+        assertEquals(listOf(MaskKind.MEDIA, MaskKind.PATTERN, MaskKind.SHAPE), e.clip!!.masks.map { it.kind })
     }
 
     @Test fun repeatedSplitsStayUsable() {

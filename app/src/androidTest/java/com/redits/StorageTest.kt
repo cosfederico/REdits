@@ -116,7 +116,7 @@ class StorageTest {
         suspend fun save(name: String) = Videos.store(app, listOf(f), name) {}.also { made += it }
         var id = ""
         try {
-            val first = save("test lost one"); id = Importer.media(app, first).id; analysed(Store.media.value.getValue(id))
+            val first = save("test lost one"); id = Importer.media(app, first)!!.id; analysed(Store.media.value.getValue(id))
             Store.updateMedia(id) { it.copy(scenes = listOf(1_000_000)) }
             Finder.check(app); assertFalse(Store.media.value.getValue(id).lost)
             app.contentResolver.delete(first, null, null); save("test lost two")
@@ -127,6 +127,26 @@ class StorageTest {
             Store.setLost(id, Store.media.value.getValue(id).uri, true); Store.mediaFile(id, Strip.FILE).delete()
             Finder.check(app); assertTrue(Jobs.running.value.keys.any { it.endsWith(id) }); analysed(Store.media.value.getValue(id)); assertFalse(Store.media.value.getValue(id).lost); assertTrue(Store.mediaFile(id, Strip.FILE).isFile)
         } finally { made.forEach { app.contentResolver.delete(it, null, null) }; Store.deleteMedia(id) }
+    }
+
+    @Test fun lentFilesAreFoundInTheGalleryOrCopied() = runBlocking {
+        // Like a gallery app: the file can only be read for now
+        val dir = Store.dir("update"); val f = File(dir, "test lent.mp4").also { f -> inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) } }
+        fun lent(f: File) = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", f)
+        val made = Videos.store(app, listOf(f), "test lent") {}
+        // Saving may write the file anew, so the lent one is made the same
+        app.contentResolver.openInputStream(made)!!.use { i -> f.outputStream().use(i::copyTo) }
+        val other = f.copyTo(File(dir, "test other.mp4"), true); val ids = mutableListOf<String>()
+        try {
+            val a = Importer.media(app, lent(f))!!.also { ids += it.id }
+            assertEquals("The one in the gallery", made.lastPathSegment, Uri.parse(a.uri).lastPathSegment); assertEquals("test lent", a.name)
+            val b = Importer.media(app, lent(other))!!.also { ids += it.id }; val copy = File(Uri.parse(b.uri).path!!)
+            assertEquals(Store.dir(Store.COPIES), copy.parentFile); assertEquals("test other", b.name); assertEquals(other.length(), copy.length())
+            assertEquals("Picked again it is the same", b.id, Importer.media(app, lent(other))!!.id); assertEquals(1, copy.parentFile!!.list()!!.size)
+            analysed(b); other.delete(); Finder.check(app); assertFalse(Store.media.value.getValue(b.id).lost)
+            Store.empty(Store.media.value.getValue(b.id)); assertTrue("It is not a cache", copy.isFile)
+            Store.deleteMedia(b.id); assertFalse(copy.exists())
+        } finally { ids.forEach(Store::deleteMedia); app.contentResolver.delete(made, null, null); f.delete(); other.delete() }
     }
 
     @Test fun coversShowTheProjectAndFollowItsChanges() = runBlocking {

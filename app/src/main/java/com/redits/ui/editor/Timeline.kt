@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -73,6 +75,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import com.redits.audio.dbToGain
 import com.redits.data.Store
 import com.redits.data.Strip
@@ -85,6 +91,8 @@ import com.redits.ui.Tone
 import com.redits.ui.clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -107,14 +115,18 @@ private sealed interface Hit {
     data class OnCaption(val id: String, val edge: Int) : Hit
     data class OnWord(val id: String, val word: String) : Hit
     data class OnText(val id: String, val edge: Int) : Hit
+    data class OnMark(val id: String) : Hit
 }
 
 /** Height of a row of keyframes, in dp. */
 const val KEY_ROW = 24
 
+/** Height of the row of markers, which is there when there are some. */
+const val MARK_ROW = 18
+
 /** Where rows sit, in pixels from the top. [keys] rows of keyframes unfold below the row whose top [open] finds. */
-private class Rows(private val d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, videos: Int, lanes: Int, scroll: Float, private val keys: Int = 0, open: (Rows) -> Pair<Float, Float> = { 0f to 0f }) {
-    val ruler = 22 * d
+private class Rows(private val d: Float, val words: Boolean, val captions: Boolean, texts: Int, private val over: Int, videos: Int, lanes: Int, scroll: Float, private val keys: Int = 0, marks: Boolean = false, open: (Rows) -> Pair<Float, Float> = { 0f to 0f }) {
+    val ruler = (if (marks) 22 + MARK_ROW else 22) * d
     private val gap = 5 * d
     val textH = 28 * d
     val capH = if (captions) 28 * d else 0f
@@ -171,7 +183,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
     fun usAt(x: Float) = at() + (x - width / 2) / d / e.zoom * 1e6
     fun rows(p: Project = e.project): Rows {
         val texts = textRows(p.texts)
-        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, p.overlays.size, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down, if (e.unfolded) e.keyed.size else 0) { r ->
+        return Rows(d, e.caption != null, p.captions.items.isNotEmpty(), (texts.values.maxOrNull() ?: -1) + 1, p.texts.filter { it.above }.maxOfOrNull { texts.getValue(it.id) + 1 } ?: 0, p.overlays.size, (lanes(p.audio).values.maxOrNull() ?: -1) + 1, down, if (e.unfolded) e.keyed.size else 0, p.marks.isNotEmpty()) { r ->
             e.text?.let { t -> r.text(texts[t.id] ?: 0) to r.textH } ?: e.audio?.let { a -> r.lane(lanes(p.audio)[a.id] ?: 0) to r.laneH } ?: (r.video(p.tracks.lastIndex - p.tracks.indexOfFirst { it.id == e.track }.coerceAtLeast(0)) to r.clipH)
         }
     }
@@ -189,6 +201,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
     }
     /** The finger between the middles of these is on the button of a cut. */
     fun joins(q: Placed, before: Placed?) = before != null && touches(before, q) && min(q.clip.durationUs, before.clip.durationUs) / 1e6 * e.zoom > 26
+    /** The name of a marker, cut short where the next of [l] begins. */
+    fun tag(l: List<Mark>, i: Int): TextLayoutResult? {
+        val room = l.getOrNull(i + 1)?.let { px(it.us.toDouble()) - px(l[i].us.toDouble()) - 20 * d } ?: Float.MAX_VALUE
+        if (l[i].name.isEmpty() || room < 14 * d) return null
+        return texts.measure(l[i].name, TextStyle(if (l[i].id == e.mark?.id) Tone.Scene else Color.White, 11.sp, FontWeight.SemiBold), TextOverflow.Ellipsis, false, 1, Constraints(maxWidth = min(room, 1000 * d).toInt()))
+    }
     var ticked by remember { mutableLongStateOf(0L) }
     fun tick(strong: Boolean = false) {
         // Racing past a row of beats should not turn into a buzz
@@ -212,6 +230,12 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                 o.x in l..q -> 0
                 else -> null
             }
+        }
+        if (p.marks.isNotEmpty() && o.y in 16 * d..r.ruler) {
+            val l = p.marks.sortedBy { it.us }
+            l.minBy { abs(px(it.us.toDouble()) - o.x) }.takeIf { abs(px(it.us.toDouble()) - o.x) < grab }?.let { return Hit.OnMark(it.id) }
+            l.indices.lastOrNull { px(l[it].us.toDouble()) <= o.x }?.let { i -> tag(l, i)?.let { t -> if (o.x <= px(l[i].us.toDouble()) + 9 * d + t.size.width) return Hit.OnMark(l[i].id) } }
+            return Hit.Empty
         }
         e.caption?.let { c ->
             if (o.y in r.wordTop..r.wordTop + r.wordH) {
@@ -384,14 +408,14 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
                 when {
                     // Another part of the footage in the same place
-                    h is Hit.OnClip && h.edge == 0 && h.id == e.clip?.id && e.panel == Panel.SLIDE -> {
+                    h is Hit.OnClip && h.id == e.clip?.id && e.panel == Panel.SLIDE -> {
                         val q = p0.placed().first { it.clip.id == h.id }
                         val m = media[q.clip.mediaId]
                         val scenes = if (p0.snap.scenes) m?.scenes.orEmpty() else emptyList()
                         val own = scenes.map { q.zeroUs + it }.toSet()
                         val marks = fixed.filter { it.kind != MarkerKind.SCENE || it.us !in own }
                         val from = usAt(start.x)
-                        if (moves(start, h)) {
+                        if (beyondSlop(start) == true) {
                             drag(start.x, scroll = false) { x ->
                                 val free = q.clip.slide(-(usAt(x) - from).toLong(), m?.durationUs ?: q.clip.outUs)
                                 val fit = stick(align(marks, scenes.filter { it > free.inUs && it < free.outUs }.map { q.startUs + it - free.inUs }, 5))
@@ -427,6 +451,17 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                         return@awaitEachGesture
                     }
 
+                    h is Hit.OnMark && h.id == e.mark?.id -> {
+                        val m = e.mark!!
+                        val from = usAt(start.x) - m.us
+                        val marks = fixed.filter { it.kind != MarkerKind.MARK || it.us != m.us }
+                        if (moves(start, h)) {
+                            drag(start.x) { x -> snap(usAt(x) - from, marks).coerceIn(0, max(p0.durationUs, m.us)).let { us -> e.changeMark(m.id) { it.copy(us = us) } } }
+                            release()
+                        }
+                        return@awaitEachGesture
+                    }
+
                     h is Hit.OnKey -> {
                         val item = e.item!!
                         if (beyondSlop(start) != true) { tap(h, e, add); return@awaitEachGesture }
@@ -441,10 +476,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
                     h is Hit.OnAudio && h.id == e.audio?.id -> {
                         val a = e.audio!!
+                        val sliding = e.panel == Panel.SLIDE
                         val length = media[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: a.outUs
                         val own = media[a.mediaId]?.let(a::beatTimes).orEmpty().toSet()
                         val marks = fixed.filter { it.kind != MarkerKind.BEAT || it.us !in own }
-                        if (h.edge != 0) {
+                        if (h.edge != 0 && !sliding) {
                             val grab = usAt(start.x) - if (h.edge < 0) a.startUs else a.endUs
                             drag(start.x) { x ->
                                 val t = snap(usAt(x) - grab, if (h.edge > 0) fixed else marks)
@@ -456,22 +492,22 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                             release()
                             return@awaitEachGesture
                         }
-                        if (moves(start, h)) {
+                        if (if (sliding) beyondSlop(start) == true else moves(start, h)) {
                             val from = usAt(start.x)
                             val (beats, cuts) = marks.partition { it.kind == MarkerKind.BEAT }
                             fun times(q: AudioClip) = if (p0.snap.beats) media[q.mediaId]?.let(q::beatTimes).orEmpty() else emptyList()
                             // Cuts and the playhead pull stronger than the beats of other songs, which are everywhere
                             fun inside(q: AudioClip) = times(q).let { t -> align(cuts, t, 5) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), t, 5) ?: align(beats, t, 3) }
-                            drag(start.x, scroll = e.panel != Panel.SLIDE) { x ->
+                            drag(start.x, scroll = !sliding) { x ->
                                 val moved = (usAt(x) - from).toLong()
-                                val free = if (e.panel == Panel.SLIDE) a.slide(-moved, length) else a.copy(startUs = max(0L, a.startUs + moved))
+                                val free = if (sliding) a.slide(-moved, length) else a.copy(startUs = max(0L, a.startUs + moved))
                                 val ends = listOf(free.startUs, free.endUs)
                                 val fit = stick(
-                                    if (e.panel == Panel.SLIDE) inside(free)
+                                    if (sliding) inside(free)
                                     else align(marks, ends, 9) ?: align(listOf(Marker(at().toLong(), MarkerKind.CUT)), ends, 9) ?: inside(free),
                                 )
                                 e.updateAudio {
-                                    if (e.panel == Panel.SLIDE) free.slide(-(fit?.shift ?: 0), length)
+                                    if (sliding) free.slide(-(fit?.shift ?: 0), length)
                                     else free.copy(startUs = max(0L, if (fit != null) free.startUs + fit.shift else p0.toFrame(free.startUs)))
                                 }
                             }
@@ -662,7 +698,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                         val m = media[c.mediaId]
                         e.strips[c.mediaId]?.let { strip(it, c, l, q, top, r.clipH, d, e.zoom, thumbs, a) }
                         val wave = e.wave(c)
-                        if (wave != null && !c.muted && !(over?.muted ?: p.videoMuted)) wave(wave, c, s, l, q, top + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px)
+                        if (wave != null && !c.muted && !(over?.muted ?: p.videoMuted)) { wave(wave, c, s, l, q, top + r.clipH * 0.7f, r.clipH * 0.3f, d, e.zoom, Color.White.copy(alpha = .75f), ::px); fades(c, l, q, top + r.clipH * .7f, r.clipH * .3f, d) }
                         m?.scenes?.forEach { t ->
                             if (t > c.inUs && t < c.outUs) {
                                 val x = px((s + t - c.inUs).toDouble())
@@ -710,6 +746,7 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                 val on = a.id == e.audio?.id
                 block(l, q, top, r.laneH, d, if (m?.deleted == true) Tone.Line else Color(0xFF0E3A33)) { left, w ->
                     e.wave(a)?.let { wave(it, a, a.startUs, l, q, top + 2 * d, r.laneH - 4 * d, d, e.zoom, Tone.Audio.copy(alpha = if (a.muted) .25f else .8f), ::px) }
+                    fades(a, l, q, top, r.laneH, d)
                     if (m != null) a.beatTimes(m).forEach { t -> px(t.toDouble()).let { x -> if (x in 0f..size.width) drawCircle(Color.White, 2.2f * d, Offset(x, top + r.laneH - 5 * d)) } }
                     label(texts, (if (a.percent == 100) "" else times(a.percent) + "  ") + (if (m?.deleted == true) "Not downloaded  ·  " else "") + (m?.name ?: ""), left, top - r.laneH * .24f, w, r.laneH, d, Color.White)
                 }
@@ -730,6 +767,11 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
                 drawText(name, topLeft = Offset(9 * d, top + (h - name.size.height) / 2))
                 list.forEach { a -> (e.key == k.id to a.us).let { on -> diamond(px((a.us + item.originUs).toDouble()), y, (if (on) 8 else 6) * d, if (on) Tone.Scene else Color.White, d) } }
             } }
+
+            // Only the inside of this one moves now
+            if (e.panel == Panel.SLIDE) (e.audio?.let { Triple(it.startUs to it.endUs, r.lane(lanes(p.audio).getValue(it.id)), r.laneH) } ?: e.clip?.let { c -> Triple(c.startUs to c.endUs, videoRows(p, r).first { it.first == e.track }.third, r.clipH) })?.let { (at, top, h) ->
+                sliding(px(at.first.toDouble()), px(at.second.toDouble()), top, h, r.ruler, d)
+            }
 
             // Where ends would look for something to snap to, and what they would take
             if (e.panel == Panel.SNAP) {
@@ -755,16 +797,28 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
         drawLine(Color.White, Offset(size.width / 2, r.ruler - 4 * d), Offset(size.width / 2, size.height), 2 * d)
         stuck?.let { val x = px(it.toDouble()); drawLine(Tone.Scene, Offset(x, r.ruler - 4 * d), Offset(x, size.height), 2 * d) }
+        // Over the playhead, which often stands on one
+        p.marks.sortedBy { it.us }.let { l -> l.forEachIndexed { i, m ->
+            val x = px(m.us.toDouble()); val on = m.id == e.mark?.id
+            if (x > size.width + 10 * d) return@forEachIndexed
+            tag(l, i)?.let { drawText(it, topLeft = Offset(x + 9 * d, r.ruler - 10 * d - it.size.height / 2)) }
+            if (on) drawLine(Tone.Scene.copy(alpha = .6f), Offset(x, r.ruler), Offset(x, size.height), d)
+            val y = r.ruler - 2 * d; val s = 5 * d
+            drawPath(Path().apply { moveTo(x, y); lineTo(x - s, y - 6 * d); lineTo(x - s, y - 14 * d); lineTo(x + s, y - 14 * d); lineTo(x + s, y - 6 * d); close() }, if (on) Tone.Scene else Color.White)
+        } }
     }
     menu?.let { at ->
         Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
-            PopupMenu(true, { menu = null }, listOfNotNull(
+            val mark = e.mark
+            PopupMenu(true, { menu = null }, if (mark != null) listOf(MenuItem("Rename", Icons.Rounded.Edit) { e.naming = mark }, MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = e::delete)) else listOfNotNull(
                 MenuItem("Search", Icons.Rounded.Search, click = onSearch).takeIf { e.missing },
                 MenuItem("Replace", Icons.Rounded.Autorenew, click = onReplace).takeIf { e.sound != null },
                 MenuItem("Duplicate", Icons.Rounded.ContentCopy, click = e::duplicate), MenuItem("Delete", Icons.Rounded.DeleteOutline, danger = true, click = e::delete)))
         }
     }
     val p = e.project
+    // They would lie under the arrows, and other rows are not what this is about
+    if (e.panel == Panel.SLIDE) return@Box
     @Composable
     fun Switch(row: String, sees: Boolean, on: Boolean, top: (Rows) -> Float, tall: Int, change: (Project) -> Project) = IconBtn(
         if (sees) (if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff) else if (on) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
@@ -793,12 +847,13 @@ fun Timeline(e: Editor, modifier: Modifier = Modifier, onReplace: () -> Unit = {
 
 private const val HOLD_MS = 350L
 
-/** What a hit selects when it is on an item that can be copied and deleted. */
+/** What a hit selects when it is on an item that has a menu. */
 private val Hit.item: Sel? get() = when (this) {
     is Hit.OnClip -> Sel.OfClip(id)
     is Hit.OnAudio -> Sel.OfAudio(id)
     is Hit.OnCaption -> Sel.OfCaption(id)
     is Hit.OnText -> Sel.OfText(id)
+    is Hit.OnMark -> Sel.OfMark(id)
     else -> null
 }
 
@@ -815,6 +870,7 @@ private fun tap(h: Hit, e: Editor, add: (String) -> Unit) {
         Hit.OnCaptions -> e.select(if (e.sel == Sel.Captions) Sel.None else Sel.Captions)
         is Hit.OnCaption -> e.select(if (e.caption?.id == h.id && e.words.isEmpty()) Sel.Captions else Sel.OfCaption(h.id))
         is Hit.OnText -> e.select(if (e.text?.id == h.id && e.words.isEmpty()) Sel.None else Sel.OfText(h.id))
+        is Hit.OnMark -> e.select(if (e.mark?.id == h.id) Sel.None else Sel.OfMark(h.id))
         is Hit.OnWord -> e.select(if (e.word?.id == h.word) Sel.OfCaption(h.id) else Sel.OfCaption(h.id, setOf(h.word)))
     }
 }
@@ -847,7 +903,7 @@ private fun DrawScope.ruler(p: Project, r: Rows, d: Float, zoom: Float, from: Do
     // Single frames once they are wide enough to aim at
     if (zoom / p.fps >= 5) {
         var f = p.frameAt(max(0.0, from).toLong())
-        while (p.frameToUs(f) <= to) { px(p.frameToUs(f).toDouble()).let { drawLine(Tone.Line, Offset(it, r.ruler - 4 * d), Offset(it, r.ruler), d) }; f++ }
+        while (p.frameToUs(f) <= to) { px(p.frameToUs(f).toDouble()).let { drawLine(Tone.Line, Offset(it, 18 * d), Offset(it, 22 * d), d) }; f++ }
     }
 }
 
@@ -877,6 +933,20 @@ private fun DrawScope.frame(l: Float, q: Float, top: Float, h: Float, d: Float) 
     drawRoundRect(Color.White, Offset(q - 3 * d, top), Size(bar + 3 * d, h), CornerRadius(6 * d))
     drawRect(Color.White, Offset(l, top), Size(q - l, h), style = Stroke(2 * d))
     for (x in listOf(l - bar / 2, q + bar / 2)) drawLine(Color.Black, Offset(x, top + h * .32f), Offset(x, top + h * .68f), 2 * d)
+}
+
+/** Arrows on both sides of an item whose inside can be pulled, in sight also when its ends are not. Everything else is dimmed. */
+private fun DrawScope.sliding(l: Float, q: Float, top: Float, h: Float, from: Float, d: Float) {
+    clipRect(l, top, q, top + h, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .6f), Offset(0f, from), Size(size.width, size.height - from)) }
+    if (q < 0 || l > size.width) return
+    drawRect(Tone.Scene.copy(alpha = .16f), Offset(l, top), Size(q - l, h))
+    drawRect(Tone.Scene, Offset(l, top), Size(q - l, h), style = Stroke(2.5f * d))
+    val w = 24 * d
+    for ((x, by) in listOf(max(l - w, 0f) to -1, min(q, size.width - w) to 1)) {
+        drawRoundRect(Tone.Scene, Offset(x, top - d), Size(w, h + 2 * d), CornerRadius(7 * d))
+        val c = Offset(x + w / 2, top + h / 2)
+        drawPath(Path().apply { moveTo(c.x - 3 * d * by, c.y - 7 * d); lineTo(c.x + 4 * d * by, c.y); lineTo(c.x - 3 * d * by, c.y + 7 * d) }, Color.Black, style = Stroke(3 * d, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }
 
 /** Marks an item whose file is missing. The sign stays in sight for as long as the item is. */
@@ -919,10 +989,24 @@ private fun DrawScope.strip(s: Strip, c: Clip, l: Float, q: Float, top: Float, h
     }
 }
 
+/** Darkens what the fades of a sound take away, above the curve that is heard. */
+private fun DrawScope.fades(s: Sound, l: Float, q: Float, top: Float, h: Float, d: Float) {
+    val f = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble())
+    if (f.none) return
+    fun side(end: Float, us: Double, by: Int) {
+        if (us <= 0) return
+        val w = (us / s.durationUs * (q - l)).toFloat() * by
+        val line = Path().apply { moveTo(end, top + h); for (i in 1..32) lineTo(end + w * i / 32, top + h * (1 - sin(i / 64f * PI.toFloat()))) }
+        drawPath(Path().apply { addPath(line); lineTo(end, top); close() }, Color.Black.copy(alpha = .6f))
+        drawPath(line, Color.White.copy(alpha = .8f), style = Stroke(1.2f * d))
+    }
+    side(l, f.head, 1); side(q, f.tail, -1)
+}
+
 private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: Float, top: Float, h: Float, d: Float, zoom: Float, color: Color, px: (Double) -> Float) {
     val step = 3 * d
     val gain = if (VOLUME in s.keys) 1f else dbToGain(s.gainDb)
-    val fade = Fade(s.durationUs.toDouble(), s.fadeInUs.toDouble(), s.fadeOutUs.toDouble(), s.keys[VOLUME]?.let { k -> { t -> dbToGain(k.value(s.inUs + t.toLong(), 0)) } })
+    val level = s.keys[VOLUME]
     val perPx = 1e6 / zoom / d
     val rate = WAVE_RATE * s.percent / 100.0
     val x0 = px(startUs.toDouble())
@@ -934,7 +1018,7 @@ private fun DrawScope.wave(w: ByteArray, s: Sound, startUs: Long, l: Float, q: F
         val b = max(a + 1, ((s.inUs + (x + step - x0) * perPx) / 1e6 * rate).toInt())
         var m = 0
         for (i in max(a, 0) until min(b, w.size)) m = max(m, w[i].toInt())
-        val half = max(.5f * d, min(1f, m / 127f * gain * if (fade.none) 1f else fade.at((x - x0) * perPx)) * h / 2)
+        val half = max(.5f * d, min(1f, m / 127f * gain * if (level == null) 1f else dbToGain(level.value(s.inUs + ((x - x0) * perPx).toLong(), 0))) * h / 2)
         points += Offset(x, top + h / 2 - half); points += Offset(x, top + h / 2 + half)
         x += step
     }

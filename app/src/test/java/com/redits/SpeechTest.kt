@@ -1,6 +1,7 @@
 package com.redits
 
 import com.redits.data.findCuts
+import com.redits.ml.isSpoken
 import com.redits.ml.ModelFile
 import com.redits.ml.joinSpans
 import com.redits.ml.startOnSound
@@ -24,6 +25,10 @@ class SpeechTest {
         assertEquals(listOf("Hello,", "wonderful", "world."), w.map { it.text })
         assertEquals(listOf(5_000_000L, 5_600_000L, 6_200_000L), w.map { it.startUs })
         assertEquals(listOf(5_400_000L, 6_200_000L, 6_600_000L), w.map { it.endUs })
+    }
+
+    @Test fun musicIsNotAWord() {
+        assertEquals(listOf("It's", "[a", "1"), listOf("♪", "[Music]", "It's", "♪♪", "[Applause].", "[a", "1").filter(::isSpoken))
     }
 
     @Test fun wordsStartOnSound() {

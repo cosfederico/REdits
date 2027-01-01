@@ -292,7 +292,7 @@ object Videos {
 
     /** A project of the size and frame rate of the video, with the video in it. */
     suspend fun project(context: Context, d: Done, rates: List<Double>): Project = withContext(Dispatchers.IO) {
-        val m = Importer.media(context, d.uri)
+        val m = checkNotNull(Importer.media(context, d.uri))
         val fps = if (d.fps > 0) rates.minBy { abs(it - d.fps) } else Store.settings.value.fps
         Project(name = d.title.take(60), width = m.displayWidth / 2 * 2, height = m.displayHeight / 2 * 2, fps = fps, clips = listOf(Clip(mediaId = m.id, inUs = 0, outUs = m.durationUs))).also(Store::save)
     }

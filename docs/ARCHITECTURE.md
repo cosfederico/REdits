@@ -22,8 +22,14 @@ a frame, so each one appears on the frame nearest to its time.
 
 Every clip carries its own start, on the main video as on overlay tracks. The main video is the track at the back, and
 `moveTrack` can put another one there. Before 3.0 its clips followed one another and only their order counted, so
-`Project.upgraded` lays them out once when an old project is read; the flag `loose` tells the two apart. When clips change, captions stay on the footage they were spoken over. If several videos lie there, that is the main one, unless
-it is silent and another one is not (`Project.following`).
+`Project.upgraded` lays them out once when an old project is read; the flag `loose` tells the two apart.
+
+A generated caption knows the file it was written from (`Caption.mediaId`, by `Project.speaker`): the video heard there, and none if a
+song plays as well. When clips of that file move, `Project.following` shifts the caption by as much. It never cuts or removes one, so
+without its footage a caption stays where it is.
+
+`Project.marks` are moments of the timeline itself. They only join the list of things to snap to (`Project.markers`), so no
+edit of clips touches them.
 
 A project lasts until its last clip, song or caption ends. Past the video the picture is black.
 
@@ -40,6 +46,13 @@ A move is kept as what it is (`Move`) and worked out from the length of the clip
 A transition between two clips belongs to the later one and counts only while they touch. Half of it lies on each side of the
 cut. In a crossfade both clips run on past the cut, as far as their files go, and are added up in a texture of their own; if they were
 drawn over each other, what is behind would show through halfway. The other transitions only change the colors of one clip at a time.
+
+## Picked files
+
+`mediaPicker` lists the apps that answer `GET_CONTENT`, next to the photo picker and the file browser of Android. Those two give
+lasting access, other apps usually only until REdits is closed. `Importer.lasting` therefore looks the file up in the gallery, by
+its number or by name and size, and uses that address. What is not there, or may not be read, is copied to `files/copies` as a
+job. A copy is not a cache: it is deleted with its `Media`.
 
 ## Missing files
 
@@ -91,6 +104,13 @@ A mask is kept as a fraction of the uncropped picture, so it stays on what it co
 Its outline is a list of points, which the preview draws and the shader measures the distance to; the feather is a ramp over that
 distance. The masks of a clip are blended into one texture in their order, and only again when the clip changes.
 
+A pattern and a matte are masks too, so order, modes, keyframes and undo are the same for all. Patterns are formulas in one
+shader, which also draws the cards in the panel. Their animations are not keyframes: `shownAt` turns speed and time into plain
+values before the renderer sees the clip. Time counts from `zeroUs`, in the time of the file, so a split does not restart them.
+A matte is a picture drawn first, whose channel becomes the mask: the clip itself without adjustments, a file with a decoder of
+its own, or all of another track, which is decoded even when it is hidden. When two tracks use each other, the matte of the
+second is left out. Mattes change with every frame and are never kept.
+
 AAC encoders put two packets of silence in front of the sound. The exporter drops them; otherwise the sound would be
 43 ms late.
 
@@ -128,9 +148,13 @@ A scan of each imported video builds the filmstrip and compares every frame with
 stands out from its neighbours, which keeps fast motion from counting.
 
 Songs are analysed with spectral flux for transients and with dynamic programming for the beat. Transients keep their
-strength, and the sensitivity slider is a threshold on it.
+strength, and the sensitivity slider is a threshold on it. With `musicOnly` the isolated voice is subtracted first. Those results are
+kept next to the others in the `Media`, and dropped whenever more of the voice is isolated.
 
 ## Captions
+
+Songs are heard through their isolated voice, whatever part of them plays (`Project.heard`). The job isolates what is missing of it
+before it transcribes, so there is no second job to wait for.
 
 1. Silero VAD finds the speech. Stretches less than a second apart are joined, up to 28 s. Longer silences stay out,
    because models stretch words over silence they are given.
@@ -149,7 +173,9 @@ them. Spleeter estimates voice and music and splits the spectrum by their ratio.
 original, part by part with short cross-fades, so a longer trim only has to process what is missing.
 
 What is left without the voice is not stored. The mixer adds the original and subtracts the voice, sample by sample. Until
-the voice in all of a clip is known, it plays the original.
+the voice in all of a clip is known, it plays the original. Levels of both parts work the same way: the original at the level of the
+rest, plus the voice at the difference. With the pitch kept, windows are lined up by the sound without those levels, so moving a
+fader does not shift them.
 
 ## Updates
 

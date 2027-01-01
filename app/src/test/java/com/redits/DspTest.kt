@@ -51,6 +51,21 @@ class DspTest {
 
     private fun env(x: FloatArray) = onsetEnvelope(x.size.toLong()) { f, o -> for (i in o.indices) o[i] = x.getOrElse((f + i).toInt()) { 0f } }
 
+    private fun file(s: ShortArray) = java.io.File.createTempFile("pcm", ".pcm").apply { deleteOnExit(); writeBytes(java.nio.ByteBuffer.allocate(s.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN).also { b -> s.forEach(b::putShort) }.array()) }
+
+    @Test fun peaksOfTheMusicLeaveOutTheVoice() {
+        fun pcm(vararg at: Double) = ShortArray(RATE * 4 * 2).let { s -> val r = Random(3); at.forEach { t -> for (i in 0 until 4000) { val v = ((r.nextFloat() - .5f) * 20_000 * exp(-i / 700f)).toInt().toShort(); val f = (t * RATE).toInt() + i; s[f * 2] = v; s[f * 2 + 1] = v } }; s }
+        val voice = pcm(1.5, 2.5); val music = pcm(1.0, 2.0, 3.0)
+        val all = Pcm(file(ShortArray(voice.size) { (voice[it] + music[it]).toShort() })); val own = Pcm(file(voice))
+        fun found(vararg parts: Span) = pickPeaks(onsetEnvelope(all.frames, all.without(own, parts.toList()))).filter { it.strength > .5f }.map { (it.us / 1e5).roundToInt() }
+        assertEquals(listOf(10, 20, 30), found(Span(0, 4_000_000)))
+        // Only known up to here
+        assertEquals(listOf(10, 20, 25, 30), found(Span(0, 2_200_000))); assertEquals(5, found().size)
+        val m = Media("m", "", "", false, 4_000_000, peaks = listOf(Peak(1, 1f)), beats = listOf(2)); val a = AudioClip("a", "m", 0, 0, 9); val b = m.copy(musicPeaks = listOf(Peak(3, 1f)), musicBeats = listOf(4))
+        assertEquals(listOf(listOf(1L), listOf(1L), listOf(3L)), listOf(a.beatTimes(b), a.copy(musicOnly = true).beatTimes(m), a.copy(musicOnly = true).beatTimes(b)))
+        assertEquals(listOf(4L), a.copy(musicOnly = true, markers = MarkerMode.BEATS).beatTimes(b))
+    }
+
     @Test fun transientsLandOnClicks() {
         val (x, times) = clicks(97.0, 12)
         val peaks = pickPeaks(env(x)).filter { it.strength > .5f }
@@ -204,6 +219,39 @@ class DspTest {
         // The windows find their own places, so with the pitch kept only the missing part itself can be compared
         val kept = mix(slow.copy(keepPitch = true))
         assertEquals(-4000 / 32768.0, kept.average(), 5e-3)
+    }
+
+    @Test fun voiceAndRestHaveLevelsOfTheirOwn() {
+        val pcm = tone(); val voice = Pcm(constant(RATE * 6, 4000))
+        val a = AudioClip("a", "s", 0, 1_000_000, 3_000_000)
+        val mixer = Mixer { _, v -> if (v) voice else pcm }
+        fun mix(a: AudioClip, m: Mixer = mixer) = FloatArray(9600).also { m.mix(Project(name = "p", audio = listOf(a)), 9600, 4800, it) }
+        for (b in listOf(a, a.copy(speed = .75f))) {
+            val only = mix(b.copy(stem = Part.VOICE)); val rest = mix(b.copy(stem = Part.REST)); val both = mix(b.copy(voiceDb = -6f, restDb = 6f))
+            assertTrue(both.indices.all { abs(both[it] - only[it] * dbToGain(-6f) - rest[it] * dbToGain(6f)) < 1e-3f })
+            assertTrue(mix(b.copy(voiceDb = OFF_DB)).let { m -> m.indices.all { abs(m[it] - rest[it]) < 1e-3f } })
+            assertTrue(mix(b.copy(restDb = OFF_DB)).let { m -> m.indices.all { abs(m[it] - only[it]) < 1e-3f } })
+            // A level of a part that is left out does nothing
+            assertArrayEquals(only, mix(b.copy(stem = Part.VOICE, restDb = 9f)), 0f)
+        }
+        // Unknown yet, so it plays as recorded
+        assertArrayEquals(mix(a), mix(a.copy(voiceDb = 9f), Mixer({ false }) { _, v -> if (v) voice else pcm }), 0f)
+        // With the pitch kept, a level that was changed while playing ends up the same as one that was there from the start
+        val kept = a.copy(speed = .75f, keepPitch = true); mix(kept); mix(kept.copy(voiceDb = 3f))
+        assertArrayEquals(mix(kept.copy(voiceDb = -9f), Mixer { _, v -> if (v) voice else pcm }), mix(kept.copy(voiceDb = -9f)), 0f)
+    }
+
+    @Test fun levelsOfVoiceAndRestFollowTheirKeyframes() {
+        val pcm = tone(); val voice = Pcm(constant(RATE * 6, 4000)); val mixer = Mixer { _, v -> if (v) voice else pcm }
+        // The voice rises from off to 0 dB over the second that is listened to, while the rest stays at -6 dB
+        val a = AudioClip("a", "s", 0, 0, 3_000_000, restDb = -6f, keys = mapOf(VOICE to listOf(Key(0, listOf(-40f)), Key(1_000_000, listOf(0f)))))
+        fun mix(a: AudioClip, at: Long) = FloatArray(960).also { mixer.mix(Project(name = "p", audio = listOf(a)), at, 480, it) }
+        for (b in listOf(a, a.copy(keepPitch = true, speed = .75f), a.copy(speed = .75f))) for ((at, db) in listOf(0L to -40f, 24_000L to -20f, 60_000L to 0f)) {
+            val still = b.copy(keys = emptyMap(), voiceDb = db)
+            val x = mix(b, at); val y = mix(still, at); assertTrue("$at", x.indices.all { abs(x[it] - y[it]) < 4e-3f })
+            assertTrue(mix(b.copy(stem = Part.VOICE), at).let { v -> v.indices.all { abs(v[it] - 4000 / 32768f * dbToGain(db)) < 4e-3f } })
+        }
+        assertEquals("Only the sound itself, not the look", setOf(VOICE), Clip("x", "m", 0, 9, keys = a.keys).look(Clip("y", "m", 0, 9, keys = mapOf(REST to a.keys.getValue(VOICE)))).keys.keys)
     }
 
     @Test fun mutedVideoRowLeavesTheMusic() {

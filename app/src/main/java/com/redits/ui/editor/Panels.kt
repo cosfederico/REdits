@@ -57,7 +57,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -160,7 +159,7 @@ private fun VolumePanel(e: Editor) {
     fun us(v: Float) = if (v < .05f) 0L else (v * 1e6).toLong()
     val target = Store.settings.collectAsState().value.clipLufs
     val l = e.loudness[s.id]?.takeIf { it.lufs > -70 }
-    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.keepPitch, s.part, e.wave(s)) { if (l != null) delay(300); e.measure(s) }
+    LaunchedEffect(s.id, s.inUs, s.outUs, s.speed, s.keepPitch, s.part, e.sound?.let { listOf(it.voiceDb, it.restDb, it.keys[VOICE], it.keys[REST]) }, e.wave(s)) { if (l != null) delay(300); e.measure(s) }
     Column {
         Scroller(Modifier.padding(bottom = 6.dp)) {
             Pill("Auto", icon = Icons.Rounded.AutoFixHigh, enabled = l != null) { e.levelTo(target); e.end() }
@@ -171,6 +170,7 @@ private fun VolumePanel(e: Editor) {
             IconBtn(if (s.muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (s.muted) "Unmute" else "Mute", Modifier.padding(start = 8.dp)) { e.setSound(muted = !s.muted); e.end() }
             SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v) }
         }
+        Stems(e, s)
         SlideRow("Fade in", s.fadeInUs / 1e6f, 0f..most, shown(s.fadeInUs), done = e::end) { e.fade(fadeIn = us(it)) }
         SlideRow("Fade out", s.fadeOutUs / 1e6f, 0f..most, shown(s.fadeOutUs), done = e::end) { e.fade(fadeOut = us(it)) }
     }
@@ -228,22 +228,42 @@ private fun LufsPicker(value: Float, done: () -> Unit = {}, change: (Float) -> U
     }
 }
 
+/** Faders for the voice and the rest of a sound, once it is known which is which. */
+@Composable
+private fun Stems(e: Editor, s: Sound, whole: Boolean = false, done: () -> Unit = {}) {
+    val media by Store.media.collectAsState()
+    val ready = remember(media[s.mediaId]?.voice, s.heard) { Store.isolated(s) }
+    Reveal(ready) {
+        listOf(true to "Voice", false to if (s is Clip) "Background" else "Music").forEach { (voice, name) ->
+            val now = if (voice) s.voiceLevel else s.restLevel
+            SlideRow(name, now, OFF_DB..24f, db(now), done = { e.end(); done() }) { v -> e.setLevel(s, voice, if (v in -1f..1f) 0f else v, whole) }
+        }
+    }
+}
+
 @Composable
 private fun VoicePanel(e: Editor) {
     val s = e.sound ?: return
     val jobs by Jobs.running.collectAsState()
     val set by Store.settings.collectAsState()
     val job = jobs["voice:${s.mediaId}"]
+    val media by Store.media.collectAsState()
+    val ready = remember(media[s.mediaId]?.voice, s.heard) { Store.isolated(s) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Scroller {
-            listOf(Part.ALL to "Original", Part.VOICE to "Voice only", Part.REST to if (e.clip == null) "Music only" else "Background only").forEach { (p, name) -> Chip(name, s.part == p) { if (s.part != p) e.play(p) } }
+            listOf(Part.ALL to "Original", Part.VOICE to "Voice only", Part.REST to if (e.clip == null) "Music only" else "Background only").forEach { (p, name) -> Chip(name, s.part == p && (p != Part.ALL || !s.split)) { if (s.part != p || p == Part.ALL && s.split) e.play(p) } }
             job?.let { Progress(it.progress, 26.dp); IconBtn(Icons.Rounded.Close, "Cancel") { Jobs.cancel(it.key) } }
         }
         Scroller {
             Chip("Cut only", set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = true) } }
             Chip("Whole file", !set.voiceCutOnly) { Store.setSettings { it.copy(voiceCutOnly = false) } }
-            if (s.part != Part.ALL && job == null) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.play(s.part, redo = true) }
+            if (job == null) {
+                if (ready) Pill("Run again", icon = Icons.Rounded.Refresh, filled = false) { e.play(s.part, redo = true) }
+                // The other choices do this by themselves
+                else if (s.part == Part.ALL) Pill("Split", icon = Icons.Rounded.CallSplit, filled = false) { e.splitVoice() }
+            }
         }
+        Stems(e, e.soundNow ?: s)
         ModelChips(Models.voice, set.voiceModel) { v -> Store.setSettings { it.copy(voiceModel = v) } }
     }
 }
@@ -254,20 +274,20 @@ private fun BeatsPanel(e: Editor) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Chips(listOf(MarkerMode.PEAKS to "Peaks", MarkerMode.BEATS to "Beats", MarkerMode.OFF to "Off"), a.markers) { v -> e.updateAudio { it.copy(markers = v) }; e.end() }
         if (a.markers == MarkerMode.PEAKS) SlideRow("Sensitivity", a.sensitivity, 0.02f..1f, pct(a.sensitivity), done = e::end) { v -> e.updateAudio { it.copy(sensitivity = v) } }
+        // Needs the voice to leave out
+        val media by Store.media.collectAsState()
+        SwitchRow("Music only", a.musicOnly, enabled = a.markers != MarkerMode.OFF && (a.musicOnly || remember(media, a) { Store.isolated(a) })) { v -> e.updateAudio { it.copy(musicOnly = v) }; e.end() }
     }
 }
 
+/** The item itself is pulled in the timeline; here is only where it starts now. */
 @Composable
 private fun SlidePanel(e: Editor) {
-    e.clip?.let { c ->
-        val length = Store.media.value[c.mediaId]?.durationUs ?: return
-        SlideRow("Video start", c.inUs / 1e6f, 0f..(length - c.durationUs).coerceAtLeast(1) / 1e6f, clock(c.inUs), done = e::end) { v -> e.changeClip(c.id) { it.slide((v * 1e6).toLong() - it.inUs, length) } }
-        return
+    val (name, us) = e.clip?.let { "Video start" to it.inUs } ?: e.audio?.let { "Song start" to it.toFile(it.inUs) } ?: return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text("${clock(us)}.${us / 100_000 % 10}", color = Tone.Dim, style = MaterialTheme.typography.bodyLarge)
     }
-    val a = e.audio ?: return
-    val length = Store.media.value[a.mediaId]?.let { a.fromFile(it.durationUs) } ?: return
-    val room = (length - a.durationUs).coerceAtLeast(1)
-    SlideRow("Song start", a.inUs / 1e6f, 0f..room / 1e6f, clock(a.toFile(a.inUs)), done = e::end) { v -> e.updateAudio { it.slide((v * 1e6).toLong() - it.inUs, length) } }
 }
 
 /** Loudness and peak as they come out after [gainDb]. */
@@ -293,57 +313,6 @@ private fun BlendPanel(e: Editor) {
     }
 }
 
-/** One choice with the outline of a mask. */
-@Composable
-private fun ShapeButton(a: Mask, name: String, on: Boolean, number: Int? = null, click: () -> Unit) = Row(
-    Modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) Color.White else Tone.Raised).selectable(on, role = Role.RadioButton, onClick = click).semantics { contentDescription = name }.padding(horizontal = 12.dp),
-    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
-) {
-    val tint = if (on) Color.Black else Color.White
-    Canvas(Modifier.size(20.dp)) { drawPath(Path().apply { a.copy(width = 1f, height = 1f).outline().let { o -> for (i in o.indices step 2) (size.width * (.5f + o[i]) to size.height * (.5f + o[i + 1])).let { (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) } }; close() }, tint) }
-    if (number != null) Text("$number", color = tint, style = MaterialTheme.typography.labelLarge)
-}
-
-/** The masks of the clip in their order on top, below them the chosen one. */
-@Composable
-private fun MaskPanel(e: Editor) {
-    val c = e.clip ?: return
-    val a = e.mask
-    var menu by remember { mutableStateOf(false) }
-    fun set(f: (Mask) -> Mask) = e.updateMask(f)
-    if (a != null) Row(Modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Scroller(Modifier.weight(1f)) {
-            c.masks.forEachIndexed { i, m -> ShapeButton(m, "Mask ${i + 1}", m.id == a.id, i + 1) { e.maskId = m.id } }
-            IconBtn(Icons.Rounded.Add, "Add mask") { e.addMask(a.shape) }
-        }
-        if (c.masks.size > 1) Box {
-            IconBtn(Icons.Rounded.SwapVert, "Order", size = 22.dp) { menu = true }
-            PopupMenu(menu, { menu = false }, listOfNotNull(
-                MenuItem("Move earlier", Icons.Rounded.ChevronLeft) { e.reorderMask(-1) }.takeIf { a.id != c.masks.first().id },
-                MenuItem("Move later", Icons.Rounded.ChevronRight) { e.reorderMask(1) }.takeIf { a.id != c.masks.last().id },
-            ))
-        }
-        IconBtn(Icons.Rounded.DeleteOutline, "Delete mask", size = 22.dp) { e.removeMask() }
-    }
-    Column(Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState())) {
-        Scroller(Modifier.padding(vertical = 6.dp)) {
-            MaskShape.entries.forEach { s -> ShapeButton(Mask(shape = s), s.label, a?.shape == s) { if (a == null) e.addMask(s) else { set { it.copy(shape = s) }; e.end() } } }
-        }
-        if (a == null) return@Column
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            // A single mask has nothing to work with
-            if (c.masks.size > 1 || a.mode != MaskMode.ADD) Segments(MaskMode.entries, a.mode, { it.label }, { v -> set { it.copy(mode = v) }; e.end() }, Modifier.weight(1f)) { v, tint -> Text(v.label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
-            Chip("Invert", a.invert) { set { it.copy(invert = !it.invert) }; e.end() }
-        }
-        SlideRow("Size", a.size, MIN_MASK..2f, pct(a.size), done = e::end) { v -> set { it.scaled(v / it.size) } }
-        SlideRow("Feather", a.feather, 0f..1f, pct(a.feather), done = e::end) { v -> set { it.copy(feather = v) } }
-        SlideRow("Width", a.width, MIN_MASK..2f, pct(a.width), done = e::end) { v -> set { it.copy(width = v) } }
-        SlideRow("Height", a.height, MIN_MASK..2f, pct(a.height), done = e::end) { v -> set { it.copy(height = v) } }
-        SlideRow("Rotation", a.rotation, -180f..180f, "${a.rotation.roundToInt()}°", done = e::end) { v -> set { it.copy(rotation = if (v in -3f..3f) 0f else v) } }
-        if (a.shape == MaskShape.RECTANGLE) SlideRow("Corners", a.corners, 0f..1f, pct(a.corners), done = e::end) { v -> set { it.copy(corners = v) } }
-    }
-}
-
 @Composable
 fun BlendChips(value: Blend, pick: (Blend) -> Unit) = Chips(Blend.entries.map { it to it.name.lowercase().replace('_', ' ').replaceFirstChar(Char::uppercase) }, value, pick = pick)
 
@@ -363,6 +332,7 @@ private fun LevelsPanel(e: Editor) {
                         if (l != null && l.lufs > -70) Level(l, s.gainDb)
                     }
                     SlideRow("Volume", s.gainDb, -60f..24f, db(s.gainDb), done = e::end) { v -> e.setSound(gain = if (v in -1f..1f) 0f else v, id = s.id) }
+                    Stems(e, s, whole = true) { e.measure() }
                 }
             }
         }
@@ -593,12 +563,12 @@ private fun LayerTextPanel(e: Editor) {
 }
 
 @Composable
-fun NameDialog(title: String, start: String, close: () -> Unit, done: (String) -> Unit) {
+fun NameDialog(title: String, start: String, close: () -> Unit, empty: Boolean = false, done: (String) -> Unit) {
     var text by remember { mutableStateOf(start) }
     AlertDialog(
         onDismissRequest = close, containerColor = Tone.Panel, title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = { OutlinedTextField(text, { text = it.take(60) }, singleLine = true) },
-        confirmButton = { TextButton({ close(); done(text.trim()) }, enabled = text.isNotBlank()) { Text("Save") } },
+        confirmButton = { TextButton({ close(); done(text.trim()) }, enabled = empty || text.isNotBlank()) { Text("Save") } },
         dismissButton = { TextButton(close) { Text("Cancel") } },
     )
 }

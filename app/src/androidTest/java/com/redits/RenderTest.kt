@@ -391,4 +391,73 @@ class RenderTest {
         val c = at { it.copy(scale = .5f, crop = Crop(top = .5f)) }; near(listOf(67, 180, 202, 299), c.ink())
         near(at { it.copy(scale = .5f) }.at(.5f, .3f).map { it / 2 }, at { it.copy(scale = .5f, opacity = .5f) }.at(.5f, .3f), 3)
     }
+
+    /** The image as a clip with [a] in a square canvas, 400 px large. */
+    private fun masked(m: Media, vararg a: Mask, us: Long = 0, f: (Project) -> Project = { it }) =
+        shot(f(Project(name = "t", width = 1080, height = 1080, clips = listOf(Clip("i", m.id, IMAGE_US / 2, IMAGE_US / 2 + 4 * S, masks = a.toList())), loose = true)), us, 400, 400, mapOf(m.id to m))
+
+    @Test fun patternsCoverWhatTheySay() = image { m ->
+        val zero = Mask("a", zeroUs = IMAGE_US / 2)
+        // Squares of a tenth, counted from the middle: those next to it that show touch at their corners
+        val checks = PatternKind.CHECKER.on(zero).copy(width = .1f, height = .1f)
+        masked(m, checks).let { s -> near(red, s.at(.45f, .45f)); near(none, s.at(.55f, .45f)); near(blue, s.at(.55f, .55f)); near(none, s.at(.45f, .55f)) }
+        near(red, masked(m, checks.copy(invert = true)).at(.55f, .45f)); near(red, masked(m, checks.copy(x = .6f)).at(.55f, .45f))
+        // A shape over a pattern leaves a hole in it, and circles start where they are told to
+        masked(m, checks, Mask("b", MaskShape.ELLIPSE, .45f, .45f, .05f, .05f, mode = MaskMode.SUBTRACT)).let { near(none, it.at(.45f, .45f)); near(red, it.at(.415f, .415f)); near(blue, it.at(.55f, .55f)) }
+        PatternKind.RINGS.on(zero).copy(x = .3f, y = .3f).let { a -> masked(m, a).let { near(red, it.at(.3f, .3f)); near(none, it.at(.3f, .2f)); near(none, it.at(.4f, .3f)); near(red, it.at(.5f, .3f)) } }
+        // The share of white pixels is about the coverage, for all of them, and the ends leave nothing out
+        for (k in PatternKind.entries) {
+            fun share(c: Float, vary: Float = 0f) = masked(m, k.on(zero).let { it.copy(feather = 0f, pattern = it.pattern!!.copy(cover = c, vary = vary)) }).let { s -> (0 until 70).sumOf { x -> (5 until 95).count { y -> s.at(x / 100f, y / 100f).max() > 128 } } / 6300f }
+            assertEquals("$k at 0", 0f, share(0f), .002f); assertEquals("$k at 1", 1f, share(1f), .002f)
+            val half = share(.5f); Log.i("RenderTest", "$k $half"); assertTrue("$k $half", half in .2f..k.let { if (it == PatternKind.CLOUDS) .8f else .62f })
+            if (k.varied) assertTrue("$k varies", share(.5f, 1f) in .02f..half - .05f)
+        }
+        // Each animation changes the picture, and a second later in the same way again
+        for (k in PatternKind.entries) for (v in k.moves) {
+            val a = k.on(zero).let { it.copy(pattern = it.pattern!!.copy(vary = .6f, moves = mapOf(v to v.start))) }
+            fun seen(us: Long) = masked(m, a, us = us).small(20)
+            assertTrue("$k $v", seen(0).zip(seen(S / 2)) { x, y -> abs(x - y) }.max() > 8)
+        }
+    }
+
+    @Test fun clipsAreMaskedByChannelsFilesAndTracks() = image { m ->
+        val self = Mask("a", width = 1f, height = 1f, feather = 1f, matte = Matte())
+        fun Mask.by(f: (Matte) -> Matte) = copy(matte = f(matte!!))
+        // Red is 21 % bright and blue 7 %
+        masked(m, self).let { near(listOf(54, 0, 0), it.at(.3f, .3f)); near(listOf(0, 0, 18), it.at(.3f, .7f)) }
+        masked(m, self.by { it.copy(channel = Channel.BLUE) }).let { near(none, it.at(.3f, .3f)); near(blue, it.at(.3f, .7f)) }
+        masked(m, self.through(Channel.COLOR).by { it.copy(color = 0xFFFF0000.toInt()) }).let { near(none, it.at(.3f, .3f)); near(blue, it.at(.3f, .7f)) }
+        // Another file: the same image a quarter smaller, so its edge lies within the clip. Its clear part hides
+        val file = self.by { Matte(MatteFrom.MEDIA, m.id, channel = Channel.ALPHA) }.copy(width = .5f, height = .5f)
+        masked(m, file).let { near(none, it.at(.1f, .3f)); near(red, it.at(.3f, .3f)); near(none, it.at(.7f, .3f)) }
+        masked(m, file.copy(rotation = 180f)).let { near(none, it.at(.3f, .3f)); near(red, it.at(.5f, .3f)) }
+        near(red, masked(m, file.by { it.copy(mediaId = "gone") }).at(.1f, .3f))
+        // A hidden track above, whose clip is there for the first second
+        val track = self.by { Matte(MatteFrom.TRACK, track = "o", channel = Channel.RED) }
+        fun over(us: Long, hidden: Boolean = true, a: Mask = track) = masked(m, a, us = us) { it.copy(overlays = listOf(VideoTrack("o", listOf(Clip("o", m.id, IMAGE_US / 2, IMAGE_US / 2 + S, scale = .5f, y = .25f)), hidden = hidden))) }
+        over(0).let { near(none, it.at(.3f, .3f)); near(blue, it.at(.3f, .6f)); near(none, it.at(.3f, .9f)) }
+        near(red, over(0, false).at(.3f, .6f)); near(none, over(2 * S).at(.3f, .6f))
+        near(red, over(0, a = track.by { it.copy(track = "deleted") }).at(.3f, .3f)); near(red, over(0, a = track.by { it.copy(track = MAIN) }).at(.3f, .3f))
+        // The track has a mask of its own: blue is taken out of it, and nothing of that is left behind
+        val blue0 = self.through(Channel.COLOR).by { it.copy(color = 0xFF0000FF.toInt()) }
+        masked(m, track.by { it.copy(channel = Channel.ALPHA) }) { it.copy(overlays = listOf(VideoTrack("o", listOf(Clip("o", m.id, IMAGE_US / 2, IMAGE_US / 2 + S, masks = listOf(blue0))), hidden = true))) }.let { near(red, it.at(.3f, .3f)); near(none, it.at(.3f, .7f)) }
+        // Two that use each other come to an end, and a shape still cuts into what a picture left
+        masked(m, track) { it.copy(overlays = listOf(VideoTrack("o", listOf(Clip("o", m.id, IMAGE_US / 2, IMAGE_US / 2 + S, masks = listOf(track.by { t -> t.copy(track = MAIN) })))))) }
+        near(none, masked(m, self.by { it.copy(channel = Channel.ALPHA) }, Mask("b", MaskShape.RECTANGLE, .3f, .3f, .2f, .2f, mode = MaskMode.SUBTRACT)).at(.3f, .3f))
+    }
+
+    @Test fun masksFromVideosPlayAndStartOver() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val f = Store.mediaFile("test-over", "sync.mp4")
+        inst.context.assets.open("sync.mp4").use { i -> f.outputStream().use(i::copyTo) }
+        val v = probe(inst.targetContext, "test-over", Uri.fromFile(f), "o")
+        try { image { m ->
+            val a = Mask("a", width = 1f, height = 1f, feather = 1f, matte = Matte(MatteFrom.MEDIA, v.id), zeroUs = IMAGE_US / 2)
+            val p = Project(name = "t", width = 1080, height = 1080, clips = listOf(Clip("i", m.id, IMAGE_US / 2, IMAGE_US / 2 + 3 * v.durationUs, masks = listOf(a))), loose = true)
+            fun seen(us: Long) = shot(p, us, 400, 400, mapOf(m.id to m, v.id to v)).small(20)
+            fun far(a: FloatArray, b: FloatArray) = a.zip(b) { x, y -> abs(x - y) }.max()
+            val first = seen(S / 2); val second = seen(2 * S + S / 2)
+            assertTrue("It plays", far(first, second) > 5); assertTrue("It starts over", far(first, seen(v.durationUs + S / 2)) < 3)
+        } } finally { Store.deleteMedia("test-over") }
+    }
 }

@@ -2,7 +2,6 @@ package com.redits.ui.editor
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -75,6 +74,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.ui.unit.sp
 import com.redits.data.Finder
 import com.redits.data.Store
 import com.redits.model.*
@@ -98,13 +100,13 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     // Track the picked files are for, null for a new one
     var into by remember { mutableStateOf<String?>(MAIN) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { if (it.isNotEmpty()) e.addMedia(it, into) }
-    fun addMedia(track: String?) { into = track; pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val pick = mediaPicker(true) { e.addMedia(it, into) }
+    fun addMedia(track: String?) { into = track; pick() }
 
     // The song the music sheet is for, null for a new one
     var instead by remember { mutableStateOf<String?>(null) }
-    val swap = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { if (it != null) e.replace(it) }
-    fun replace() { if (e.audio != null) { instead = e.audio?.id; sheet = Sheet.MUSIC } else swap.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val swap = mediaPicker(false) { e.replace(it[0]) }
+    fun replace() { if (e.audio != null) { instead = e.audio?.id; sheet = Sheet.MUSIC } else swap() }
 
     val context = LocalContext.current
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) e.search(it) }
@@ -149,7 +151,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         }
         val lanes = (lanes(e.project.audio).values.maxOrNull() ?: -1) + 1
         val texts = (textRows(e.project.texts).values.maxOrNull() ?: -1) + 1
-        val rows = 22 + 72 + minOf(e.project.overlays.size, 2) * 63 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10 + if (e.unfolded && e.keyed.isNotEmpty()) minOf(e.keyed.size, 3) * KEY_ROW + 5 else 0
+        val rows = 22 + (if (e.project.marks.isEmpty()) 0 else MARK_ROW) + 72 + minOf(e.project.overlays.size, 2) * 63 + minOf(texts, 3) * 33 + (if (e.project.captions.items.isEmpty()) 0 else 33) + (if (e.caption == null) 0 else 33) + minOf(lanes, 2) * 43 + 10 + if (e.unfolded && e.keyed.isNotEmpty()) minOf(e.keyed.size, 3) * KEY_ROW + 5 else 0
         // The player keeps at least 120 dp, unless the rows alone need the room
         val most = maxOf(rows.dp, total - 52.dp - TRANSPORT - with(LocalDensity.current) { bottom.toDp() } - 120.dp)
         // An open panel needs room itself, so there a taller timeline lasts only as long as the panel
@@ -214,6 +216,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
         } }
     }
     if (e.panel == Panel.LINES) LinesSheet(e)
+    e.naming?.let { m -> NameDialog("Name", m.name, { e.naming = null }, true) { n -> e.changeMark(m.id) { it.copy(name = n) }; e.end() } }
     when (sheet) {
         Sheet.MUSIC -> MusicSheet({ sheet = null }) { m -> e.addWhenReady(m, instead) }
         Sheet.EXPORT -> { e.end(); ExportSheet(listOf(e.project)) { sheet = null } }
@@ -225,7 +228,7 @@ fun EditorScreen(project: Project, e: Editor = LocalContext.current.applicationC
 @Composable
 private fun SyncAll(on: Boolean, change: (Boolean) -> Unit) {
     Text("Sync all", Modifier.padding(end = 10.dp), color = Tone.Dim, style = MaterialTheme.typography.labelLarge)
-    Toggle(on, change)
+    Toggle(on, change = change)
 }
 
 private val Panel.title get() = when (this) {
@@ -249,9 +252,13 @@ private fun Transport(e: Editor, grip: Boolean, modifier: Modifier) {
         // The Style panel has its own
         if (grip) Grip("Resize timeline", Tone.Line, Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp)) else Box(Modifier.height(9.dp))
         Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(timecode(e.project, at), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.weight(1f).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Digits differ in width, and the button beside them should not move with them
+            Column(Modifier.width(with(LocalDensity.current) { 62.sp.toDp() })) {
+            Text(timecode(e.project, at), softWrap = false, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Text(timecode(e.project, e.project.durationUs), style = MaterialTheme.typography.labelSmall, color = Tone.Dim)
+        }
+            IconBtn(AddMark, "Add marker", Modifier.width(36.dp), size = 22.dp) { e.addMark() }
         }
         IconBtn(Icons.Rounded.ChevronLeft, "Previous frame") { e.step(-1) }
         IconBtn(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", size = 34.dp) { e.toggle() }
@@ -349,6 +356,12 @@ private fun Tools(e: Editor, kind: KClass<out Sel>, addMedia: (String?) -> Unit,
                 Tool(Icons.Rounded.ContentCut, "Split") { e.split() }
                 Tool(Magnet, "Snap") { e.open(Panel.SNAP) }
                 Tool(Icons.Rounded.ContentCopy, "Duplicate") { e.duplicate() }
+                Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
+            }
+            Sel.OfMark::class -> {
+                Tool(Icons.Rounded.Edit, "Rename") { e.naming = e.mark }
+                Tool(Icons.Rounded.SkipPrevious, "Previous", enabled = e.markBeside(-1) != null) { e.goToMark(-1) }
+                Tool(Icons.Rounded.SkipNext, "Next", enabled = e.markBeside(1) != null) { e.goToMark(1) }
                 Tool(Icons.Rounded.DeleteOutline, "Delete") { e.delete() }
             }
             Sel.OfJoin::class -> {

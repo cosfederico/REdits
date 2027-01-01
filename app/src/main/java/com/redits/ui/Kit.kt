@@ -208,9 +208,9 @@ fun rememberClock(): LongState {
 
 /** One card per choice that shows what it looks like, with its name below. */
 @Composable
-fun <T> Samples(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, size: DpSize = DpSize(112.dp, 62.dp), enabled: Boolean = true, pick: (T) -> Unit, show: @Composable (T) -> Unit) {
+fun <T> Samples(items: List<Pair<T, String>>, value: T?, modifier: Modifier = Modifier, size: DpSize = DpSize(112.dp, 62.dp), enabled: Boolean = true, pick: (T) -> Unit, chosen: (T) -> Boolean = { it == value }, show: @Composable (T) -> Unit) {
     ChoiceRow(items, value, modifier.alpha(if (enabled) 1f else .35f)) { v, name, mark ->
-        val on = v == value
+        val on = chosen(v)
         val shape = RoundedCornerShape(12.dp)
         Column(mark.clip(shape).selectable(on, enabled, Role.RadioButton) { pick(v) }, Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
             Box(Modifier.size(size).clip(shape).background(Tone.Raised).border(2.dp, if (on) Color.White else Color.Transparent, shape)) { show(v) }
@@ -262,17 +262,17 @@ fun SlideRow(
 }
 
 @Composable
-fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, mark: String? = null, change: (Boolean) -> Unit) = Row(
-    modifier.fillMaxWidth().clickable(role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
+fun SwitchRow(label: String, on: Boolean, modifier: Modifier = Modifier, mark: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) = Row(
+    modifier.fillMaxWidth().alpha(if (enabled) 1f else .3f).clickable(enabled, role = Role.Switch) { change(!on) }.padding(horizontal = 16.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     if (mark != null) Text(mark, Modifier.width(36.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-    Toggle(on, change)
+    Toggle(on, enabled, change)
 }
 
 @Composable
-fun Toggle(on: Boolean, change: (Boolean) -> Unit) = Switch(
-    on, change,
+fun Toggle(on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) = Switch(
+    on, change, enabled = enabled,
     colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color.Black, uncheckedTrackColor = Tone.Raised, uncheckedThumbColor = Tone.Dim, uncheckedBorderColor = Tone.Line),
 )
 
@@ -388,6 +388,14 @@ val Magnet: ImageVector by lazy {
         PathParser().parsePathString("M4,3h5v9a3,3 0 0 0 6,0V3h5v9a8,8 0 0 1 -16,0z M4,8.2h5v1.6H4z M15,8.2h5v1.6h-5z").toNodes(),
         fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd,
     ).build()
+}
+
+/** Adds a marker: one as it looks in the timeline, with a small plus. */
+val AddMark: ImageVector by lazy {
+    fun path(d: String) = PathParser().parsePathString(d).toNodes()
+    ImageVector.Builder("AddMark", 24.dp, 24.dp, 24f, 24f)
+        .addPath(path("M5 4h9v9l-4.5 5l-4.5 -5z"), fill = SolidColor(Color.White), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineJoin = StrokeJoin.Round)
+        .addPath(path("M18.5 15v6 M15.5 18h6"), stroke = SolidColor(Color.White), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round).build()
 }
 
 /** A keyframe. */

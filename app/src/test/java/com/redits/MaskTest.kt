@@ -42,4 +42,30 @@ class MaskTest {
         val p = Project(name = "p", clips = listOf(c, c.copy(id = "d")), videoSync = true).restyleClip("c") { it.copy(masks = l) }
         assertEquals(listOf(l, l), p.clips.map { it.masks })
     }
+
+    @Test fun patternsMoveWithTheFootage() {
+        val a = PatternKind.CHECKER.on(Mask("a", zeroUs = 1_000_000)).let { it.copy(pattern = it.pattern!!.copy(moves = mapOf(PatternMove.ROTATE to 30f, PatternMove.SLIDE to .1f, PatternMove.GROW to 5f))) }
+        a.playing(1_000_000).let { assertEquals(0f, it.rotation, 0f); assertEquals(.5f, it.x, 0f) }
+        a.playing(3_000_000).let { assertEquals(60f, it.rotation, 1e-3f); assertEquals(.7f, it.x, 1e-4f); assertEquals("Squares do not grow", 0f, it.pattern!!.shift, 0f) }
+        PatternKind.STRIPES.on(Mask("s")).copy(rotation = 90f).let { it.copy(pattern = it.pattern!!.copy(moves = mapOf(PatternMove.SLIDE to .1f))) }.playing(1_000_000).let { assertEquals("Across the stripes", .6f, it.y, 1e-4f); assertEquals(.5f, it.x, 1e-4f) }
+        // Both halves of a cut go on as the whole did
+        val p = Project(name = "p", clips = listOf(Clip("c", "m", 1_000_000, 9_000_000, masks = listOf(a)))); val cut = p.splitClip("c", 4_000_000)
+        assertEquals(2, cut.clips.size); assertEquals(p.clips[0].shownAt(5_000_000).masks, cut.clips[1].shownAt(5_000_000).masks)
+        // On another clip it starts as far after the beginning
+        assertEquals(5_000_000, Clip("d", "m", 5_000_000, 6_000_000).look(p.clips[0]).masks[0].zeroUs)
+        val keyed = p.clips[0].tuned(0, 0) { it.toggleKey(maskDial("a", "coverage"), 0, 0) }.toggleKey(maskDial("a", "coverage"), 0, 0)
+        assertEquals(.9f, keyed.tuned(2_000_000, 0) { c -> c.copy(masks = c.masks.map { it.copy(pattern = it.pattern!!.copy(cover = .9f)) }) }.at(8_000_000).masks[0].pattern!!.cover, 1e-4f)
+    }
+
+    @Test fun mattesLoopAndFollowTheirTrack() {
+        val m = Mask("a", matte = Matte(MatteFrom.TRACK, mediaId = "x", track = "o"), zeroUs = 100)
+        assertEquals(listOf(0L, 9L, 0L, 9L), listOf(100L, 109L, 110L, 99L).map { m.loop(it, 10) })
+        val p = Project(name = "p", clips = listOf(Clip("c", "m", 0, 10, masks = listOf(m))), overlays = listOf(VideoTrack("o", listOf(Clip("d", "n", 0, 10)))), loose = true)
+        assertEquals("Only files in use", setOf("m", "n"), p.mediaIds())
+        fun track(q: Project) = q.allClips.first { it.id == "c" }.masks[0].matte!!.track
+        val swapped = p.moveTrack("o", 0); assertEquals("d", swapped.clips[0].id); assertEquals(MAIN, track(swapped)); assertEquals(swapped.trackOf("d"), track(swapped))
+        assertEquals("o", track(swapped.moveTrack("o", 0)))
+        assertEquals(setOf("m", "n", "x"), p.eachClip { c -> c.copy(masks = c.masks.map { it.copy(matte = it.matte!!.copy(from = MatteFrom.MEDIA)) }) }.mediaIds())
+        m.copy(matte = Matte()).through(Channel.COLOR).let { assertTrue(it.invert); assertFalse(it.through(Channel.RED).invert); assertEquals(.5f, it.through(Channel.RED).matte!!.level, 0f) }
+    }
 }

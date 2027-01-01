@@ -43,6 +43,10 @@ interface Keyed<T : Keyed<T>> : Timed {
 }
 
 const val VOLUME = "volume"
+const val VOICE = "voice"
+const val REST = "background"
+/** Those of the sound, which are not part of the look of a clip. */
+val SOUND_DIALS = setOf(VOLUME, VOICE, REST)
 const val PLACE = "place"
 const val SCALE = "scale"
 const val TURN = "turn"
@@ -96,7 +100,7 @@ fun <T : Keyed<T>> T.easeKey(id: String, us: Long, ease: Ease): T = with(keys.ma
 /** A sound with the volume [db]. One that changes over time gets louder or quieter as a whole. */
 fun Clip.leveled(db: Float) = copy(gainDb = db, keys = keys.louder(db - gainDb))
 fun AudioClip.leveled(db: Float) = copy(gainDb = db, keys = keys.louder(db - gainDb))
-private fun Map<String, List<Key>>.louder(by: Float) = mapValues { (id, l) -> if (id == VOLUME) l.map { it.copy(at = listOf(it.at[0] + by)) } else l }
+fun Map<String, List<Key>>.louder(by: Float, what: String = VOLUME) = mapValues { (id, l) -> if (id == what) l.map { it.copy(at = listOf(it.at[0] + by)) } else l }
 
 fun Map<String, List<Key>>.shifted(by: Long) = if (by == 0L) this else mapValues { (_, l) -> l.map { it.copy(us = it.us + by) } }
 
@@ -122,25 +126,50 @@ private val clipDials: List<Dial<Clip>> = listOf(
     dial("threshold", "Threshold", { it.adjust.threshold }) { c, v -> c.copy(adjust = c.adjust.copy(threshold = v)) },
     dial("detail", "Detail", { it.adjust.detail }) { c, v -> c.copy(adjust = c.adjust.copy(detail = v)) },
     dial(VOLUME, "Volume", { it.gainDb }) { c, v -> c.copy(gainDb = v) },
+    dial(VOICE, "Voice", { it.voiceDb }) { c, v -> c.copy(voiceDb = v) },
+    dial(REST, "Background", { it.restDb }) { c, v -> c.copy(restDb = v) },
 )
 
 /** Name of the [Dial] of a mask for what it does, like "size". */
 fun maskDial(id: String, what: String) = "mask:$id:$what"
 
-private fun maskDials(n: Int, id: String): List<Dial<Clip>> {
+private fun maskDials(n: Int, a: Mask): List<Dial<Clip>> {
+    val id = a.id
     fun of(what: String, get: (Mask) -> List<Float>, set: (Mask, List<Float>) -> Mask) = Dial<Clip>(maskDial(id, what), "Mask $n $what", { c -> c.masks.find { it.id == id }?.let(get).orEmpty() }) { c, v -> c.copy(masks = c.masks.map { if (it.id == id) set(it, v) else it }) }
-    return listOf(
+    fun look(what: String, get: (Pattern) -> Float, set: (Pattern, Float) -> Pattern) = of(what, { m -> m.pattern?.let { listOf(get(it)) }.orEmpty() }) { m, v -> m.copy(pattern = m.pattern?.let { set(it, v[0]) }) }
+    val place = listOf(
         of("position", { listOf(it.x, it.y) }) { m, (x, y) -> m.copy(x = x, y = y) },
         of("size", { listOf(it.width, it.height) }) { m, (w, h) -> m.copy(width = w, height = h) },
         of("rotation", { listOf(it.rotation) }) { m, v -> m.copy(rotation = v[0]) },
-        of("feather", { listOf(it.feather) }) { m, v -> m.copy(feather = v[0]) },
+    )
+    val soft = of("feather", { listOf(it.feather) }) { m, v -> m.copy(feather = v[0]) }
+    a.pattern?.let { p ->
+        return place + soft + listOfNotNull(
+            p.kind.count?.let { look(it.lowercase(), { it.count }) { q, v -> q.copy(count = v) } },
+            look("coverage", { it.cover }) { q, v -> q.copy(cover = v) },
+            p.kind.bend?.let { look(it.lowercase(), { it.bend }) { q, v -> q.copy(bend = v) } },
+            if (p.kind.varied) look("variation", { it.vary }) { q, v -> q.copy(vary = v) } else null,
+            look("phase", { it.phase }) { q, v -> q.copy(phase = v) },
+            if (PatternMove.GROW in p.kind.moves) look("shift", { it.shift }) { q, v -> q.copy(shift = v) } else null,
+        )
+    }
+    a.matte?.let { t ->
+        return (if (a.free) place else emptyList()) + soft + of("level", { m -> m.matte?.let { listOf(it.level) }.orEmpty() }) { m, v -> m.copy(matte = m.matte?.copy(level = v[0])) } +
+            if (t.channel == Channel.COLOR) listOf(of("color", { m -> m.matte?.let { rgba(it.color) }.orEmpty() }) { m, v -> m.copy(matte = m.matte?.copy(color = rgba(v))) }) else emptyList()
+    }
+    return place + listOf(
+        soft,
         of("corners", { listOf(it.corners) }) { m, v -> m.copy(corners = v[0]) },
     )
 }
 
-val Clip.allDials: List<Dial<Clip>> get() = if (masks.isEmpty()) clipDials else clipDials + masks.flatMapIndexed { i, m -> maskDials(i + 1, m.id) }
+val Clip.allDials: List<Dial<Clip>> get() = if (masks.isEmpty()) clipDials else clipDials + masks.flatMapIndexed { i, m -> maskDials(i + 1, m) }
 
-val songDials: List<Dial<AudioClip>> = listOf(dial(VOLUME, "Volume", { it.gainDb }) { a, v -> a.copy(gainDb = v) })
+val songDials: List<Dial<AudioClip>> = listOf(
+    dial(VOLUME, "Volume", { it.gainDb }) { a, v -> a.copy(gainDb = v) },
+    dial(VOICE, "Voice", { it.voiceDb }) { a, v -> a.copy(voiceDb = v) },
+    dial(REST, "Music", { it.restDb }) { a, v -> a.copy(restDb = v) },
+)
 
 /** Words with a look of their own go along, as when the style is changed by hand. */
 private fun style(id: String, label: String, get: (CaptionStyle) -> List<Float>, set: (CaptionStyle, List<Float>) -> CaptionStyle) = Dial<TextLayer>(id, label, { get(it.style) }) { t, v -> t.restyle(emptySet()) { set(it, v) } }
@@ -196,7 +225,7 @@ fun Clip.moving(us: Long): Clip {
 }
 
 /** Everything that moves at [us] applied. */
-fun Clip.shownAt(us: Long): Clip = at(us).moving(us)
+fun Clip.shownAt(us: Long): Clip = at(us).moving(us).let { c -> if (c.masks.none { it.pattern != null }) c else c.copy(masks = c.masks.map { it.playing(us - originUs) }) }
 
 /** The same move as keyframes. */
 fun Clip.moveToKeys(): Clip {

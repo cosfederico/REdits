@@ -71,7 +71,7 @@ cut → caption → add music → level → export
       <img src="docs/images/caps.webp" alt="Captions panel with the choice of speech model, language and words per caption" width="100%">
       <h3>Captions write themselves</h3>
       Seven speech models, from 102 MB to 1 GB. Each word gets its own timestamp, phrases break at pauses and at the end
-      of a sentence, and a caption leaves the screen when the speaker stops.
+      of a sentence, and a caption leaves the screen when the speaker stops. Lyrics come from the isolated voice of a song.
     </td>
     <td width="33%" valign="top">
       <img src="docs/images/words.webp" alt="Timeline with one marker per word running down over the waveform" width="100%">
@@ -94,10 +94,10 @@ cut → caption → add music → level → export
       detected, and land on the timeline ready to cut to. Your own audio files work too.
     </td>
     <td valign="top">
-      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only, background only and the choice of UVR model" width="100%">
+      <img src="docs/images/voice.webp" alt="Voice panel with the original sound, voice only, background only, a fader for each and the choice of UVR model" width="100%">
       <h3>Voice out of the music</h3>
       Split a clip into voice and background with the models you know from Ultimate Vocal Remover, Kim Vocal 2 included,
-      and play either one. It can process only the part you use.
+      and play either one or balance them with a fader each. It can process only the part you use.
     </td>
     <td valign="top">
       <img src="docs/images/snap.webp" alt="Snap panel with the search range drawn on the timeline and the message 1 caption snapped" width="100%">
@@ -226,6 +226,26 @@ cut → caption → add music → level → export
       even in all of them.
     </td>
   </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/pattern.webp" alt="Two videos merged by a twisted sunburst, with the patterns and their animations below" width="100%">
+      <h3>Patterns that merge videos</h3>
+      Sunbursts, spirals, checkerboards, halftone, clouds and nine more. Set thickness, size and twist, and let them rotate,
+      pan, pulse or evolve at your speed.
+    </td>
+    <td valign="top">
+      <img src="docs/images/chroma.webp" alt="The sky of a photo replaced by a video, with the color picked from the picture below" width="100%">
+      <h3>Green screens and mattes</h3>
+      Tap a colour to remove it, or mask by brightness, red, green or blue. The mask can also come from another photo or video,
+      or from a track of the timeline.
+    </td>
+    <td valign="top">
+      <img src="docs/images/markers.webp" alt="Timeline with named markers at the top, the first one selected, and its tools Rename, Previous, Next and Delete" width="100%">
+      <h3>Markers on the timeline</h3>
+      Mark a moment while you listen, and give it a name. Clips, songs, texts and captions snap to it, and it stays where it is
+      whatever you edit.
+    </td>
+  </tr>
 </table>
 
 When a video or an image was deleted or moved, REdits marks its clips and looks for the file by name and length. Once it is back,
@@ -288,6 +308,7 @@ a single 11 second mix of speech and music that started at 1.8 dB, so expect oth
   are sample peaks.
 - The meter covers -48 to 0 dBFS: green up to -12, amber up to -3, red above.
 - Transients come from spectral flux. The sensitivity slider decides how many of them become markers.
+  With the voice isolated, they can be found in the music alone.
 
 ### Sync
 
@@ -328,7 +349,7 @@ things only:
 - updates of the bundled yt-dlp, from GitHub, which you can turn off
 - a look for a new version of REdits, from GitHub, once a day, once a week or never, as you choose in *Settings → About*
 
-REdits asks to see your photos and videos only when you search for a missing one, and looks at them on the phone.
+REdits asks to see your photos and videos only when you search for a missing one or pick some with another app, and looks at them on the phone.
 
 Some sites only show videos to people who are logged in. REdits then opens the site's own login page. The app keeps the
 cookies the site sets, on the phone, and sends them to that site only. *Settings → Music → Log out* removes them.

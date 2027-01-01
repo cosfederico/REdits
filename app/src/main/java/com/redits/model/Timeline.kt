@@ -6,7 +6,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-enum class MarkerKind { CUT, SCENE, BEAT }
+enum class MarkerKind { CUT, SCENE, BEAT, MARK }
 data class Marker(val us: Long, val kind: MarkerKind)
 
 const val MIN_CAPTION_US = 80_000L
@@ -30,9 +30,6 @@ fun Project.splitAll(us: Long): Project {
     val word = (1..c.words.lastIndex).minByOrNull { abs(c.wordStart(it) - us) } ?: return p
     return p.copy(captions = p.captions.split(c.id, word))
 }
-
-/** Replaces the clips of the main video and, when [follow] is set, keeps every caption on the footage it was spoken over. */
-fun Project.withClips(new: List<Clip>, follow: Boolean, media: Map<String, Media> = emptyMap()): Project = copy(clips = new).let { if (follow) following(it, media) else it }
 
 // ---- Audio
 
@@ -70,8 +67,9 @@ fun AudioClip.at(speed: Float, mediaUs: Long, keep: Boolean): AudioClip {
 /** Volume of a sound [us] after its start: equal-power fades, squeezed together when they do not both fit. [level] is what else changes it over time. */
 class Fade(private val length: Double, fadeIn: Double, fadeOut: Double, private val level: ((Double) -> Float)? = null) {
     private val fit = if (fadeIn + fadeOut > length) length / (fadeIn + fadeOut) else 1.0
-    private val head = fadeIn * fit
-    private val tail = fadeOut * fit
+    /** Lengths of both fades as they really are. */
+    val head = fadeIn * fit
+    val tail = fadeOut * fit
     val none = head <= 0 && tail <= 0 && level == null
 
     fun at(t: Double): Float {
@@ -137,8 +135,8 @@ fun Project.duplicate(c: Caption): Pair<Project, Caption>? {
 
 fun AudioClip.beatTimes(media: Media): List<Long> = when (markers) {
     MarkerMode.OFF -> emptyList()
-    MarkerMode.BEATS -> media.beats
-    MarkerMode.PEAKS -> media.peaks.orEmpty().filter { it.strength >= 1f - sensitivity }.map { it.us }
+    MarkerMode.BEATS -> if (musicOnly && media.musicPeaks != null) media.musicBeats else media.beats
+    MarkerMode.PEAKS -> (media.musicPeaks.takeIf { musicOnly } ?: media.peaks.orEmpty()).filter { it.strength >= 1f - sensitivity }.map { it.us }
 }.map(::fromFile).filter { it in inUs until outUs }.map { it - inUs + startUs }
 
 fun Project.markers(media: Map<String, Media>, to: SnapTo = snap): List<Marker> = buildList {
@@ -151,6 +149,7 @@ fun Project.markers(media: Map<String, Media>, to: SnapTo = snap): List<Marker> 
         if (to.scenes) media[c.mediaId]?.scenes?.forEach { if (it > c.inUs && it < c.outUs) add(Marker(c.startUs + it - c.inUs, MarkerKind.SCENE)) }
     } }
     if (to.beats) audio.forEach { a -> media[a.mediaId]?.let { m -> a.beatTimes(m).forEach { add(Marker(it, MarkerKind.BEAT)) } } }
+    marks.forEach { add(Marker(it.us, MarkerKind.MARK)) }
 }.sortedBy { it.us }
 
 /** Closest marker within [range], or null. */
@@ -342,9 +341,8 @@ fun CaptionTrack.tidy(): CaptionTrack {
 /** Leaves out whatever became too short to handle: clips, songs and texts under a frame, tiny captions. */
 fun Project.tidy(): Project {
     val short = frameUs * 9 / 10
-    val p = clips.filter { it.durationUs >= short }.let { if (it.size == clips.size) this else withClips(it, true) }
-    return p.copy(clips = p.clips.parted(), audio = p.audio.filter { it.durationUs >= short }, captions = p.captions.tidy(), texts = p.texts.filter { it.endUs - it.startUs >= short },
-        overlays = p.overlays.map { t -> t.copy(clips = t.clips.filter { it.durationUs >= short }.parted()) }.filter { it.clips.isNotEmpty() })
+    return copy(clips = clips.filter { it.durationUs >= short }.parted(), audio = audio.filter { it.durationUs >= short }, captions = captions.tidy(), texts = texts.filter { it.endUs - it.startUs >= short }, marks = marks.sortedBy { it.us },
+        overlays = overlays.map { t -> t.copy(clips = t.clips.filter { it.durationUs >= short }.parted()) }.filter { it.clips.isNotEmpty() })
 }
 
 fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {
@@ -358,7 +356,7 @@ fun CaptionTrack.mergeWithNext(id: String): CaptionTrack {
 
 /**
  * Re-cuts captions into phrases of at most [maxWords] that satisfy [fits], also breaking at sentence ends and pauses.
- * Captions with their own style never merge into others. Phrases stay as [linger] says.
+ * Captions with their own style or video never merge into others. Phrases stay as [linger] says.
  */
 fun CaptionTrack.autoSplit(maxWords: Int, holdUs: Long = 0, limitUs: Long = Long.MAX_VALUE, fits: (List<Word>, CaptionStyle?) -> Boolean): CaptionTrack {
     val out = mutableListOf<Caption>()
@@ -366,11 +364,11 @@ fun CaptionTrack.autoSplit(maxWords: Int, holdUs: Long = 0, limitUs: Long = Long
     var i = 0
     while (i < items.size) {
         var j = i
-        while (j + 1 < items.size && items[j + 1].style == items[i].style) j++
+        while (j + 1 < items.size && items[j + 1].style == items[i].style && items[j + 1].mediaId == items[i].mediaId) j++
         val group = items.subList(i, j + 1)
         val ends = group.flatMap { c -> c.words.map { it.id to c.endUs } }.toMap()
         phrases(group.flatMap { it.words }, maxWords) { fits(it, group[0].style) }.forEach { p ->
-            out += Caption(startUs = p.first().startUs, endUs = maxOf(p.last().endUs, p.first().startUs + MIN_CAPTION_US), words = p, style = group[0].style)
+            out += Caption(startUs = p.first().startUs, endUs = maxOf(p.last().endUs, p.first().startUs + MIN_CAPTION_US), words = p, style = group[0].style, mediaId = group[0].mediaId)
         }
         // An end the user dragged past the last word stays
         group.last().let { g -> out.lastOrNull()?.let { if (g.words.isNotEmpty() && it.words.last().id == g.words.last().id) kept[it.id] = ends.getValue(it.words.last().id) } }

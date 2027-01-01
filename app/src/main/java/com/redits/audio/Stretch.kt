@@ -22,9 +22,10 @@ private const val CHAIN = 320
  * every [CHAIN] windows.
  * shortcut: at such a start the waves may not line up for 25 ms, search for a quiet place nearby if that is ever heard.
  *
- * [source] fills an array with stereo frames from any position on, silence outside of the file.
+ * [source] fills an array with stereo frames from any position on, silence outside of the file. [guide] is what the windows are lined
+ * up by, which has to stay the same.
  */
-class Stretcher(private val percent: Int, private val source: (first: Long, count: Int, out: FloatArray) -> Unit) {
+class Stretcher(private val percent: Int, private val guide: (first: Long, count: Int, out: FloatArray) -> Unit, private val source: (first: Long, count: Int, out: FloatArray) -> Unit = guide) {
     private class Chain { val shift = IntArray(CHAIN); var known = 1 }
 
     private val chains = HashMap<Long, Chain>()
@@ -53,8 +54,8 @@ class Stretcher(private val percent: Int, private val source: (first: Long, coun
 
     /** Shift of a window around [next] that fits best to what follows the middle of the last one. */
     private fun align(last: Long, next: Long): Int {
-        source(last, HOP, before)
-        source(next - HOP - SEEK, HOP + SEEK * 2, around)
+        guide(last, HOP, before)
+        guide(next - HOP - SEEK, HOP + SEEK * 2, around)
         for (i in a.indices) a[i] = before[i * 2] + before[i * 2 + 1]
         for (i in b.indices) b[i] = around[i * 2] + around[i * 2 + 1]
         fun thin(from: FloatArray, to: FloatArray) { for (i in to.indices) { var s = 0f; for (j in 0 until THIN) s += from[i * THIN + j]; to[i] = s } }
